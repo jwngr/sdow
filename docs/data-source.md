@@ -1,52 +1,34 @@
-# Data Source | Six Degrees of Wikipedia
+# Wikipedia data and search history
 
-## Table of contents
+## Wikipedia source
 
-- [Data Source](#data-source)
-- [Get the Data Yourself](#get-the-data-yourself)
-- [Database Schema](#database-schema)
-- [Database Creation Script](#database-creation-script)
-- [Historical Search Results](#historical-search-results)
-- [Database Creation Process](#database-creation-process)
+The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/wiki/Manual:Page_table), [`redirect`](https://www.mediawiki.org/wiki/Manual:Redirect_table), [`linktarget`](https://www.mediawiki.org/wiki/Manual:Linktarget_table), and [`pagelinks`](https://www.mediawiki.org/wiki/Manual:Pagelinks_table). Only main-namespace (namespace 0) articles and local redirects are used. See [build and search a packed graph](building-wikipedia-graph.md) for download, checksums, disk requirements, and the build procedure.
 
-## Data source
+## Current dataset schema
 
-Data for this project comes from Wikimedia, which creates [gzipped SQL dumps of the English language
-Wikipedia database](https://dumps.wikimedia.your.org/enwiki) twice monthly. The Six Degrees of
-Wikipedia SQLite database is built by downloading, trimming, and parsing the following three SQL
-tables:
+A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. The graph contains forward and reverse adjacency arrays indexed by Wikipedia page ID. The metadata database contains:
 
-1.  [`page`](https://www.mediawiki.org/wiki/Manual:Page_table) - Contains the ID and name (among
-    other things) for all pages.
-2.  [`pagelinks`](https://www.mediawiki.org/wiki/Manual:Pagelinks_table) - Contains the source and
-    target pages all links.
-3.  [`redirect`](https://www.mediawiki.org/wiki/Manual:Redirect_table) - Contains the source and
-    target pages for all redirects.
+- `pages`: `id`, sanitized `title`, and `is_redirect` (0 or 1).
+- `redirects`: `source_id` and resolved local `target_id`; excluded interwiki redirects have no resolved entry.
+- `packed_dataset_info`: the Wikimedia wiki identifier.
+- `packed_graph_info`: the graph's ID range (`nodes`), edge count (`edges`), and SHA-256 (`sha256`).
 
-For performance reasons, files are downloaded from the
-[`dumps.wikimedia.your.org` mirror](https://dumps.wikimedia.your.org/backup-index.html).
+The manifest records the dump date and input checksums as well as graph information. The graph and metadata must come from the same build. To deploy updated data and preserve search history, follow [deploying a replacement server](deploying-a-new-server.md).
 
-Six Degrees of Wikipedia only deals with actual Wikipedia pages, which in Wikipedia parlance means
-pages which belong to [namespace](https://en.wikipedia.org/wiki/Wikipedia:Namespace) `0`.
+## Search history schema
 
-## Get the data yourself
+Search history is private and stored separately in `searches.sqlite`. The `searches` table records `source_id`, `target_id`, `duration` in seconds, `degrees_count`, `paths_count`, and timestamp `t`. Its schema is defined in [`sql/createSearchesTable.sql`](../sql/createSearchesTable.sql). Paths themselves are not stored in the current schema. Keep this database and its backups private.
 
-Compressed versions of the Six Degrees of Wikipedia SQLite database (`sdow.sqlite.gz`) are available
-for download from ["requester pays"](https://cloud.google.com/storage/docs/requester-pays) Google
-Cloud Storage buckets. Check the [pricing page](https://cloud.google.com/storage/pricing) for the
-full details. In general, copying is free from within Google Cloud Platform (e.g., to another Google
-Cloud Storage bucket or to a Google Cloud Engine VM) and around \$0.05 per compressed SQLite file
-otherwise.
+## Historical SDOW SQLite downloads
 
-Use the following [`gsutil`](https://cloud.google.com/storage/docs/gsutil) and
-[`pigz`](https://zlib.net/pigz/) commands to download a file, making sure to replace
-`<GCP_PROJECT_ID>` with your Google Cloud Platform project ID and `<YYYYMMDD>` with the date of the
-database dump:
+Earlier SDOW datasets are available as compressed SQLite exports in the requester-pays bucket `gs://sdow-prod/dumps/`. They are historical artifacts, not inputs to the current Rust backend. To download one, use a GCP project authorized for requester-pays billing:
 
-```bash
-$ gsutil -u <GCP_PROJECT_ID> cp gs://sdow-prod/dumps/<YYYYMMDD>/sdow.sqlite.gz .
-$ pigz -d sdow.sqlite.gz
+```sh
+gcloud storage cp --billing-project=YOUR_PROJECT gs://sdow-prod/dumps/YYYYMMDD/sdow.sqlite.gz .
+gzip -d sdow.sqlite.gz
 ```
+
+The following is the previously published archive list; object availability and sizes may have changed. GCS network and requester-pays charges can apply.
 
 <details>
   <summary>
@@ -95,9 +77,10 @@ $ pigz -d sdow.sqlite.gz
 - `gs://sdow-prod/dumps/20231220/sdow.sqlite.gz` (4.3 GB)
 </details>
 
-## Database schema
 
-The Six Degrees of Wikipedia database is a single SQLite file containing the following three tables:
+## Historical SDOW SQLite schema
+
+The historical `sdow.sqlite` exports contain the following tables. The current Rust backend uses the packed graph and metadata schema above instead.
 
 1.  `pages` - Page information for all pages.
     1.  `id` - Page ID.
@@ -113,126 +96,3 @@ The Six Degrees of Wikipedia database is a single SQLite file containing the fol
 3.  `redirects` - Source and target page IDs for all redirects.
     1.  `source_id` - The page ID of the source page, the page that redirects to another page.
     2.  `target_id` - The page ID of the target page, to which the redirect page redirects.
-
-## Historical search results
-
-Historical search results are stored in a separate SQLite database (`searches.sqlite`) which
-contains a single `searches` table with the following schema:
-
-1.  `source_id` - The page ID of the source page at which to start the search.
-2.  `target_id` - The page ID of the target page at which to end the search.
-3.  `duration` - How long the search took, in seconds.
-4.  `degrees_count` - The number of degrees between the source and target pages.
-5.  `paths_count` - The number of paths found between the source and target pages.
-6.  `paths` - Stringified JSON representation of the paths of page IDs between the source and
-    target pages.
-7.  `t` - Timestamp when the search finished.
-
-Search results are kept in a separate SQLite file to avoid locking the main `sdow.sqlite` database
-as well as to make it easy to update the `sdow.sqlite` database to a more recent Wikipedia dump.
-
-Historical search results are not available for public download, but they are not required to run
-this project yourself.
-
-## Database creation script
-
-A new build of the Six Degrees of Wikipedia database is created using the [database creation shell
-script](../scripts/buildDatabase.sh):
-
-```bash
-$ ./buildDatabase.sh
-```
-
-By default, it uses the most recent Wikipedia dump available, but it can download any available dump
-by passing the date of the dump in the format `YYYYMMDD` as a command line argument:
-
-```bash
-$ ./buildDatabase.sh <YYYYMMDD>
-```
-
-## Database creation process
-
-Generating the Six Degrees of Wikipedia database from a dump of Wikipedia takes approximately two
-hours given the following instructions:
-
-1.  Create a new [Google Compute Engine instance](https://console.cloud.google.com/compute/instances?project=sdow-prod)
-    from the `sdow-db-builder` instance template, which is configured with the following specs:
-
-    1.  **Name:** `sdow-db-builder-1`
-    1.  **Zone:** `us-central1-c`
-    1.  **Machine Type:** n1-highmem-8 (8 vCPUs, 52 GB RAM)
-    1.  **Boot disk**: 256 GB SSD, Debian GNU/Linux 9 (stretch)
-    1.  **Notes**: Allow full access to all Cloud APIs.
-
-1.  Set the default region and zone for the `gcloud` CLI:
-
-    ```
-    $ gcloud config set compute/region us-central1
-    $ gcloud config set compute/zone us-central1-c
-    ```
-
-1.  SSH into the machine:
-
-    ```bash
-    $ gcloud compute ssh sdow-db-builder-1 --project=sdow-prod
-    ```
-
-1.  Install required operating system dependencies:
-
-    ```bash
-    $ sudo apt-get -q update
-    $ sudo apt-get -yq install git pigz sqlite3
-    ```
-
-1.  Clone this directory via HTTPS:
-
-    ```bash
-    $ git clone https://github.com/jwngr/sdow.git
-    ```
-
-1.  Move to the proper directory and create a new screen in case the VM connection is lost:
-
-    ```bash
-    $ cd sdow/scripts/
-    $ screen  # And then press <ENTER> on the screen that pops up
-    ```
-
-1.  Run the database creation script, providing
-    [an optional date](https://dumps.wikimedia.your.org/enwiki/) for the backup:
-
-    ```bash
-    $ (time ./buildDatabase.sh [<YYYYMMDD>]) &> output.txt
-    ```
-
-1.  Detach from the current screen session by pressing `<CTRL> + <a>` and then `<d>`. To reattach to
-    the screen, run `screen -r`. Make sure to always detach from the screen cleanly so it can be
-    resumed!
-
-1.  Wait about two hours.
-
-1.  SSH back into the machine if necessary:
-
-    ```bash
-    $ gcloud compute ssh sdow-db-builder-1 --project=sdow-prod
-    ```
-
-1.  Re-attach to the screen session:
-
-    ```bash
-    $ screen -r
-    ```
-
-1.  Copy the script output and the resulting SQLite file to the `sdow-prod` GCS bucket:
-
-    ```bash
-    $ ./uploadToGcs.sh YYYYMMDD
-    ```
-
-1.  Generate updated Wikipedia facts and copy them into the
-    [corresponding JSON file](../website/src/resources/wikipediaFacts.json):
-
-    ```bash
-    $ python generate_updated_wikipedia_facts.py
-    ```
-
-1.  Delete the VM to prevent incurring large fees.
