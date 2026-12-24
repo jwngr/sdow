@@ -16,6 +16,7 @@ class BundleTest(unittest.TestCase):
             with tarfile.open(path) as archive:
                 names = set(archive.getnames())
                 self.assertIn('sdow/server.py', names)
+                self.assertNotIn('sdow/breadth_first_search.py', names)
                 self.assertIn('rust_search.rs', names)
                 self.assertIn('deploy/nginx-https.conf', names)
                 self.assertIn('deploy/backup_history.py', names)

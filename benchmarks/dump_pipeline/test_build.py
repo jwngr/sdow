@@ -16,6 +16,19 @@ BUILD = Path(__file__).with_name('build.py')
 
 
 class PipelineTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.worker_dir = tempfile.TemporaryDirectory()
+        cls.worker = Path(cls.worker_dir.name) / 'rust-worker'
+        subprocess.run(['rustc', '--edition=2021', '-O', str(BUILD.parents[2] / 'sdow/native/rust_search.rs'), '-o', str(cls.worker)], check=True)
+        cls.env_patch = mock.patch.dict(os.environ, {'SDOW_NATIVE_SEARCH_BINARY': str(cls.worker)})
+        cls.env_patch.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.env_patch.stop()
+        cls.worker_dir.cleanup()
+
     def test_binary_external_sort_multirun_and_truncation(self):
         import random
         sys.path.insert(0, str(BUILD.parents[2]))
@@ -139,39 +152,6 @@ class PipelineTest(unittest.TestCase):
                     for column in schemas[name]: f.write(f'  `{column}` integer,\n')
                     f.write(f') ENGINE=InnoDB;\nINSERT INTO `{name}` VALUES {data};\n')
 
-            # Run the exact redirect-trimming commands from the existing shell
-            # pipeline, substituting gzip for pigz and capturing the output.
-            original = (BUILD.parents[2] / 'scripts/buildDatabase.sh').read_text()
-            start = original.index('  time pigz -dc $REDIRECTS_FILENAME')
-            end = original.index('    | pigz --fast > redirects.txt.gz.tmp', start)
-            pipeline = original[start:end].replace('  time pigz -dc $REDIRECTS_FILENAME', 'gzip -cd "$1"') + '    | cat\n'
-            trimmed = subprocess.run(['bash', '-o', 'pipefail', '-c', pipeline, 'legacy-trim', str(source / 'redirect.sql.gz')], capture_output=True, text=True, check=True).stdout
-            self.assertIn('3\tB', trimmed.splitlines())
-            self.assertIn('4\tExternal', trimmed.splitlines())
-            pages = root / 'legacy-pages.gz'
-            redirects = root / 'legacy-redirects.gz'
-            with gzip.open(pages, 'wt') as f:
-                f.write('1\tA\t0\n2\tB\t0\n3\tExternal\t1\n4\tVia_external\t1\n5\tGood\t0\n6\tLocal\t1\n7\tNull_local\t1\n8\tEmpty_local\t1\n9\tDeep_external\t1\n10\tExternal_missing\t1\n')
-            with gzip.open(redirects, 'wt') as f: f.write(trimmed)
-            code = (BUILD.parents[2] / 'scripts/replace_titles_in_redirects_file.py').read_text()
-            import re
-            code = re.sub(r"io\.BufferedReader\(gzip\.open\(([^,]+), 'r'\)\)", r"gzip.open(\1, 'rt')", code).replace('.iteritems()', '.items()')
-            adapted = root / 'legacy-resolve.py'
-            adapted.write_text(code)
-            old_resolved = subprocess.check_output([sys.executable, str(adapted), str(pages), str(redirects)], text=True).splitlines()
-            self.assertIn('3\t2', old_resolved)
-            self.assertIn('4\t2', old_resolved)
-            self.assertIn('9\t2', old_resolved)
-
-            # This mode reproduces the existing shell pipeline, which discards
-            # rd_interwiki and treats the same-titled local B as the destination.
-            subprocess.run([sys.executable, str(BUILD), 'legacy', str(source), str(root / 'legacy')], check=True)
-            legacy_redirects = (root / 'legacy' / 'redirects.tsv').read_text().splitlines()
-            self.assertIn('3\t2', legacy_redirects)
-            self.assertIn('4\t2', legacy_redirects)
-            self.assertIn('9\t2', legacy_redirects)
-            self.assertIn('1\t2', (root / 'legacy' / 'edges.tsv').read_text().splitlines())
-
             for mode in ('stream', 'fast'):
                 subprocess.run([sys.executable, str(BUILD), mode, str(source), str(root / mode)], check=True)
                 self.assertEqual((root / mode / 'redirects.tsv').read_text(), '6\t5\n7\t5\n8\t5\n')
@@ -180,16 +160,16 @@ class PipelineTest(unittest.TestCase):
             guard = BUILD.parents[2] / 'scripts/guard_packed_build.py'
             subprocess.run([sys.executable, str(guard), str(source), str(output), '--binary-edges'], check=True)
             from sdow.database import Database
-            from sdow.breadth_first_search import breadth_first_search
             database = Database(str(output / 'metadata.sqlite'), str(output / 'searches.sqlite'), str(output / 'graph.bin'))
             try:
                 self.assertEqual(database.fetch_page('Local'), (5, 'Good', True))
                 for title in ('External', 'Via external', 'Deep external', 'External missing', 'Chain 116'):
                     with self.subTest(title=title), self.assertRaises(ValueError):
                         database.fetch_page(title)
-                self.assertEqual(breadth_first_search(1, 2, database.graph), [])
-                self.assertEqual(breadth_first_search(1, 5, database.graph), [[1, 5]])
+                self.assertEqual(database.compute_shortest_paths(1, 2), [])
+                self.assertEqual(database.compute_shortest_paths(1, 5), [[1, 5]])
             finally:
+                database.native_search.close()
                 database.graph.close()
                 database.sdow_conn.close()
                 database.searches_conn.close()
@@ -226,32 +206,10 @@ class PipelineTest(unittest.TestCase):
                     for column in schemas[name]: f.write(f'  `{column}` integer,\n')
                     f.write(') ENGINE=InnoDB;\n')
                     f.write(f'INSERT INTO `{name}` VALUES\n{data};\n')
-            for mode in ('legacy', 'stream', 'fast'):
+            for mode in ('stream', 'fast'):
                 subprocess.run([sys.executable, str(BUILD), mode, str(source), str(root / mode)], check=True)
                 self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t2\n2\t5\n')
                 self.assertEqual((root / mode / 'redirects.tsv').read_text(), '3\t2\n4\t2\n')
-            # Run the actual old lookup scripts with Python 3 I/O compatibility edits.
-            originals = BUILD.parents[2] / 'scripts'
-            def adapted(name):
-                code = (originals / name).read_text()
-                import re
-                code = re.sub(r"io\.BufferedReader\(gzip\.open\(([^,]+), 'r'\)\)", r"gzip.open(\1, 'rt')", code)
-                code = code.replace('.iteritems()', '.items()')
-                file = root / name
-                file.write_text(code)
-                return file
-            def gz(name, text):
-                file = root / name
-                with gzip.open(file, 'wt') as f: f.write(text)
-                return file
-            pages = gz('pages.gz', "1\tA\t0\n2\tB\t0\n3\tC\t1\n4\tD\t1\n5\tO'Brien\t0\n6\tE\t1\n7\tF\t1\n")
-            redirects = gz('redirects.gz', '3\tD\n4\tB\n6\tF\n7\tE\n')
-            links = gz('links.gz', "1\tC\n1\tB\n3\tO'Brien\n5\tO'Brien\n1\tMissing\n")
-            redirect_output = subprocess.check_output([sys.executable, str(adapted('replace_titles_in_redirects_file.py')), str(pages), str(redirects)], text=True)
-            self.assertEqual(sorted(redirect_output.splitlines()), ['3\t2', '4\t2'])
-            resolved = gz('resolved.gz', redirect_output)
-            edge_output = subprocess.check_output([sys.executable, str(adapted('replace_titles_and_redirects_in_links_file.py')), str(pages), str(resolved), str(links)], text=True)
-            self.assertEqual(sorted(set(edge_output.splitlines())), ['1\t2', '2\t5'])
             subprocess.run([sys.executable, str(BUILD.with_name('pack.py')), str(root / 'stream')], check=True, stdout=subprocess.DEVNULL)
             data = (root / 'stream' / 'graph.bin').read_bytes()
             nodes, count = struct.unpack_from('<II', data)
@@ -275,6 +233,9 @@ class PipelineTest(unittest.TestCase):
             self.assertGreater(json.loads((artifact/'manifest.json').read_text())['sampled_edges_verified'], 0)
             sys.path.insert(0, str(BUILD.parents[2]))
             from sdow.database import Database
+            with mock.patch.dict(os.environ, {'SDOW_NATIVE_SEARCH_BINARY': ''}):
+                with self.assertRaisesRegex(ValueError, 'Rust worker'):
+                    Database(str(artifact/'metadata.sqlite'), str(artifact/'searches.sqlite'), str(artifact/'graph.bin'))
             database = Database(str(artifact/'metadata.sqlite'), str(artifact/'searches.sqlite'), str(artifact/'graph.bin'))
             self.assertEqual(database.fetch_page('C'), (2, 'B', True))
             self.assertEqual(database.fetch_page_title(6), 'E')
@@ -291,6 +252,13 @@ class PipelineTest(unittest.TestCase):
             else:
                 with mock.patch.dict(os.environ, {'SDOW_DATABASE': str(artifact/'metadata.sqlite'), 'SDOW_SEARCHES_DATABASE': str(artifact/'searches.sqlite'), 'SDOW_GRAPH_PATH': str(artifact/'graph.bin')}):
                     from sdow import server
+                    with mock.patch.object(server.google.cloud.logging, 'Client') as cloud_client:
+                        self.assertIs(server.load_app('prod'), server.app)
+                        cloud_client.return_value.setup_logging.assert_called_once_with()
+                    with mock.patch.object(server.database, 'fetch_page', side_effect=RuntimeError('synthetic failure')), mock.patch.object(server.logging, 'exception') as error_log:
+                        failed = server.app.test_client().post('/paths', json={'source': 'private-search', 'target': 'B'})
+                        self.assertEqual(failed.status_code, 500)
+                        self.assertNotIn('private-search', str(error_log.call_args))
                     with mock.patch.object(server, 'fetch_wikipedia_pages_info', return_value={'1': {}, '2': {}, '5': {}}):
                         response = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                         def request(_):
@@ -312,6 +280,7 @@ class PipelineTest(unittest.TestCase):
                         fallback = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                     self.assertEqual(fallback.status_code, 200)
                     self.assertEqual(fallback.json['pages']['5']['title'], "O'Brien")
+                    server.database.native_search.close()
                     server.database.graph.close()
                     server.database.sdow_conn.close()
                     server.database.searches_conn.close()
@@ -321,6 +290,7 @@ class PipelineTest(unittest.TestCase):
                 environment.update(SDOW_DATA_DIR=str(artifact), SDOW_OFFLINE='1')
                 command = "from sdow.server import app; r=app.test_client().post('/paths',json={'source':'A','target':\"O'Brien\"}); assert r.status_code==200 and r.json['paths']==[[1,2,5]]"
                 subprocess.run([sys.executable, '-c', command], cwd=BUILD.parents[2], env=environment, check=True)
+            database.native_search.close()
             database.graph.close()
             database.sdow_conn.close()
             database.searches_conn.close()
@@ -374,6 +344,7 @@ class PipelineTest(unittest.TestCase):
             self.assertIn('prepare_seconds', json.loads((staged_output/'build_stats.json').read_text()))
             staged_db = Database(str(staged_output/'metadata.sqlite'), str(staged_output/'searches.sqlite'), str(staged_output/'graph.bin'))
             self.assertEqual(staged_db.wikipedia_base, 'https://test.wikipedia.org')
+            staged_db.native_search.close()
             staged_db.graph.close()
             staged_db.sdow_conn.close()
             staged_db.searches_conn.close()

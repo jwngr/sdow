@@ -107,7 +107,6 @@ WorkingDirectory=/opt/sdow
 Environment=SDOW_DATA_DIR=/opt/sdow/data
 Environment=SDOW_SEARCHES_DATABASE=/var/lib/sdow/searches.sqlite
 Environment=SDOW_OFFLINE=__SDOW_OFFLINE__
-Environment=SDOW_SEARCH_ENGINE=rust
 Environment=SDOW_NATIVE_SEARCH_BINARY=/opt/sdow/rust-search
 Environment=SDOW_NATIVE_SEARCH_WORKERS=1
 Environment=SDOW_NATIVE_MAX_WORKER_MIB=256
@@ -115,7 +114,7 @@ Environment=SDOW_NATIVE_MAX_POOL_MIB=384
 Environment=SDOW_NATIVE_TIMEOUT_SECONDS=30
 ExecStartPre=/usr/bin/test -f /opt/sdow/.ready
 ExecStartPre=/usr/bin/test -s /var/lib/sdow/searches.sqlite
-ExecStart=/opt/sdow/venv/bin/gunicorn sdow.server:app --workers 1 --worker-class gthread --threads 2 --bind 127.0.0.1:8000 --timeout 60
+ExecStart=/opt/sdow/venv/bin/gunicorn 'sdow.server:load_app("prod")' --access-logfile - --error-logfile - --workers 1 --worker-class gthread --threads 2 --bind 127.0.0.1:8000 --timeout 60
 Restart=on-failure
 TimeoutStopSec=75
 [Install]

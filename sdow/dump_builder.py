@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Build a deduplicated directed graph from modern MediaWiki SQL dumps.
 
-The stream mode stores joins in SQLite with a bounded cache. The legacy mode
-models the original scripts' in-memory lookups and external edge sort.
+The builder stores joins in SQLite with a bounded cache.
 """
 import argparse
 import gzip
@@ -87,47 +86,6 @@ def finish(raw, work):
     with (work / 'edges.tsv').open('wb') as dest:
         subprocess.run(['sort', '-u', '-S', '64M', '-T', str(work), str(raw)], stdout=dest, env=env, check=True)
     raw.unlink()
-
-
-def legacy(src, work):
-    # Python 3 reproduction of the original lookup rules, including its
-    # interwiki handling. Keep this mode as a comparison baseline.
-    pages = {r[2]: int(r[0]) for r in rows(src / 'page.sql.gz') if r[1] == b'0'}
-    ids = set(pages.values())
-    if not pages: raise ValueError('No namespace-zero pages found; check dump format')
-    direct = {}
-    for r in rows(src / 'redirect.sql.gz'):
-        if r[1] == b'0' and int(r[0]) in ids and r[2] in pages:
-            direct[int(r[0])] = pages[r[2]]
-    redirects = resolve(direct)
-    with (work / 'redirects.tsv').open('w') as f:
-        for a, b in sorted(redirects.items()): f.write(f'{a}\t{b}\n')
-    targets = {int(r[0]): pages[r[2]] for r in rows(src / 'linktarget.sql.gz') if r[1] == b'0' and r[2] in pages}
-    raw = work / 'raw.tsv'
-    with raw.open('w', buffering=1024*1024) as f:
-        for r in rows(src / 'pagelinks.sql.gz'):
-            if r[1] != b'0': continue
-            source, target = int(r[0]), targets.get(int(r[2]))
-            if source not in ids or target is None: continue
-            source = redirects.get(source, source)
-            if source != target:
-                target = redirects.get(target, target)
-                f.write(f'{source}\t{target}\n')
-    finish(raw, work)
-
-
-def resolve(direct):
-    result = {}
-    for source, target in direct.items():
-        start, steps = target, 0
-        while target in direct:
-            target = direct[target]
-            steps += 1
-            if target == start or steps > 100:
-                target = None
-                break
-        if target is not None: result[source] = target
-    return result
 
 
 def stream(src, work, optimized=False, prepare_only=False, binary_edges=False):
@@ -297,13 +255,12 @@ def stream_fast_links(conn, src, work, binary_edges=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('mode', choices=['legacy', 'stream', 'fast'])
+    parser.add_argument('mode', choices=['stream', 'fast'])
     parser.add_argument('source', type=Path)
     parser.add_argument('work', type=Path)
     args = parser.parse_args()
     args.work.mkdir(parents=True, exist_ok=False)
-    if args.mode == 'legacy': legacy(args.source, args.work)
-    else: stream(args.source, args.work, args.mode == 'fast')
+    stream(args.source, args.work, args.mode == 'fast')
     with (args.work / 'rss.txt').open('w') as f:
         f.write(f'{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss} {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}\n')
 

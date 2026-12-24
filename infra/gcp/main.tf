@@ -58,7 +58,7 @@ resource "google_compute_instance" "app" {
 
   service_account {
     email  = google_service_account.app.email
-    scopes = [var.backup_bucket == "" ? "https://www.googleapis.com/auth/devstorage.read_only" : "https://www.googleapis.com/auth/devstorage.read_write"]
+    scopes = [var.backup_bucket == "" ? "https://www.googleapis.com/auth/devstorage.read_only" : "https://www.googleapis.com/auth/devstorage.read_write", "https://www.googleapis.com/auth/logging.write"]
   }
 
   scheduling {
@@ -83,6 +83,7 @@ resource "google_compute_instance" "app" {
     google_storage_bucket_iam_member.backup_writer,
     google_storage_bucket_iam_member.cutover_reader,
     google_project_iam_member.billing,
+    google_project_iam_member.log_writer,
   ]
 }
 
@@ -135,6 +136,12 @@ resource "google_project_iam_member" "billing" {
   project  = each.value
   role     = "roles/serviceusage.serviceUsageConsumer"
   member   = "serviceAccount:${google_service_account.app.email}"
+}
+
+resource "google_project_iam_member" "log_writer" {
+  project = var.project_id
+  role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.app.email}"
 }
 
 # Reuse the existing uptime check/channel. The policy is opt-in and defaults off.

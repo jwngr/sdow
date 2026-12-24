@@ -11,7 +11,6 @@ from functools import wraps, lru_cache
 from collections import OrderedDict
 
 import sdow.helpers as helpers
-from sdow.breadth_first_search import breadth_first_search
 from sdow.packed_graph import PackedGraph
 
 
@@ -34,7 +33,7 @@ def synchronized_history(method):
 class Database(object):
   """Wrapper for connecting to the SDOW database."""
 
-  def __init__(self, sdow_database, searches_database, graph_path=None):
+  def __init__(self, sdow_database, searches_database, graph_path):
     if not os.path.isfile(sdow_database):
       raise IOError('Specified SQLite file "{0}" does not exist.'.format(sdow_database))
 
@@ -50,64 +49,58 @@ class Database(object):
     self.sdow_cursor.arraysize = 1000
     self.searches_cursor.arraysize = 1000
     self.wikipedia_base = 'https://en.wikipedia.org'
+    if not graph_path:
+      self.sdow_conn.close()
+      self.searches_conn.close()
+      raise ValueError('A packed graph is required')
     try:
-      self.graph = PackedGraph(graph_path) if graph_path else None
+      self.graph = PackedGraph(graph_path)
     except BaseException:
       self.sdow_conn.close()
       self.searches_conn.close()
       raise
-    if self.graph:
-      try:
-        columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_graph_info)')}
-        if not {'nodes', 'edges'}.issubset(columns):
-          raise ValueError('Packed graph metadata is missing')
-        hash_column = 'sha256' if 'sha256' in columns else 'NULL'
-        info = self.sdow_conn.execute('SELECT nodes, edges, ' + hash_column + ' FROM packed_graph_info').fetchall()
-        if len(info) != 1 or info[0][:2] != (self.graph.nodes, self.graph.edges):
-          raise ValueError('Packed graph and metadata do not match')
-        dataset_columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_dataset_info)')}
-        if dataset_columns:
-          datasets = self.sdow_conn.execute('SELECT wiki FROM packed_dataset_info').fetchall()
-          if len(datasets) != 1 or not isinstance(datasets[0][0], str) or not re.fullmatch(r'[a-z0-9_]+wiki', datasets[0][0]):
-            raise ValueError('Packed dataset has an invalid wiki identifier')
-          self.wikipedia_base = 'https://' + datasets[0][0][:-4].replace('_', '-') + '.wikipedia.org'
-        if os.environ.get('SDOW_VERIFY_GRAPH') == '1':
-          if not info[0][2]:
-            raise ValueError('Packed graph metadata has no checksum; rebuild the artifact to verify it')
-          with open(graph_path, 'rb') as graph_file:
-            if hashlib.file_digest(graph_file, 'sha256').hexdigest() != info[0][2]:
-              raise ValueError('Packed graph checksum does not match metadata')
-      except BaseException:
-        self.graph.close()
-        self.sdow_conn.close()
-        self.searches_conn.close()
-        raise
-    self.native_search = None
     try:
-      engine = os.environ.get('SDOW_SEARCH_ENGINE', 'python')
-      if engine not in ('python', 'rust'):
-        raise ValueError('SDOW_SEARCH_ENGINE must be python or rust')
-      if engine != 'python':
-        if not self.graph:
-          raise ValueError('Native search requires a packed graph')
-        from sdow.native_search import NativeSearch
-        executable = os.environ.get('SDOW_NATIVE_SEARCH_BINARY')
-        if not executable:
-          raise ValueError('Set SDOW_NATIVE_SEARCH_BINARY to the native worker executable')
-        self.native_search = NativeSearch(executable, graph_path, self.graph.nodes,
-                                          int(os.environ.get('SDOW_NATIVE_SEARCH_WORKERS', '1')))
+      columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_graph_info)')}
+      if not {'nodes', 'edges'}.issubset(columns):
+        raise ValueError('Packed graph metadata is missing')
+      hash_column = 'sha256' if 'sha256' in columns else 'NULL'
+      info = self.sdow_conn.execute('SELECT nodes, edges, ' + hash_column + ' FROM packed_graph_info').fetchall()
+      if len(info) != 1 or info[0][:2] != (self.graph.nodes, self.graph.edges):
+        raise ValueError('Packed graph and metadata do not match')
+      dataset_columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_dataset_info)')}
+      if dataset_columns:
+        datasets = self.sdow_conn.execute('SELECT wiki FROM packed_dataset_info').fetchall()
+        if len(datasets) != 1 or not isinstance(datasets[0][0], str) or not re.fullmatch(r'[a-z0-9_]+wiki', datasets[0][0]):
+          raise ValueError('Packed dataset has an invalid wiki identifier')
+        self.wikipedia_base = 'https://' + datasets[0][0][:-4].replace('_', '-') + '.wikipedia.org'
+      if os.environ.get('SDOW_VERIFY_GRAPH') == '1':
+        if not info[0][2]:
+          raise ValueError('Packed graph metadata has no checksum; rebuild the artifact to verify it')
+        with open(graph_path, 'rb') as graph_file:
+          if hashlib.file_digest(graph_file, 'sha256').hexdigest() != info[0][2]:
+            raise ValueError('Packed graph checksum does not match metadata')
     except BaseException:
-      if self.graph:
-        self.graph.close()
+      self.graph.close()
+      self.sdow_conn.close()
+      self.searches_conn.close()
+      raise
+    try:
+      from sdow.native_search import NativeSearch
+      executable = os.environ.get('SDOW_NATIVE_SEARCH_BINARY')
+      if not executable:
+        raise ValueError('Set SDOW_NATIVE_SEARCH_BINARY to the Rust worker executable')
+      self.native_search = NativeSearch(executable, graph_path, self.graph.nodes,
+                                        int(os.environ.get('SDOW_NATIVE_SEARCH_WORKERS', '1')))
+    except BaseException:
+      self.graph.close()
       self.sdow_conn.close()
       self.searches_conn.close()
       raise
     self._lock = threading.RLock()
     self._history_lock = threading.RLock()
     self._title_cache = OrderedDict()
-    if self.graph:
-      # Packed metadata is immutable for the lifetime of this Database.
-      self.fetch_page = lru_cache(maxsize=8192)(self.fetch_page)
+    # Packed metadata is immutable for the lifetime of this Database.
+    self.fetch_page = lru_cache(maxsize=8192)(self.fetch_page)
 
   @synchronized
   def fetch_page(self, page_title):
@@ -126,20 +119,15 @@ class Database(object):
     Raises:
       ValueError: If the provided page title is invalid.
     """
-    sanitized_page_title = helpers.get_sanitized_page_title(page_title)
-    # Packed builds store decoded MediaWiki titles, while the legacy import kept SQL escapes.
-    if self.graph:
-      sanitized_page_title = page_title.strip().replace(' ', '_')
+    helpers.validate_page_title(page_title)
+    sanitized_page_title = page_title.strip().replace(' ', '_')
 
     def readable(title):
-      return title.strip().replace('_', ' ') if self.graph else helpers.get_readable_page_title(title)
+      return title.strip().replace('_', ' ')
 
-    if self.graph:
-      # Unresolved redirects remain available for graph-page labels, but not title lookup.
-      query = '''SELECT * FROM pages WHERE title = ? COLLATE NOCASE AND
-                 (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id));'''
-    else:
-      query = 'SELECT * FROM pages WHERE title = ? COLLATE NOCASE;'
+    # Unresolved redirects are not valid title lookups.
+    query = '''SELECT * FROM pages WHERE title = ? COLLATE NOCASE AND
+               (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id));'''
     query_bindings = (sanitized_page_title,)
     self.sdow_cursor.execute(query, query_bindings)
 
@@ -210,10 +198,10 @@ class Database(object):
     for page_id in ids:
       helpers.validate_page_id(page_id)
     titles = {}
-    cache = self._title_cache if self.graph else None
+    cache = self._title_cache
     missing = []
     for page_id in ids:
-      if cache is not None and page_id in cache:
+      if page_id in cache:
         titles[page_id] = cache[page_id]
         cache.move_to_end(page_id)
       else:
@@ -226,11 +214,10 @@ class Database(object):
     for page_id in ids:
       if page_id not in titles:
         raise ValueError('Invalid page ID "{0}" provided. Page ID does not exist.'.format(page_id))
-    if cache is not None:
-      for page_id in missing:
-        cache[page_id] = titles[page_id]
-        if len(cache) > 32768:
-          cache.popitem(last=False)
+    for page_id in missing:
+      cache[page_id] = titles[page_id]
+      if len(cache) > 32768:
+        cache.popitem(last=False)
     return titles
 
   def compute_shortest_paths(self, source_page_id, target_page_id):
@@ -253,100 +240,7 @@ class Database(object):
     helpers.validate_page_id(source_page_id)
     helpers.validate_page_id(target_page_id)
 
-    if self.native_search:
-      return self.native_search.search(source_page_id, target_page_id)
-    return breadth_first_search(source_page_id, target_page_id, self.graph or self)
-
-  def fetch_outgoing_links_count(self, page_ids):
-    """Returns the sum of outgoing links of the provided page IDs.
-
-    Args:
-      page_ids: A list of page IDs whose outgoing links to count.
-
-    Returns:
-      int: The count of outgoing links.
-    """
-    return self.fetch_links_count_helper(page_ids, 'outgoing_links_count')
-
-  def fetch_incoming_links_count(self, page_ids):
-    """Returns the sum of incoming links for the provided page IDs.
-
-    Args:
-      page_ids: A list of page IDs whose incoming links to count.
-
-    Returns:
-      int: The count of incoming links.
-    """
-    return self.fetch_links_count_helper(page_ids, 'incoming_links_count')
-
-  def fetch_links_count_helper(self, page_ids, incoming_or_outgoing_links_count):
-    """Returns the sum of outgoing or incoming links for the provided page IDs.
-
-    Args:
-      page_ids: A list of page IDs whose outgoing or incoming links to count.
-
-    Returns:
-      int: The count of outgoing or incoming links.
-    """
-    page_ids = str(tuple(page_ids)).replace(',)', ')')
-
-    # There is no need to escape the query parameters here since they are never user-defined.
-    query = 'SELECT SUM({0}) FROM links WHERE id IN {1};'.format(
-        incoming_or_outgoing_links_count, page_ids)
-    self.sdow_cursor.execute(query)
-
-    return self.sdow_cursor.fetchone()[0]
-
-  def fetch_outgoing_links(self, page_ids):
-    """Returns a list of tuples of page IDs representing outgoing links from the list of provided
-    page IDs to other pages.
-
-    Args:
-      page_ids: A list of page IDs whose outgoing links to fetch.
-
-    Returns:
-      list(int, int): A lists of integer tuples representing outgoing links from the list of
-        provided page IDs to other pages.
-    """
-    return self.fetch_links_helper(page_ids, 'outgoing_links')
-
-  def fetch_incoming_links(self, page_ids):
-    """Returns a list of tuples of page IDs representing incoming links from the list of provided
-    page IDs to other pages.
-
-    Args:
-      page_ids: A list of page IDs whose incoming links to fetch.
-
-    Returns:
-      list(int, int): A lists of integer tuples representing incoming links from the list of
-        provided page IDs to other pages.
-    """
-    return self.fetch_links_helper(page_ids, 'incoming_links')
-
-  def fetch_links_helper(self, page_ids, outcoming_or_incoming_links):
-    """Helper function which handles duplicate logic for fetch_outgoing_links() and
-    fetch_incoming_links().
-
-    Args:
-      page_ids: A list of page IDs whose links to fetch.
-      outcoming_or_incoming_links: String which indicates whether to fetch outgoing ("source_id") or
-        incoming ("target_id") links.
-
-    Returns:
-      list(int, int): A cursor of a lists of integer tuples representing links from the list of
-        provided page IDs to other pages.
-    """
-    # Convert the page IDs into a string surrounded by parentheses for insertion into the query
-    # below. The replace() bit is some hackery to handle Python printing a trailing ',' when there
-    # is only one key.
-    page_ids = str(tuple(page_ids)).replace(',)', ')')
-
-    # There is no need to escape the query parameters here since they are never user-defined.
-    query = 'SELECT id, {0} FROM links WHERE id IN {1};'.format(
-        outcoming_or_incoming_links, page_ids)
-    self.sdow_cursor.execute(query)
-
-    return self.sdow_cursor
+    return self.native_search.search(source_page_id, target_page_id)
 
   @synchronized_history
   def insert_result(self, search):

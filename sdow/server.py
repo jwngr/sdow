@@ -17,10 +17,10 @@ from sdow.helpers import InvalidRequest, fetch_wikipedia_pages_info
 
 
 # Connect to the SDOW database.
-data_dir = os.environ.get('SDOW_DATA_DIR')
-metadata_path = os.path.join(data_dir, 'metadata.sqlite') if data_dir else './sdow.sqlite'
-searches_path = os.path.join(data_dir, 'searches.sqlite') if data_dir else './searches.sqlite'
-graph_path = os.path.join(data_dir, 'graph.bin') if data_dir else None
+data_dir = os.environ.get('SDOW_DATA_DIR', '.')
+metadata_path = os.path.join(data_dir, 'metadata.sqlite')
+searches_path = os.path.join(data_dir, 'searches.sqlite')
+graph_path = os.path.join(data_dir, 'graph.bin')
 database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path),
                     searches_database=os.environ.get('SDOW_SEARCHES_DATABASE', searches_path),
                     graph_path=os.environ.get('SDOW_GRAPH_PATH', graph_path))
@@ -54,10 +54,8 @@ def load_app(environment='dev'):
 @app.errorhandler(Exception)
 def unhandled_exception_handler(error):
   '''Unhandled exception handler.'''
-  logging.exception('Internal server error: %s', {
-      'error': error,
-      'data': request.data
-  }, stack_info=True)
+  # Do not copy search request bodies into cloud logs.
+  logging.exception('Internal server error: %s', error)
 
   return jsonify({
       'error': 'An unexpected internal server error occurred. Please try again.'
