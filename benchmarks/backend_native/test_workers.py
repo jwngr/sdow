@@ -6,11 +6,34 @@ import subprocess
 import sys
 import tempfile
 from array import array
+from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from benchmarks.landmarks.test_search import oracle
+
+
+def oracle(out, source, target):
+    distances = [None] * len(out)
+    distances[source] = 0
+    queue = deque([source])
+    while queue:
+        node = queue.popleft()
+        for neighbor in out[node]:
+            if distances[neighbor] is None:
+                distances[neighbor] = distances[node] + 1
+                queue.append(neighbor)
+    if distances[target] is None:
+        return []
+
+    def visit(node):
+        if node == target:
+            return [[node]]
+        return [[node] + path for neighbor in out[node]
+                if distances[neighbor] == distances[node] + 1
+                and distances[neighbor] <= distances[target]
+                for path in visit(neighbor)]
+    return visit(source)
 
 
 def run(out, directory, executables):
