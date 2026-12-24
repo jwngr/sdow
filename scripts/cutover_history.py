@@ -24,7 +24,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
-REQUIRED_COLUMNS = {'source_id', 'target_id', 'duration', 'degrees_count', 'paths_count'}
+REQUIRED_COLUMNS = {'source_id', 'target_id', 'duration', 'degrees_count', 'paths_count', 't'}
 FORMAT = 'sdow-history-snapshot-v1'
 
 

@@ -92,6 +92,13 @@ class CutoverHistoryTest(unittest.TestCase):
     def make_snapshot(self):
         return cutover.snapshot(self.source, self.root, reserve_bytes=0)
 
+    def test_rejects_history_without_timestamp_column(self):
+        incomplete = self.root / 'incomplete.sqlite'
+        with sqlite3.connect(incomplete) as db:
+            db.execute('CREATE TABLE searches (source_id INTEGER, target_id INTEGER, duration REAL, degrees_count INTEGER, paths_count INTEGER)')
+        with self.assertRaisesRegex(ValueError, 'expected searches table'):
+            cutover.snapshot(incomplete, self.root, reserve_bytes=0)
+
     def test_snapshot_is_consistent_and_excludes_later_writes(self):
         manifest = self.make_snapshot()
         info = json.loads(manifest.read_text())
