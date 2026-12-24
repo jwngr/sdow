@@ -11,7 +11,8 @@ class BatchTitleTest(unittest.TestCase):
     def setUp(self):
         self.db = Database.__new__(Database)
         self.db._lock = threading.RLock()
-        self.db.graph = None
+        self.db.graph = object()
+        self.db._title_cache = OrderedDict()
         self.db.sdow_conn = sqlite3.connect(':memory:')
         self.db.sdow_cursor = self.db.sdow_conn.cursor()
         self.db.sdow_cursor.execute('CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT)')

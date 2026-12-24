@@ -9,9 +9,9 @@ encyclopedia.
 ## Documentation
 
 - [Data Source](./docs/data-source.md) - Where data for the project comes from, including how to
-  download or generate the Six Degrees of Wikipedia database yourself.
+  download or build the Wikipedia graph.
 - [Web Server Setup](./docs/web-server-setup.md) - How to set up a web server to run a production
-  version of the Six Degrees of Wikipedia website.
+  version of the Six Degrees of Wikipedia website with Terraform.
 - [Local Setup](.github/CONTRIBUTING.md) - How to set up your local machine to run your own version
   of Six Degrees of Wikipedia.
 - [Packed Graph Local Setup](./docs/packed-local.md) - Build and search a local packed Wikipedia graph.

@@ -1,10 +1,9 @@
 import concurrent.futures
-import os
 import sqlite3
 import tempfile
 import unittest
+import threading
 from pathlib import Path
-from unittest import mock
 from sdow.database import Database
 
 
@@ -15,8 +14,10 @@ class HistoryTest(unittest.TestCase):
             sqlite3.connect(metadata).close()
             with sqlite3.connect(history) as conn:
                 conn.execute('CREATE TABLE searches (source_id INTEGER, target_id INTEGER, duration REAL, degrees_count INTEGER, paths_count INTEGER, created_at TEXT)')
-            with mock.patch.dict(os.environ, {'SDOW_SEARCH_ENGINE':'python'}):
-                db=Database(str(metadata),str(history))
+            db=Database.__new__(Database)
+            db._history_lock = threading.RLock()
+            db.sdow_conn = sqlite3.connect(metadata)
+            db.searches_conn = sqlite3.connect(history, check_same_thread=False)
             try:
                 def write(i):
                     db.insert_result({'source_id':i+1,'target_id':i+2,'duration':.1,'paths':[[i+1,i+2]]})
