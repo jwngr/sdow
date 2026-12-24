@@ -15,8 +15,8 @@ jobs:
       matrix:
         python-version: ['3.12', '3.13']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -31,7 +31,7 @@ jobs:
         run: python -m pip install --require-hashes --target "$RUNNER_TEMP/sdow-locked" -r infra/gcp/requirements.lock
       - name: GCP deployment tests
         run: python -m unittest discover -s infra/gcp -p 'test_*.py' -v
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         if: ${{ matrix.python-version == '3.12' && hashFiles('infra/gcp/example/main.tf') != '' }}
       - name: Validate Terraform
         if: ${{ matrix.python-version == '3.12' && hashFiles('infra/gcp/example/main.tf') != '' }}

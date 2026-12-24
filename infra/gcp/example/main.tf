@@ -3,7 +3,7 @@ terraform {
   required_providers {
     google = {
       source  = "hashicorp/google"
-      version = "~> 7.30"
+      version = "~> 8.12"
     }
   }
   # Set bucket and prefix with -backend-config during init; use a private bucket.
