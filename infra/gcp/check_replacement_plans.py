@@ -14,6 +14,8 @@ def main():
         'changed_app': {'candidate': ['delete', 'create']},
         'changed_ssh_key': {'candidate': ['delete', 'create']},
         'new_candidate': {'candidate': ['no-op'], 'candidate-2': ['create']},
+        'changed_shared_config_and_new_candidate': {
+            'candidate': ['delete', 'create'], 'candidate-2': ['create']},
     }
     seen = set()
     for line in sys.stdin:
