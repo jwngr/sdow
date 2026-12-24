@@ -1,0 +1,191 @@
+"""Exercise deployment configuration and certificate lifecycle without root."""
+import concurrent.futures
+import http.client
+import http.server
+import os
+import re
+import socket
+import ssl
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+GCP = ROOT / 'infra/gcp'
+
+
+def supports_http2_directive():
+    nginx = shutil.which('nginx')
+    if not nginx:
+        return False
+    version = subprocess.run([nginx, '-v'], capture_output=True, text=True)
+    match = re.search(r'nginx/(\d+)\.(\d+)\.(\d+)', version.stderr)
+    return bool(match and tuple(map(int, match.groups())) >= (1, 25, 1))
+
+
+class DeploymentTest(unittest.TestCase):
+    def test_candidate_does_not_enable_backup_timer(self):
+        startup = (GCP / 'startup.sh').read_text()
+        self.assertIn('systemctl enable --now sdow-health.timer', startup)
+        self.assertNotIn('systemctl enable --now sdow-backup.timer', startup)
+        self.assertIn('Unit=sdow-scheduled-backup.service', startup)
+        instructions = (ROOT / 'docs/deploying-a-new-server.md').read_text()
+        self.assertIn('sudo systemctl enable --now sdow-backup.timer', instructions)
+        self.assertGreater(instructions.index('sudo systemctl enable --now sdow-backup.timer'),
+                           instructions.index('## Switch and retire'))
+
+    def test_tls_config_limits_only_search_and_has_security_headers(self):
+        conf = (GCP / 'nginx-https.conf').read_text()
+        self.assertIn('limit_req_zone $binary_remote_addr', conf)
+        self.assertIn('http2 on;', conf)
+        self.assertIn('X-Content-Type-Options "nosniff" always', conf)
+        paths = conf.split('location = /paths {', 1)[1].split('}', 1)[0]
+        health = conf.split('location = /ok {', 1)[1].split('}', 1)[0]
+        self.assertIn('limit_req zone=sdow_search', paths)
+        self.assertIn('limit_req_status 429', paths)
+        self.assertNotIn('limit_req ', health)
+
+    @unittest.skipUnless(supports_http2_directive() and shutil.which('openssl'), 'nginx 1.25.1+ and openssl are required')
+    def test_nginx_limits_search_requests_but_not_health(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.send_response(200)
+                self.end_headers()
+            do_GET = do_POST
+            def log_message(self, *args):
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            cert, key = root / 'cert.pem', root / 'key.pem'
+            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                            '-keyout', str(key), '-out', str(cert), '-days', '1',
+                            '-subj', '/CN=localhost'], check=True, capture_output=True)
+            backend = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+            thread = threading.Thread(target=backend.serve_forever, daemon=True)
+            thread.start()
+            self.addCleanup(backend.server_close)
+            self.addCleanup(backend.shutdown)
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                port = sock.getsockname()[1]
+            conf = (GCP / 'nginx-https.conf').read_text()
+            conf = conf.replace('listen 443 ssl;', f'listen 127.0.0.1:{port} ssl;')
+            conf = conf.replace('__HOST_PLACEHOLDER__', 'localhost')
+            conf = conf.replace('/etc/sdow/tls/current/fullchain.pem', str(cert))
+            conf = conf.replace('/etc/sdow/tls/current/privkey.pem', str(key))
+            conf = conf.replace('127.0.0.1:8000', f'127.0.0.1:{backend.server_port}')
+            conf = conf.replace('/var/lib/sdow-control/unhealthy', str(root / 'unhealthy'))
+            config = root / 'nginx.conf'
+            config.write_text(f'pid {root}/nginx.pid;\nerror_log {root}/error.log;\nevents {{}}\nhttp {{\n{conf}\n}}\n')
+            nginx = shutil.which('nginx')
+            subprocess.run([nginx, '-p', str(root), '-c', str(config), '-t'],
+                           check=True, capture_output=True)
+            process = subprocess.Popen([nginx, '-p', str(root), '-c', str(config), '-g', 'daemon off;'],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            def stop_nginx():
+                process.terminate()
+                try:
+                    process.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+            self.addCleanup(stop_nginx)
+            context = ssl._create_unverified_context()
+            def request(path):
+                conn = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=6)
+                try:
+                    conn.request('POST' if path == '/paths' else 'GET', path)
+                    response = conn.getresponse()
+                    response.read()
+                    return response.status, response.getheader('X-Content-Type-Options')
+                finally:
+                    conn.close()
+            for attempt in range(100):
+                if process.poll() is not None:
+                    self.fail('nginx failed to start: ' + process.stderr.read().decode())
+                try:
+                    self.assertEqual(request('/ok'), (200, 'nosniff'))
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.05)
+            else:
+                self.fail('nginx did not start')
+            barrier = threading.Barrier(8)
+            def search():
+                barrier.wait(timeout=5)
+                return request('/paths')
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                outcomes = list(pool.map(lambda _: search(), range(8)))
+            self.assertIn((429, 'nosniff'), outcomes)
+            self.assertIn((200, 'nosniff'), outcomes)
+            self.assertEqual(request('/ok'), (200, 'nosniff'))
+
+    @unittest.skipUnless(shutil.which('openssl'), 'openssl is required')
+    def test_certificate_failed_install_and_rotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            bindir = root / 'bin'
+            bindir.mkdir()
+            # Replace absolute paths only in a private copy; no real system files are touched.
+            script = (GCP / 'install_tls.sh').read_text()
+            for source, dest in [('/etc/sdow', root / 'etc/sdow'),
+                                 ('/run/sdow-tls-install.lock', root / 'install.lock'),
+                                 ('/opt/sdow/deploy/activate_https.sh', root / 'activate.sh')]:
+                script = script.replace(source, str(dest))
+            installer = root / 'install.sh'
+            installer.write_text(script)
+            activate = root / 'activate.sh'
+            activate.write_text('#!/bin/sh\nexit "${FAIL_ACTIVATE:-0}"\n')
+            activate.chmod(0o755)
+            for name, body in {
+                'flock': 'exit 0',
+                'nginx': 'exit 0',
+                'systemctl': 'exit 0',
+                'openssl': '''case "$1 $*" in
+                  *-checkhost*) echo 'does match certificate';;
+                  *) echo valid;;
+                esac''',
+            }.items():
+                path = bindir / name
+                path.write_text('#!/bin/sh\n' + body + '\n')
+                path.chmod(0o755)
+            # GNU mv -Tf is used on Debian; emulate its atomic rename on macOS.
+            mv = bindir / 'mv'
+            mv.write_text('#!/usr/bin/env python3\nimport os,sys\nos.replace(sys.argv[-2], sys.argv[-1])\n')
+            mv.chmod(0o755)
+            cert, key = root / 'cert.pem', root / 'key.pem'
+            cert.write_text('certificate')
+            key.write_text('private key')
+            env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ['PATH'])
+            tls = root / 'etc/sdow/tls'
+            def run(fail=False, certificate=cert):
+                return subprocess.run(['bash', str(installer), 'example.com', str(certificate), str(key)],
+                                      env=dict(env, FAIL_ACTIVATE='1' if fail else '0'),
+                                      capture_output=True, text=True)
+            self.assertNotEqual(run(certificate=root / 'missing').returncode, 0)
+            self.assertEqual(list((tls / 'releases').glob('cert.*')), [])
+            self.assertEqual(run().returncode, 0)
+            first = (tls / 'current').resolve()
+            self.assertNotEqual(run(fail=True).returncode, 0)
+            self.assertEqual((tls / 'current').resolve(), first)
+            self.assertEqual(list((tls / 'releases').glob('cert.*')), [first])
+            self.assertEqual(run().returncode, 0)
+            second = (tls / 'current').resolve()
+            self.assertEqual(run().returncode, 0)
+            third = (tls / 'current').resolve()
+            self.assertEqual(set((tls / 'releases').glob('cert.*')), {second, third})
+            self.assertEqual((third / 'privkey.pem').stat().st_mode & 0o777, 0o600)
+
+    def test_issuance_installs_once_before_renewal_hook_is_added(self):
+        script = (GCP / 'renew_cert.sh').read_text()
+        self.assertLess(script.index('certbot certonly'), script.index("cat > /etc/letsencrypt/renewal-hooks/deploy/sdow"))
+        self.assertEqual(script.count('/opt/sdow/deploy/install_tls.sh "$hostname"'), 1)
+
+
+if __name__ == '__main__':
+    unittest.main()

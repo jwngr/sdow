@@ -48,10 +48,18 @@ variable "machine_type" {
 variable "disk_size_gb" {
   type    = number
   default = 32
+  validation {
+    condition     = var.disk_size_gb >= 10 && floor(var.disk_size_gb) == var.disk_size_gb
+    error_message = "disk_size_gb must be a whole number of at least 10 GiB"
+  }
 }
 variable "max_run_seconds" {
   type    = number
   default = 0
+  validation {
+    condition     = var.max_run_seconds >= 0 && floor(var.max_run_seconds) == var.max_run_seconds
+    error_message = "max_run_seconds must be a nonnegative whole number of seconds"
+  }
 }
 variable "ssh_username" {
   type    = string
@@ -112,6 +120,10 @@ variable "public_network_tags" {
 variable "uptime_alert_check_id" {
   type    = string
   default = ""
+  validation {
+    condition     = var.uptime_alert_check_id == "" || can(regex("^[A-Za-z0-9_-]+$", var.uptime_alert_check_id))
+    error_message = "uptime_alert_check_id must be empty or an uptime check ID"
+  }
 }
 variable "uptime_alert_notification_channels" {
   type    = list(string)
