@@ -190,6 +190,10 @@ def stream_fast_links(conn, src, work, binary_edges=False):
     print('Building and sorting edges', flush=True)
     max_page = conn.execute('SELECT MAX(id) FROM pages').fetchone()[0]
     max_target = conn.execute('SELECT MAX(id) FROM target').fetchone()[0]
+    if max_page is None:
+        raise ValueError('Cannot build graph: no pages in dump')
+    if max_target is None:
+        raise ValueError('Cannot build graph: no link targets in dump')
     if conn.execute('SELECT MIN(id) FROM pages').fetchone()[0] <= 0:
         raise ValueError('Page IDs must be positive in the lookup format')
     if max_page >= 2**32 - 1 or max_target >= 2**32 - 1:

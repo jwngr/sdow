@@ -155,10 +155,10 @@ class RustSearch:
       raise RustSearchError('Rust search cannot be used after fork')
     if self.closed:
       raise RustSearchError('Rust search is closed')
+    if source < 0 or target < 0 or source >= self.nodes or target >= self.nodes:
+      return []
     if source == target:
       return [[source]]
-    if source >= self.nodes or target >= self.nodes:
-      return []
     deadline = time.monotonic() + self.timeout
     if not self.waiting.acquire(blocking=False):
       raise RustSearchError('Rust search queue is full')
