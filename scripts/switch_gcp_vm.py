@@ -37,7 +37,7 @@ def external_config(vm):
         raise ValueError('Expected at most one external access configuration')
     if not configs:
         return None
-    if configs[0].get('name') != 'external-nat' or not configs[0].get('natIP'):
+    if configs[0].get('name') not in ('External NAT', 'external-nat') or not configs[0].get('natIP'):
         raise ValueError('Unexpected external access configuration')
     return configs[0]['natIP']
 
@@ -85,8 +85,11 @@ def switch(project, zone, old_name, new_name, address_name, expected_ip):
         if old.get('status') != 'TERMINATED':
             raise RuntimeError('Old VM has not stopped; wait and rerun')
         old_ip = external_config(old)
+        if old_ip not in (None, expected_ip):
+            raise RuntimeError('Old VM address changed while stopping; inspect and rerun')
     if old_ip == expected_ip:
-        call(['instances', 'delete-access-config', old_name, '--access-config-name=external-nat', *common])
+        old_config = old['networkInterfaces'][0]['accessConfigs'][0]['name']
+        call(['instances', 'delete-access-config', old_name, '--access-config-name=' + old_config, *common])
         if external_config(instance(project, zone, old_name)) is not None:
             raise RuntimeError('Old address is still attached; wait and rerun')
     new = instance(project, zone, new_name)
@@ -94,7 +97,8 @@ def switch(project, zone, old_name, new_name, address_name, expected_ip):
     if new_ip == expected_ip:
         return 'switched'
     if new_ip is not None:
-        call(['instances', 'delete-access-config', new_name, '--access-config-name=external-nat', *common])
+        new_config = new['networkInterfaces'][0]['accessConfigs'][0]['name']
+        call(['instances', 'delete-access-config', new_name, '--access-config-name=' + new_config, *common])
         if external_config(instance(project, zone, new_name)) is not None:
             raise RuntimeError('Candidate address is still attached; wait and rerun')
     reserved = address(project, region, address_name)

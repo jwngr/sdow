@@ -7,11 +7,16 @@ from scripts import switch_gcp_vm as switch
 
 class FakeCompute:
     def __init__(self):
-        self.old = {'status': 'RUNNING', 'selfLink': 'old-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'external-nat', 'natIP': '192.0.2.10'}]}]}
+        self.old = {'status': 'RUNNING', 'selfLink': 'old-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'External NAT', 'natIP': '192.0.2.10'}]}]}
         self.new = {'status': 'RUNNING', 'selfLink': 'new-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'external-nat', 'natIP': '192.0.2.20'}]}]}
         self.reserved = {'address': '192.0.2.10', 'addressType': 'EXTERNAL', 'users': ['old-link']}
         self.ops = []
         self.fail_after = None
+
+    @staticmethod
+    def assert_config_name(args, configs):
+        if not configs or '--access-config-name=' + configs[0]['name'] not in args:
+            raise AssertionError('delete must use the actual access configuration name')
 
     def get_instance(self, project, zone, name):
         return copy.deepcopy(self.old if name == 'old-vm' else self.new)
@@ -27,6 +32,8 @@ class FakeCompute:
         if operation == 'stop':
             vm['status'] = 'TERMINATED'
         elif operation == 'delete-access-config':
+            current = cfg.get('accessConfigs', [])
+            self.assert_config_name(args, current)
             current = cfg.pop('accessConfigs', [])
             if current and current[0]['natIP'] == self.reserved['address']:
                 self.reserved['users'] = []
@@ -57,6 +64,17 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(self.cloud.ops, ['stop:old-vm', 'delete-access-config:old-vm', 'delete-access-config:new-vm', 'add-access-config:new-vm'])
         self.assertEqual(self.run_switch(), 'already switched')
         self.assertEqual(len(self.cloud.ops), 4)
+
+    def test_candidate_can_also_use_default_access_config_name(self):
+        self.cloud.new['networkInterfaces'][0]['accessConfigs'][0]['name'] = 'External NAT'
+        self.assertEqual(self.run_switch(), 'switched')
+        self.assertEqual(self.run_switch(), 'already switched')
+
+    def test_unknown_config_is_rejected_before_mutation(self):
+        self.cloud.old['networkInterfaces'][0]['accessConfigs'][0]['name'] = 'other'
+        with self.assertRaisesRegex(ValueError, 'Unexpected external access configuration'):
+            self.run_switch()
+        self.assertEqual(self.cloud.ops, [])
 
     def test_lost_response_can_be_reconciled_without_repeating_completed_step(self):
         for failure in ('stop', 'delete-access-config', 'add-access-config'):
