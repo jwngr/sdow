@@ -26,6 +26,28 @@ locals {
   "__BACKUP_ACL_MODE__", var.backup_acl_mode)
 }
 
+# The startup script cannot reconcile configuration after the initial install.
+# Force a fresh VM whenever its boot-time configuration changes. A separate
+# trigger per name ensures adding a candidate does not replace the active VM.
+resource "terraform_data" "vm_configuration" {
+  for_each = var.instance_names
+  triggers_replace = sha256(jsonencode({
+    startup               = local.startup
+    project_id            = var.project_id
+    zone                  = var.zone
+    service_account_id    = var.service_account_id
+    image                 = var.image
+    machine_type          = var.machine_type
+    disk_size_gb          = var.disk_size_gb
+    boot_disk_auto_delete = var.boot_disk_auto_delete
+    ssh_username          = var.ssh_username
+    ssh_public_key        = var.ssh_public_key
+    max_run_seconds       = var.max_run_seconds
+    purpose_label         = var.purpose_label
+    public_network_tags   = sort(var.public_network_tags)
+  }))
+}
+
 resource "google_compute_instance" "app" {
   for_each     = var.instance_names
   project      = var.project_id
@@ -71,6 +93,7 @@ resource "google_compute_instance" "app" {
   }
 
   lifecycle {
+    replace_triggered_by = [terraform_data.vm_configuration[each.key]]
     precondition {
       condition     = var.allow_empty_history || var.backup_bucket != ""
       error_message = "A backup bucket is required unless this is a disposable empty-history test."
