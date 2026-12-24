@@ -1,0 +1,163 @@
+resource "google_service_account" "app" {
+  project      = var.project_id
+  account_id   = var.service_account_id
+  display_name = "SDOW deployment ${var.service_account_id}"
+}
+
+resource "google_storage_bucket_iam_member" "artifacts" {
+  bucket = var.artifact_bucket
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.app.email}"
+}
+
+locals {
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+    file("${path.module}/startup.sh"),
+    "__ARTIFACT_BUCKET__", var.artifact_bucket),
+    "__BILLING_PROJECT__", var.project_id),
+    "__APP_SHA256__", var.app_sha256),
+    "__GRAPH_SHA256__", var.graph_sha256),
+    "__METADATA_SHA256__", var.metadata_sha256),
+    "__SDOW_OFFLINE__", var.offline ? "1" : "0"),
+    "__ALLOW_EMPTY_HISTORY__", var.allow_empty_history ? "1" : "0"),
+    "__SDOW_HOSTNAME__", var.hostname),
+    "__BACKUP_BUCKET__", var.backup_bucket),
+    "__BACKUP_BILLING_PROJECT__", var.backup_billing_project),
+  "__BACKUP_ACL_MODE__", var.backup_acl_mode)
+}
+
+resource "google_compute_instance" "app" {
+  for_each     = var.instance_names
+  project      = var.project_id
+  zone         = var.zone
+  name         = each.value
+  machine_type = var.machine_type
+  labels       = { purpose = var.purpose_label }
+  tags         = var.public_network_tags
+
+  boot_disk {
+    auto_delete = var.boot_disk_auto_delete
+    initialize_params {
+      image = var.image
+      size  = var.disk_size_gb
+      type  = "pd-ssd"
+    }
+  }
+
+  network_interface {
+    network = "default"
+    access_config {}
+  }
+
+  metadata = {
+    "block-project-ssh-keys" = "TRUE"
+    "ssh-keys"               = "${var.ssh_username}:${var.ssh_public_key}"
+    "startup-script"         = local.startup
+  }
+
+  service_account {
+    email  = google_service_account.app.email
+    scopes = [var.backup_bucket == "" ? "https://www.googleapis.com/auth/devstorage.read_only" : "https://www.googleapis.com/auth/devstorage.read_write"]
+  }
+
+  scheduling {
+    automatic_restart           = true
+    on_host_maintenance         = "MIGRATE"
+    instance_termination_action = var.max_run_seconds > 0 ? "DELETE" : null
+    dynamic "max_run_duration" {
+      for_each = var.max_run_seconds > 0 ? [var.max_run_seconds] : []
+      content { seconds = max_run_duration.value }
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.allow_empty_history || var.backup_bucket != ""
+      error_message = "A backup bucket is required unless this is a disposable empty-history test."
+    }
+  }
+
+  depends_on = [
+    google_storage_bucket_iam_member.artifacts,
+    google_storage_bucket_iam_member.backup_writer,
+    google_storage_bucket_iam_member.cutover_reader,
+    google_project_iam_member.backup_billing,
+  ]
+}
+
+output "instances" {
+  value = { for name, vm in google_compute_instance.app : name => {
+    external_ip = vm.network_interface[0].access_config[0].nat_ip
+    internal_ip = vm.network_interface[0].network_ip
+  } }
+}
+
+# Adding these IAM bindings does not change or replace the bucket. The condition
+# limits object creation to backup names; requester-pays needs service usage.
+resource "google_storage_bucket_iam_member" "backup_writer" {
+  count  = var.backup_bucket == "" ? 0 : 1
+  bucket = var.backup_bucket
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.app.email}"
+  # IAM conditions require uniform bucket access. Existing sdow-prod uses
+  # fine-grained ACLs; objectCreator still cannot overwrite or delete objects.
+  dynamic "condition" {
+    for_each = var.backup_acl_mode == "uniform" ? [1] : []
+    content {
+      title       = "sdow-history-backups"
+      description = "Write only under the history backup prefix"
+      expression  = "resource.name.startsWith('projects/_/buckets/${var.backup_bucket}/objects/backups/')"
+    }
+  }
+}
+
+# The candidate must read the private snapshot created during cutover.
+# Fine-grained buckets cannot use IAM conditions, so reader access covers the
+# bucket; uniform buckets restrict access to the cutover prefix.
+resource "google_storage_bucket_iam_member" "cutover_reader" {
+  count  = var.backup_bucket == "" ? 0 : 1
+  bucket = var.backup_bucket
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.app.email}"
+  dynamic "condition" {
+    for_each = var.backup_acl_mode == "uniform" ? [1] : []
+    content {
+      title       = "sdow-cutover-history"
+      description = "Read cutover history snapshots"
+      expression  = "resource.name.startsWith('projects/_/buckets/${var.backup_bucket}/objects/cutovers/')"
+    }
+  }
+}
+
+resource "google_project_iam_member" "backup_billing" {
+  count   = var.backup_bucket != "" && var.backup_billing_project != "" ? 1 : 0
+  project = var.backup_billing_project
+  role    = "roles/serviceusage.serviceUsageConsumer"
+  member  = "serviceAccount:${google_service_account.app.email}"
+}
+
+# Reuse the existing uptime check/channel. The policy is opt-in and defaults off.
+resource "google_monitoring_alert_policy" "uptime" {
+  count                 = var.uptime_alert_check_id == "" ? 0 : 1
+  project               = var.project_id
+  display_name          = "SDOW API uptime"
+  combiner              = "OR"
+  enabled               = var.uptime_alert_enabled
+  notification_channels = var.uptime_alert_notification_channels
+  conditions {
+    display_name = "SDOW HTTPS uptime check failed"
+    condition_threshold {
+      filter          = "metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.label.\"check_id\"=\"${var.uptime_alert_check_id}\""
+      comparison      = "COMPARISON_LT"
+      threshold_value = 1
+      duration        = "300s"
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_NEXT_OLDER"
+        cross_series_reducer = "REDUCE_COUNT_TRUE"
+        group_by_fields      = ["resource.label.project_id", "resource.label.host"]
+      }
+      trigger { count = 1 }
+    }
+  }
+}

@@ -1,0 +1,27 @@
+# GCP VM deployment module
+
+This module provisions a dedicated service account, artifact access, and one or more GCE VMs for the packed Rust-backed service. The VM checks the SHA-256 of its application, graph and metadata before installation, binds the application to loopback, and refuses an empty history database by default. The startup script configures nginx, certificate installation and renewal helpers, a SQLite online-backup timer, and a local health check. The optional alert policy uses an existing uptime check and notification channel. Nothing in this module automatically transfers live history or moves the production IP.
+
+**This is a deployment foundation, not an automatic production switch.** Prepare a candidate and use the [simple cutover procedure](../../docs/simple-cutover.md) after verifying history, HTTPS and service health. Searches written after the snapshot are not transferred; returning to the old VM does not copy searches back. This module does not manage Terraform's state backend or the reserved production IP. The production state must be private, durable and lockable before applying this module to a real deployment.
+
+On later boots `/opt/sdow/.ready` records artifact identities and file sizes. If they match and the installed service is present, startup reuses the graph and metadata without downloading them. The fast reboot check does not detect same-size disk corruption. Bootstrap installs pinned direct Python dependencies, but their transitive dependencies are not yet locked; a prebuilt, pinned and verified application bundle would be preferable for production.
+
+Backups use SQLite's online backup, validate a temporary copy, gzip an SQL dump, upload to a unique object with a generation precondition, and verify its reported size and checksum. For a fine-grained bucket, configure `backup_acl_mode = "private"`: the existing production bucket has a public default object ACL, so omitting this setting would expose search history. Requester-pays buckets also need the configured billing project and appropriate service-usage permission. The service account receives read access for cutover snapshots; when the backup bucket uses fine-grained ACLs, Google Cloud does not support IAM conditions on that bucket, so this read grant applies to the whole bucket. Verify restoration and retention independently before relying on backups. Do not put secrets in startup metadata or Terraform variables; install TLS keys through a protected channel.
+
+Production defaults leave `boot_disk_auto_delete` false to avoid destroying history with a VM. A deleted VM can therefore leave a billable disk; verify and remove it after migration when safe. The production Terraform state must have a durable, restricted, lockable backend: the rehearsal's temporary local state is not appropriate for production. Account for any state and backup storage, network usage, and overlap of old and new machines when estimating cost.
+
+## Preparing a deployment
+
+`example/` is a root configuration using a GCS state backend. Set up a private, durable state bucket first; supply its name and prefix with `terraform init -backend-config="bucket=..." -backend-config="prefix=..."`. Populate the example's variables in a private tfvars file (or through the environment), review the resulting plan, and apply only to the intended new resources. The example uses `backup_acl_mode = "private"` for a fine-grained backup bucket; change it to `"uniform"` for a uniform-access bucket. The module creates a new service account and does not adopt the existing VM, IP, DNS, state bucket or firewall rules. Supply the network tags needed by your existing HTTP/HTTPS firewall rules. The default boot disk is retained when the VM is deleted and must be explicitly removed after verifying the replacement and backup.
+
+Create the application bundle from the exact source revision to deploy, and upload it with the matching immutable graph files to the artifact bucket under the exact object names `app.tar.gz`, `graph.bin` and `metadata.sqlite`:
+
+```sh
+python3 infra/gcp/build_bundle.py /path/to/new/app.tar.gz
+python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' /path/to/new-dataset/graph.bin
+python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' /path/to/new-dataset/metadata.sqlite
+```
+
+The bundle command prints the application SHA-256. Supply all three digests as Terraform variables, then use `gcloud storage cp` with the appropriate billing project and private bucket permissions to publish the files. An existing artifact object must not be changed while a VM is starting; use a dedicated immutable bucket or otherwise pin your deployment process to known files. The VM verifies the three digests on its initial download. Never put history, certificate keys, or credentials in the bundle.
+
+Before moving traffic, install and test the history snapshot and the real hostname's certificate using a private connection. Run a manual backup (`systemctl start sdow-backup.service`), verify its restore, and check `/ok`, HTTPS and monitoring. `/ok` reports unhealthy when the backup is unverified or stale, the disk is low, a service is down, or the certificate is invalid or expiring. The deployment starts without a traffic gate; do not expose the candidate to production traffic until it is ready. After the switch, run `deploy/renew_cert.sh HOSTNAME EMAIL` on the candidate to obtain and enable certificate renewal.

@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Create the application artifact consumed by the GCP startup script."""
+import argparse
+import hashlib
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+BACKEND = ('__init__.py', 'breadth_first_search.py', 'database.py', 'helpers.py',
+           'native_search.py', 'packed_graph.py', 'process_memory.py', 'server.py')
+DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
+          'install_tls.sh', 'nginx-http.conf', 'nginx-https.conf', 'renew_cert.sh')
+
+
+def build(destination):
+    entries = [(ROOT / 'sdow' / name, 'sdow/' + name) for name in BACKEND]
+    entries += [(ROOT / 'infra/gcp' / name, 'deploy/' + name) for name in DEPLOY]
+    entries += [(ROOT / 'sdow/native/rust_search.rs', 'rust_search.rs'),
+                (ROOT / 'sql/createSearchesTable.sql', 'createSearchesTable.sql')]
+    with tarfile.open(destination, 'x:gz') as archive:
+        for source, name in entries:
+            if not source.is_file():
+                raise FileNotFoundError(source)
+            info = archive.gettarinfo(str(source), arcname=name)
+            info.uid = info.gid = 0
+            info.uname = info.gname = ''
+            info.mode = 0o755 if source.suffix == '.sh' else 0o644
+            with source.open('rb') as stream:
+                archive.addfile(info, stream)
+    with destination.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('output', type=Path, help='new app.tar.gz file')
+    args = parser.parse_args()
+    print(build(args.output))
+
+
+if __name__ == '__main__':
+    main()
