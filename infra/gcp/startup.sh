@@ -6,7 +6,6 @@ exec 9>/run/sdow-bootstrap.lock
 flock 9
 export DEBIAN_FRONTEND=noninteractive
 export SDOW_ARTIFACT_BUCKET='__ARTIFACT_BUCKET__'
-export SDOW_BILLING_PROJECT='__BILLING_PROJECT__'
 export SDOW_ARTIFACT_BILLING_PROJECT='__ARTIFACT_BILLING_PROJECT__'
 export SDOW_APP_SHA256='__APP_SHA256__'
 export SDOW_GRAPH_SHA256='__GRAPH_SHA256__'
@@ -84,7 +83,7 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl enable --now nginx
 python3 -m venv /opt/sdow/venv
-/opt/sdow/venv/bin/pip install --disable-pip-version-check -r /opt/sdow/requirements.txt
+/opt/sdow/venv/bin/pip install --disable-pip-version-check --require-hashes -r /opt/sdow/requirements.lock
 rustc --edition=2021 -O /opt/sdow/rust_search.rs -o /opt/sdow/rust-search
 if ! id sdowtrial >/dev/null 2>&1; then useradd --system --home-dir /var/lib/sdow --shell /usr/sbin/nologin sdowtrial; fi
 if [ ! -e /var/lib/sdow/searches.sqlite ] && [ "$SDOW_ALLOW_EMPTY_HISTORY" = "1" ]; then
@@ -136,7 +135,7 @@ ExecStart=/usr/bin/flock --nonblock /var/lib/sdow/.backup.lock /opt/sdow/venv/bi
 UNIT
  cat > /etc/systemd/system/sdow-scheduled-backup.service <<'UNIT'
 [Unit]
-Description=Run SDOW scheduled backup only on the active machine
+Description=Run SDOW scheduled history backup
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/systemctl start sdow-backup.service
@@ -180,7 +179,8 @@ systemctl daemon-reload
 systemctl reset-failed sdow-trial.service || true
 systemctl enable sdow-trial.service
 if [ -n "$SDOW_BACKUP_BUCKET" ]; then
- systemctl enable --now sdow-backup.timer sdow-health.timer
+ # A candidate is not a production backup source until explicitly promoted.
+ systemctl enable --now sdow-health.timer
 fi
 if [ -s /var/lib/sdow/searches.sqlite ]; then
  systemctl start sdow-trial.service

@@ -15,7 +15,7 @@ DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
 def build(destination):
     entries = [(ROOT / 'sdow' / name, 'sdow/' + name) for name in BACKEND]
     entries += [(ROOT / 'infra/gcp' / name, 'deploy/' + name) for name in DEPLOY]
-    entries += [(ROOT / 'requirements.txt', 'requirements.txt'),
+    entries += [(ROOT / 'infra/gcp/requirements.lock', 'requirements.lock'),
                 (ROOT / 'sdow/rust/search.rs', 'rust_search.rs'),
                 (ROOT / 'sql/createSearchesTable.sql', 'createSearchesTable.sql')]
     with tarfile.open(destination, 'x:gz') as archive:

@@ -26,6 +26,9 @@ jobs:
         run: python -m unittest discover -s sdow -p 'test_*.py' -v
       - name: Download and deployment script tests
         run: python -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Verify locked production dependencies
+        if: ${{ matrix.python-version == '3.13' && hashFiles('infra/gcp/requirements.lock') != '' }}
+        run: python -m pip install --require-hashes --target "$RUNNER_TEMP/sdow-locked" -r infra/gcp/requirements.lock
       - name: GCP deployment tests
         run: python -m unittest discover -s infra/gcp -p 'test_*.py' -v
       - uses: hashicorp/setup-terraform@v4

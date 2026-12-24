@@ -8,6 +8,17 @@ from infra.gcp.build_bundle import build
 
 
 class BundleTest(unittest.TestCase):
+    def test_locked_versions_match_direct_requirements(self):
+        root = Path(__file__).resolve().parents[2]
+        direct = dict(line.replace(' ', '').split('==') for line in
+                      (root / 'requirements.txt').read_text().splitlines() if line.strip())
+        locked = dict(line.split('==', 1)[0:2] for line in
+                      (root / 'infra/gcp/requirements.lock').read_text().splitlines()
+                      if line and not line[0].isspace() and '==' in line)
+        for name, version in direct.items():
+            with self.subTest(name=name):
+                self.assertEqual(locked[name].split()[0], version)
+
     def test_bundle_contains_only_the_application_and_deploy_files(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'app.tar.gz'
@@ -17,9 +28,9 @@ class BundleTest(unittest.TestCase):
                 names = set(archive.getnames())
                 self.assertIn('sdow/server.py', names)
                 self.assertIn('sdow/rust_search.py', names)
-                self.assertIn('requirements.txt', names)
-                self.assertEqual(archive.extractfile('requirements.txt').read(),
-                                 (Path(__file__).resolve().parents[2] / 'requirements.txt').read_bytes())
+                self.assertIn('requirements.lock', names)
+                self.assertEqual(archive.extractfile('requirements.lock').read(),
+                                 (Path(__file__).resolve().parents[2] / 'infra/gcp/requirements.lock').read_bytes())
                 self.assertNotIn('sdow/breadth_first_search.py', names)
                 self.assertIn('rust_search.rs', names)
                 self.assertIn('deploy/nginx-https.conf', names)
