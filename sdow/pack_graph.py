@@ -8,7 +8,14 @@ import resource
 import sqlite3
 import struct
 import subprocess
+import sys
 from pathlib import Path
+
+
+def max_rss_bytes(who):
+  """Normalize getrusage peak RSS to bytes on Linux and macOS."""
+  rss = resource.getrusage(who).ru_maxrss
+  return rss * 1024 if sys.platform.startswith('linux') else rss
 
 
 def pack(work):
@@ -63,8 +70,8 @@ def pack(work):
         raise
       out.flush()
   return {'nodes_in_id_range': nodes, 'edges': count, 'graph_bytes': packed.stat().st_size,
-          'main_peak_rss_bytes': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-          'sort_peak_rss_bytes': resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}
+          'main_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_SELF),
+          'sort_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_CHILDREN)}
 
 
 
@@ -147,8 +154,8 @@ def pack_binary(work):
         source.close()
       out.flush()
   return {'nodes_in_id_range': nodes, 'edges': count, 'graph_bytes': graph.stat().st_size,
-          'main_peak_rss_bytes': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-          'sort_peak_rss_bytes': resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss}
+          'main_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_SELF),
+          'sort_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_CHILDREN)}
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)

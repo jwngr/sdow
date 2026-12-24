@@ -102,7 +102,8 @@ def download_all(args):
     partial = args.output / (table + '.sql.gz.part')
     print('Downloading', remote, flush=True)
     checksum = hashlib.sha1()
-    offset = partial.stat().st_size if partial.exists() else 0
+    partial_exists = partial.exists()
+    offset = partial.stat().st_size if partial_exists else 0
     if offset:
       with partial.open('rb') as existing:
         while chunk := existing.read(1024 * 1024): checksum.update(chunk)
@@ -110,7 +111,7 @@ def download_all(args):
       with open_url(f'{data_base}/{remote}', offset) as response:
         if offset and (response.status != 206 or not response.headers.get('Content-Range', '').startswith(f'bytes {offset}-')):
           raise ValueError('Server did not honor the requested resume position; partial file retained')
-        with partial.open('ab' if offset else 'xb') as out:
+        with partial.open('ab' if partial_exists else 'xb') as out:
           chunks = 0
           while True:
             if cancelled.is_set():
