@@ -15,6 +15,8 @@ The output directory must not exist. The downloader checks Wikimedia's checksum 
 
 For a resumable build, use `--prepare-only --binary-edges` with the same input and output paths; then pass the printed partial directory to `--resume-prepared PATH --binary-edges`. Keep the input dumps unchanged. An ordinary one-command build starts over after interruption and leaves its partial directory for inspection.
 
+Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. The old shell pipeline discarded the prefix and could incorrectly map such redirects to a same-titled local page. The December 2026 English redirect dump had no nonempty interwiki prefixes, but other dumps can differ. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
+
 ## Run the API
 
 ```sh

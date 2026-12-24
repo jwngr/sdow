@@ -136,7 +136,7 @@ def main():
       raise ValueError('Prepared directory does not belong to the output path')
     work_lock = lock_work(work)
     checkpoint = json.loads((work / 'checkpoint.json').read_text())
-    if checkpoint.get('format') != 'sdow-prepared-v1' or checkpoint.get('output') != str(output) or checkpoint.get('source') != source_info:
+    if checkpoint.get('format') != 'sdow-prepared-v2' or checkpoint.get('output') != str(output) or checkpoint.get('source') != source_info:
       raise ValueError('Prepared checkpoint does not match the output or source')
     for name in ('stage.sqlite', 'redirects.tsv'):
       if file_hash(work / name) != checkpoint.get('sha256', {}).get(name):
@@ -189,7 +189,7 @@ def main():
       result = stage.execute('PRAGMA quick_check').fetchone()[0]
       stage.close()
       if result != 'ok': raise ValueError('Prepared stage failed integrity check')
-      checkpoint = {'format': 'sdow-prepared-v1', 'phase': 'prepared', 'output': str(output), 'source': source_info,
+      checkpoint = {'format': 'sdow-prepared-v2', 'phase': 'prepared', 'output': str(output), 'source': source_info,
                     'sha256': {name: file_hash(work / name) for name in ('stage.sqlite', 'redirects.tsv')}}
       (work / 'checkpoint.json').write_text(json.dumps(checkpoint, indent=2) + '\n')
       for name in ('stage.sqlite', 'redirects.tsv', 'checkpoint.json'):
