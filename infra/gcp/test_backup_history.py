@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SPEC=importlib.util.spec_from_file_location('sdow_backup',Path(__file__).resolve().parents[1]/'infra/gcp/backup_history.py')
+SPEC=importlib.util.spec_from_file_location('sdow_backup',Path(__file__).resolve().with_name('backup_history.py'))
 MODULE=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(MODULE)
 
 class Reply:

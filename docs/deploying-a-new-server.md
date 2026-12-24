@@ -1,4 +1,4 @@
-# Move search history to a replacement VM
+# Deploy a replacement server
 
 This procedure keeps the existing site serving while a consistent history snapshot is copied to a prepared candidate. Searches committed on the old VM after that snapshot are intentionally not transferred. Moving the reserved IP interrupts requests briefly. If the old VM is later brought back, searches made on the new VM will not be copied back. Do not use this procedure if those losses are unacceptable.
 

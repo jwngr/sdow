@@ -1,4 +1,4 @@
-"""Supervised local native graph-search workers for the packed backend."""
+"""Supervised local Rust graph-search workers for the packed backend."""
 import atexit
 from collections import deque
 import json
@@ -12,23 +12,23 @@ import time
 from sdow.process_memory import worker_memory_bytes
 
 
-class NativeSearchError(RuntimeError):
+class RustSearchError(RuntimeError):
   """A search could not be completed safely; no partial result is returned."""
 
 
-class NativeSearch:
+class RustSearch:
   def __init__(self, executable, graph_path, nodes, workers=1, timeout=None,
                max_response_bytes=None, max_worker_mib=None):
     if workers < 1 or workers > 64:
-      raise ValueError('Native worker count must be between 1 and 64')
-    self.timeout = float(timeout if timeout is not None else os.environ.get('SDOW_NATIVE_TIMEOUT_SECONDS', '30'))
-    self.max_response = int(max_response_bytes if max_response_bytes is not None else os.environ.get('SDOW_NATIVE_MAX_RESPONSE_BYTES', str(16 * 1024 * 1024)))
-    self.max_memory = int(max_worker_mib if max_worker_mib is not None else os.environ.get('SDOW_NATIVE_MAX_WORKER_MIB', '1536')) * 1024 * 1024
-    waiting = int(os.environ.get('SDOW_NATIVE_MAX_WAITING', '128'))
-    self.max_pool_memory = int(os.environ.get('SDOW_NATIVE_MAX_POOL_MIB', '2048')) * 1024 * 1024
-    self.max_restarts = int(os.environ.get('SDOW_NATIVE_MAX_RESTARTS_PER_MINUTE', '8'))
+      raise ValueError('Rust worker count must be between 1 and 64')
+    self.timeout = float(timeout if timeout is not None else os.environ.get('SDOW_RUST_TIMEOUT_SECONDS', '30'))
+    self.max_response = int(max_response_bytes if max_response_bytes is not None else os.environ.get('SDOW_RUST_MAX_RESPONSE_BYTES', str(16 * 1024 * 1024)))
+    self.max_memory = int(max_worker_mib if max_worker_mib is not None else os.environ.get('SDOW_RUST_MAX_WORKER_MIB', '1536')) * 1024 * 1024
+    waiting = int(os.environ.get('SDOW_RUST_MAX_WAITING', '128'))
+    self.max_pool_memory = int(os.environ.get('SDOW_RUST_MAX_POOL_MIB', '2048')) * 1024 * 1024
+    self.max_restarts = int(os.environ.get('SDOW_RUST_MAX_RESTARTS_PER_MINUTE', '8'))
     if not (0 < self.timeout <= 3600 and 64 <= self.max_response <= 1024 * 1024 * 1024 and self.max_memory >= 64 * 1024 * 1024 and 1 <= waiting <= 4096 and self.max_pool_memory >= 64 * 1024 * 1024 and 1 <= self.max_restarts <= 1024):
-      raise ValueError('Invalid native search timeout or resource limit')
+      raise ValueError('Invalid Rust search timeout or resource limit')
     worker_memory_bytes(os.getpid())  # Fail at startup if monitoring is unavailable.
     self.owner_pid = os.getpid()
     self.executable = executable
@@ -49,7 +49,7 @@ class NativeSearch:
     except BaseException:
       self.close()
       raise
-    self.monitor = threading.Thread(target=self._monitor, daemon=True, name='sdow-native-monitor')
+    self.monitor = threading.Thread(target=self._monitor, daemon=True, name='sdow-rust-monitor')
     self.monitor.start()
     atexit.register(self.close)
 
@@ -96,15 +96,15 @@ class NativeSearch:
           used = worker_memory_bytes(p.pid)
         except OSError:
           if p.poll() is None:
-            self._kill_over_limit(p, 'Cannot monitor native worker memory')
+            self._kill_over_limit(p, 'Cannot monitor Rust worker memory')
           continue
         if used > self.max_memory:
-          self._kill_over_limit(p, 'Native worker memory limit exceeded')
+          self._kill_over_limit(p, 'Rust worker memory limit exceeded')
         else:
           samples.append((used, p))
       if samples and sum(used for used, _ in samples) > self.max_pool_memory:
         _, largest = max(samples, key=lambda item: item[0])
-        self._kill_over_limit(largest, 'Native worker pool memory limit exceeded')
+        self._kill_over_limit(largest, 'Rust worker pool memory limit exceeded')
 
   def _readline(self, p, deadline, limit):
     result = bytearray()
@@ -113,18 +113,18 @@ class NativeSearch:
       while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-          raise NativeSearchError('Native search deadline exceeded')
+          raise RustSearchError('Rust search deadline exceeded')
         if not selector.select(remaining):
           continue
         chunk = os.read(p.stdout.fileno(), min(65536, limit + 1 - len(result)))
         if not chunk:
-          raise NativeSearchError(self.failures.get(p.pid, 'Native graph worker exited during search'))
+          raise RustSearchError(self.failures.get(p.pid, 'Rust graph worker exited during search'))
         result.extend(chunk)
         if len(result) > limit:
-          raise NativeSearchError('Native search response limit exceeded')
+          raise RustSearchError('Rust search response limit exceeded')
         if b'\n' in result:
           if not result.endswith(b'\n') or result.count(b'\n') != 1:
-            raise NativeSearchError('Native graph worker returned invalid framing')
+            raise RustSearchError('Rust graph worker returned invalid framing')
           result.pop()
           return result
 
@@ -138,11 +138,11 @@ class NativeSearch:
         self.processes.add(p)
     if closed:
       self._stop(p)
-      raise NativeSearchError('Native search is closed')
+      raise RustSearchError('Rust search is closed')
     try:
       startup_deadline = min(deadline or float('inf'), time.monotonic() + min(self.timeout, 30))
       if self._readline(p, startup_deadline, 64) != b'READY':
-        raise NativeSearchError('Native graph worker failed to start')
+        raise RustSearchError('Rust graph worker failed to start')
     except BaseException:
       with self.lock:
         self.processes.discard(p)
@@ -152,26 +152,26 @@ class NativeSearch:
 
   def search(self, source, target):
     if os.getpid() != self.owner_pid:
-      raise NativeSearchError('Native search cannot be used after fork')
+      raise RustSearchError('Rust search cannot be used after fork')
     if self.closed:
-      raise NativeSearchError('Native search is closed')
+      raise RustSearchError('Rust search is closed')
     if source == target:
       return [[source]]
     if source >= self.nodes or target >= self.nodes:
       return []
     deadline = time.monotonic() + self.timeout
     if not self.waiting.acquire(blocking=False):
-      raise NativeSearchError('Native search queue is full')
+      raise RustSearchError('Rust search queue is full')
     try:
       try:
         p = self.available.get(timeout=self.timeout)
       except queue.Empty as error:
-        raise NativeSearchError('Native search queue deadline exceeded') from error
+        raise RustSearchError('Rust search queue deadline exceeded') from error
     finally:
       self.waiting.release()
     try:
       if self.closed:
-        raise NativeSearchError('Native search is closed')
+        raise RustSearchError('Rust search is closed')
       # An idle worker may have died between requests. Replace it before
       # assigning a search, without returning an avoidable failure.
       if p is not None and p.poll() is not None:
@@ -183,12 +183,12 @@ class NativeSearch:
       if p is None:
         with self.lock:
           if self.closed:
-            raise NativeSearchError('Native search is closed')
+            raise RustSearchError('Rust search is closed')
           now = time.monotonic()
           while self.restart_times and self.restart_times[0] <= now - 60:
             self.restart_times.popleft()
           if len(self.restart_times) >= self.max_restarts:
-            raise NativeSearchError('Native worker restart rate limit exceeded')
+            raise RustSearchError('Rust worker restart rate limit exceeded')
           self.restart_times.append(now)
         p = self._start(deadline)
       p.stdin.write(f'{source} {target}\n'.encode('ascii'))
@@ -197,7 +197,7 @@ class NativeSearch:
       if not isinstance(paths, list) or any(not isinstance(path, list) or not path or
           path[0] != source or path[-1] != target or
           any(type(node) is not int or node < 0 or node >= self.nodes for node in path) for path in paths):
-        raise NativeSearchError('Native graph worker returned invalid paths')
+        raise RustSearchError('Rust graph worker returned invalid paths')
       return paths
     except BaseException as error:
       if p is not None:
@@ -207,7 +207,7 @@ class NativeSearch:
         self._stop(p)
         p = None
       if isinstance(error, (OSError, ValueError)):
-        raise NativeSearchError('Native graph worker failed') from error
+        raise RustSearchError('Rust graph worker failed') from error
       raise
     finally:
       self.available.put(p)

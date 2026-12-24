@@ -8,7 +8,7 @@ from pathlib import Path
 def executable(work):
     binary = work / '.edge-sort'
     if not binary.exists():
-        source = Path(__file__).resolve().parent / 'native' / 'edge_sort.rs'
+        source = Path(__file__).resolve().parent / 'rust' / 'edge_sort.rs'
         compiler = shutil.which('rustc')
         if not compiler:
             raise RuntimeError('The optional binary-edge builder requires rustc')

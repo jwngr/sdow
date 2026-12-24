@@ -1,4 +1,4 @@
-"""Read the experimental packed graph using the existing search interface."""
+"""Read the packed Wikipedia graph."""
 import mmap
 import os
 import struct

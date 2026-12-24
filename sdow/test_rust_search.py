@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from sdow.native_search import NativeSearch, NativeSearchError
+from sdow.rust_search import RustSearch, RustSearchError
 
 
 class SupervisorTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class SupervisorTests(unittest.TestCase):
         self.worker.chmod(0o755)
 
     def pool(self, **kw):
-        p = NativeSearch(str(self.worker),str(self.graph),100,workers=1,**kw)
+        p = RustSearch(str(self.worker),str(self.graph),100,workers=1,**kw)
         self.addCleanup(p.close)
         return p
 
@@ -34,7 +34,7 @@ class SupervisorTests(unittest.TestCase):
         p = self.pool(timeout=2)
         p.timeout = .2
         before=time.monotonic()
-        with self.assertRaisesRegex(NativeSearchError,'deadline'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'deadline'): p.search(1,2)
         self.assertLess(time.monotonic()-before,1.5)
         self.script('print("[[1,2]]",flush=True)')
         p.timeout = 2
@@ -43,9 +43,9 @@ class SupervisorTests(unittest.TestCase):
     def test_response_limit_and_invalid_output(self):
         self.script('print("["+"1"*1000+"]",flush=True)')
         p=self.pool(timeout=2,max_response_bytes=64)
-        with self.assertRaisesRegex(NativeSearchError,'response limit'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'response limit'): p.search(1,2)
         self.script('print("[[1,3]]",flush=True)')
-        with self.assertRaisesRegex(NativeSearchError,'invalid paths'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'invalid paths'): p.search(1,2)
         self.script('print("[[1,2]]",flush=True)')
         self.assertEqual(p.search(1,2),[[1,2]])
 
@@ -57,7 +57,7 @@ class SupervisorTests(unittest.TestCase):
         def query():
             barrier.wait()
             try: p.search(1,2)
-            except NativeSearchError as e: errors.append(str(e))
+            except RustSearchError as e: errors.append(str(e))
         threads=[threading.Thread(target=query) for _ in range(2)]
         for t in threads: t.start()
         barrier.wait()
@@ -68,18 +68,18 @@ class SupervisorTests(unittest.TestCase):
     def test_rss_guard(self):
         self.script('time.sleep(2)')
         p=self.pool(timeout=2,max_worker_mib=64)
-        with mock.patch('sdow.native_search.worker_memory_bytes',return_value=9999999999):
-            with self.assertRaisesRegex(NativeSearchError,'memory limit'): p.search(1,2)
+        with mock.patch('sdow.rust_search.worker_memory_bytes',return_value=9999999999):
+            with self.assertRaisesRegex(RustSearchError,'memory limit'): p.search(1,2)
 
     def test_queue_capacity(self):
         self.script('time.sleep(2)')
-        with mock.patch.dict(os.environ, {'SDOW_NATIVE_MAX_WAITING':'1'}):
+        with mock.patch.dict(os.environ, {'SDOW_RUST_MAX_WAITING':'1'}):
             p=self.pool(timeout=2)
         started=threading.Event()
         def busy():
             started.set()
             try: p.search(1,2)
-            except NativeSearchError: pass
+            except RustSearchError: pass
         first=threading.Thread(target=busy);first.start();started.wait(1)
         # Wait until the worker has left the available queue.
         for _ in range(100):
@@ -89,24 +89,24 @@ class SupervisorTests(unittest.TestCase):
         for _ in range(100):
             if p.waiting._value == 0: break
             time.sleep(.01)
-        with self.assertRaisesRegex(NativeSearchError,'queue is full'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'queue is full'): p.search(1,2)
         first.join(3);second.join(3)
 
     def test_actual_worker_memory_limit(self):
         self.script('x=bytearray(100*1024*1024);time.sleep(2)')
         p=self.pool(timeout=3,max_worker_mib=64)
-        with self.assertRaisesRegex(NativeSearchError,'memory limit'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'memory limit'): p.search(1,2)
 
     def test_pool_memory_limit(self):
         self.script('x=bytearray(80*1024*1024);time.sleep(1);print("[[1,2]]",flush=True)')
-        with mock.patch.dict(os.environ, {'SDOW_NATIVE_MAX_POOL_MIB':'128'}):
-            p=NativeSearch(str(self.worker),str(self.graph),100,workers=2,timeout=3,max_worker_mib=256)
+        with mock.patch.dict(os.environ, {'SDOW_RUST_MAX_POOL_MIB':'128'}):
+            p=RustSearch(str(self.worker),str(self.graph),100,workers=2,timeout=3,max_worker_mib=256)
         self.addCleanup(p.close)
         barrier=threading.Barrier(3); outcomes=[]
         def query():
             barrier.wait()
             try: outcomes.append(p.search(1,2))
-            except NativeSearchError as e: outcomes.append(str(e))
+            except RustSearchError as e: outcomes.append(str(e))
         threads=[threading.Thread(target=query) for _ in range(2)]
         for t in threads:t.start()
         barrier.wait()
@@ -117,26 +117,26 @@ class SupervisorTests(unittest.TestCase):
 
     def test_restart_rate_limit_and_recovery(self):
         self.script('print("invalid",flush=True)')
-        with mock.patch.dict(os.environ, {'SDOW_NATIVE_MAX_RESTARTS_PER_MINUTE':'1'}):
+        with mock.patch.dict(os.environ, {'SDOW_RUST_MAX_RESTARTS_PER_MINUTE':'1'}):
             p=self.pool(timeout=2)
-        with self.assertRaises(NativeSearchError): p.search(1,2)
-        with self.assertRaises(NativeSearchError): p.search(1,2)
+        with self.assertRaises(RustSearchError): p.search(1,2)
+        with self.assertRaises(RustSearchError): p.search(1,2)
         self.script('print("[[1,2]]",flush=True)')
-        with self.assertRaisesRegex(NativeSearchError,'restart rate'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'restart rate'): p.search(1,2)
         p.restart_times[0] = time.monotonic() - 61
         self.assertEqual(p.search(1,2),[[1,2]])
 
     def test_close_during_worker_restart(self):
         self.script('print("invalid",flush=True)')
         p=self.pool(timeout=5)
-        with self.assertRaises(NativeSearchError): p.search(1,2)
+        with self.assertRaises(RustSearchError): p.search(1,2)
         marker=self.root/'restarting'
         self.worker.write_text('#!/usr/bin/env python3\nimport pathlib,time\npathlib.Path('+repr(str(marker))+').touch()\ntime.sleep(4)\nprint("READY",flush=True)\n')
         self.worker.chmod(0o755)
         failures=[]
         def query():
             try:p.search(1,2)
-            except (NativeSearchError,ValueError,OSError) as e:failures.append(str(e))
+            except (RustSearchError,ValueError,OSError) as e:failures.append(str(e))
         thread=threading.Thread(target=query);thread.start()
         for _ in range(200):
             if marker.exists():break
@@ -151,9 +151,9 @@ class SupervisorTests(unittest.TestCase):
     def test_closed_and_forked(self):
         self.script('print("[[1,2]]",flush=True)')
         p=self.pool()
-        with mock.patch('sdow.native_search.os.getpid',return_value=-1):
-            with self.assertRaisesRegex(NativeSearchError,'fork'): p.search(1,2)
+        with mock.patch('sdow.rust_search.os.getpid',return_value=-1):
+            with self.assertRaisesRegex(RustSearchError,'fork'): p.search(1,2)
         p.close()
-        with self.assertRaisesRegex(NativeSearchError,'closed'): p.search(1,2)
+        with self.assertRaisesRegex(RustSearchError,'closed'): p.search(1,2)
 
 if __name__ == '__main__': unittest.main()

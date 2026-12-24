@@ -15,9 +15,9 @@ class RustWorkerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             worker = str(Path(directory) / 'rust-worker')
             subprocess.run(['rustc', '--edition=2021', '-O',
-                            str(ROOT / 'sdow/native/rust_search.rs'), '-o', worker],
+                            str(ROOT / 'sdow/rust/search.rs'), '-o', worker],
                            check=True, timeout=120)
-            subprocess.run([sys.executable, str(ROOT / 'benchmarks/backend_native/test_workers.py'), worker],
+            subprocess.run([sys.executable, str(ROOT / 'sdow/rust_search_oracle.py'), worker],
                            check=True, timeout=120)
 
 

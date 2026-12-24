@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ('__init__.py', 'database.py', 'helpers.py',
-           'native_search.py', 'packed_graph.py', 'process_memory.py', 'server.py')
+           'rust_search.py', 'packed_graph.py', 'process_memory.py', 'server.py')
 DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
           'install_tls.sh', 'nginx-http.conf', 'nginx-https.conf', 'renew_cert.sh')
 
@@ -15,7 +15,7 @@ DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
 def build(destination):
     entries = [(ROOT / 'sdow' / name, 'sdow/' + name) for name in BACKEND]
     entries += [(ROOT / 'infra/gcp' / name, 'deploy/' + name) for name in DEPLOY]
-    entries += [(ROOT / 'sdow/native/rust_search.rs', 'rust_search.rs'),
+    entries += [(ROOT / 'sdow/rust/search.rs', 'rust_search.rs'),
                 (ROOT / 'sql/createSearchesTable.sql', 'createSearchesTable.sql')]
     with tarfile.open(destination, 'x:gz') as archive:
         for source, name in entries:

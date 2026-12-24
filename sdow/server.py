@@ -12,7 +12,7 @@ from flask_compress import Compress
 from flask import Flask, request, jsonify
 
 from sdow.database import Database
-from sdow.native_search import NativeSearchError
+from sdow.rust_search import RustSearchError
 from sdow.helpers import InvalidRequest, fetch_wikipedia_pages_info
 
 
@@ -72,9 +72,9 @@ def route_not_found_handler(error):
   }), 404
 
 
-@app.errorhandler(NativeSearchError)
-def native_search_error_handler(error):
-  logging.warning('Native search unavailable: %s', error)
+@app.errorhandler(RustSearchError)
+def rust_search_error_handler(error):
+  logging.warning('Rust search unavailable: %s', error)
   return jsonify({'error': 'Search could not be completed within the local resource limits. Please try again.'}), 503
 
 
