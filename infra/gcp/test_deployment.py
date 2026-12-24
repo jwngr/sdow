@@ -81,10 +81,20 @@ class DeploymentTest(unittest.TestCase):
             conf = conf.replace('127.0.0.1:8000', f'127.0.0.1:{backend.server_port}')
             conf = conf.replace('/var/lib/sdow-control/unhealthy', str(root / 'unhealthy'))
             config = root / 'nginx.conf'
-            config.write_text(f'pid {root}/nginx.pid;\nerror_log {root}/error.log;\nevents {{}}\nhttp {{\n{conf}\n}}\n')
             nginx = shutil.which('nginx')
-            subprocess.run([nginx, '-p', str(root), '-c', str(config), '-t'],
-                           check=True, capture_output=True)
+            build = subprocess.run([nginx, '-V'], capture_output=True, text=True).stderr
+            load = ''
+            if '--with-http_v2_module=dynamic' in build:
+                modules = list(Path('/usr/lib/nginx/modules').glob('ngx_http_v2_module.so'))
+                self.assertTrue(modules, 'dynamic nginx HTTP/2 module not found')
+                load = f'load_module {modules[0]};\n'
+            config.write_text(load + f'pid {root}/nginx.pid;\nerror_log {root}/error.log;\nevents {{}}\n'
+                              + f'http {{ access_log off; client_body_temp_path {root}/body; '
+                              + f'proxy_temp_path {root}/proxy; fastcgi_temp_path {root}/fastcgi; '
+                              + f'uwsgi_temp_path {root}/uwsgi; scgi_temp_path {root}/scgi;\n{conf}\n}}\n')
+            checked = subprocess.run([nginx, '-p', str(root), '-c', str(config), '-t'],
+                                     capture_output=True, text=True)
+            self.assertEqual(checked.returncode, 0, checked.stderr)
             process = subprocess.Popen([nginx, '-p', str(root), '-c', str(config), '-g', 'daemon off;'],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             def stop_nginx():
@@ -148,6 +158,8 @@ class DeploymentTest(unittest.TestCase):
                 'systemctl': 'exit 0',
                 'openssl': '''case "$1 $*" in
                   *-checkhost*) echo 'does match certificate';;
+                  'pkey '*'-in '*) echo valid;;
+                  'pkey '*|'dgst '*) cat >/dev/null; echo valid;;
                   *) echo valid;;
                 esac''',
             }.items():
