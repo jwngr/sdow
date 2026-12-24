@@ -1,5 +1,7 @@
 {
   "compilerOptions": {
+    // The build uses TypeScript 7; ESLint uses the TypeScript 6 compatibility alias in package.json.
+    // Keep @types/node on the Node major in .nvmrc when updating dependencies.
     // Target latest ECMAScript.
     "target": "ESNext",
     "lib": ["ESNext", "DOM", "DOM.Iterable"],

@@ -8,9 +8,6 @@ updates:
       interval: 'quarterly'
     cooldown:
       default-days: 2
-    ignore:
-      # Ignore packages which are very outdated and need to be updated manually.
-      - dependency-name: "react-router-dom"
     groups:
       minor-and-patch:
         patterns: ['*']
