@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from sdow.dump_builder import stream, stream_fast_links
+from sdow.wikipedia_dump import stream, stream_fast_links
 from sdow.packed_graph import PackedGraph
 
 

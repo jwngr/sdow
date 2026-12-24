@@ -85,12 +85,12 @@ class Database(object):
       self.searches_conn.close()
       raise
     try:
-      from sdow.native_search import NativeSearch
-      executable = os.environ.get('SDOW_NATIVE_SEARCH_BINARY')
+      from sdow.rust_search import RustSearch
+      executable = os.environ.get('SDOW_RUST_SEARCH_BINARY')
       if not executable:
-        raise ValueError('Set SDOW_NATIVE_SEARCH_BINARY to the Rust worker executable')
-      self.native_search = NativeSearch(executable, graph_path, self.graph.nodes,
-                                        int(os.environ.get('SDOW_NATIVE_SEARCH_WORKERS', '1')))
+        raise ValueError('Set SDOW_RUST_SEARCH_BINARY to the Rust worker executable')
+      self.rust_search = RustSearch(executable, graph_path, self.graph.nodes,
+                                        int(os.environ.get('SDOW_RUST_SEARCH_WORKERS', '1')))
     except BaseException:
       self.graph.close()
       self.sdow_conn.close()
@@ -240,7 +240,7 @@ class Database(object):
     helpers.validate_page_id(source_page_id)
     helpers.validate_page_id(target_page_id)
 
-    return self.native_search.search(source_page_id, target_page_id)
+    return self.rust_search.search(source_page_id, target_page_id)
 
   @synchronized_history
   def insert_result(self, search):

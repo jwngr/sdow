@@ -14,7 +14,7 @@ encyclopedia.
   version of the Six Degrees of Wikipedia website with Terraform.
 - [Local Setup](.github/CONTRIBUTING.md) - How to set up your local machine to run your own version
   of Six Degrees of Wikipedia.
-- [Packed Graph Local Setup](./docs/packed-local.md) - Build and search a local packed Wikipedia graph.
+- [Building a Wikipedia Graph](./docs/building-wikipedia-graph.md) - Build and search a local packed Wikipedia graph.
 - [Miscellaneous](./docs/miscellaneous.md) - A collection of interesting searches and edge case
   page titles.
 

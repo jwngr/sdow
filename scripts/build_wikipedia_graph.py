@@ -38,7 +38,7 @@ def main():
   if not output.parent.is_dir():
     parser.error('output parent directory does not exist')
   existing = set(output.parent.glob('.' + output.name + '.partial-*'))
-  command = [sys.executable, str(Path(__file__).with_name('build_packed_database.py')), str(args.dumps), str(output)]
+  command = [sys.executable, str(Path(__file__).with_name('assemble_wikipedia_graph.py')), str(args.dumps), str(output)]
   if args.prepare_only: command.append('--prepare-only')
   if args.binary_edges: command.append('--binary-edges')
   if args.resume_prepared: command.extend(['--resume-prepared', str(args.resume_prepared)])
