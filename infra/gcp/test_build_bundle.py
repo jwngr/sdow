@@ -17,6 +17,9 @@ class BundleTest(unittest.TestCase):
                 names = set(archive.getnames())
                 self.assertIn('sdow/server.py', names)
                 self.assertIn('sdow/rust_search.py', names)
+                self.assertIn('requirements.txt', names)
+                self.assertEqual(archive.extractfile('requirements.txt').read(),
+                                 (Path(__file__).resolve().parents[2] / 'requirements.txt').read_bytes())
                 self.assertNotIn('sdow/breadth_first_search.py', names)
                 self.assertIn('rust_search.rs', names)
                 self.assertIn('deploy/nginx-https.conf', names)

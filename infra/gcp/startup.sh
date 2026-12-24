@@ -84,7 +84,7 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl enable --now nginx
 python3 -m venv /opt/sdow/venv
-/opt/sdow/venv/bin/pip install --disable-pip-version-check flask==3.1.3 flask-compress==1.24 flask-cors==6.0.5 google-cloud-logging==3.16.1 gunicorn==26.0.0 requests==2.34.2
+/opt/sdow/venv/bin/pip install --disable-pip-version-check -r /opt/sdow/requirements.txt
 rustc --edition=2021 -O /opt/sdow/rust_search.rs -o /opt/sdow/rust-search
 if ! id sdowtrial >/dev/null 2>&1; then useradd --system --home-dir /var/lib/sdow --shell /usr/sbin/nologin sdowtrial; fi
 if [ ! -e /var/lib/sdow/searches.sqlite ] && [ "$SDOW_ALLOW_EMPTY_HISTORY" = "1" ]; then
