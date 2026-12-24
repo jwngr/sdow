@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": "24.24.0"
+    "node": "26.15.1"
   },
   "dependencies": {
     "d3": "7.9.2",
@@ -23,7 +23,7 @@
     "@ianvs/prettier-plugin-sort-imports": "4.7.1",
     "@types/d3": "7.4.3",
     "@types/lodash": "4.17.28",
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-autosuggest": "10.1.11",
     "@types/react-dom": "19.3.0",
