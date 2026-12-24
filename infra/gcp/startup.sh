@@ -7,6 +7,7 @@ flock 9
 export DEBIAN_FRONTEND=noninteractive
 export SDOW_ARTIFACT_BUCKET='__ARTIFACT_BUCKET__'
 export SDOW_BILLING_PROJECT='__BILLING_PROJECT__'
+export SDOW_ARTIFACT_BILLING_PROJECT='__ARTIFACT_BILLING_PROJECT__'
 export SDOW_APP_SHA256='__APP_SHA256__'
 export SDOW_GRAPH_SHA256='__GRAPH_SHA256__'
 export SDOW_METADATA_SHA256='__METADATA_SHA256__'
@@ -62,6 +63,8 @@ for name,expected in files:
    req=urllib.request.Request('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',headers={'Metadata-Flavor':'Google'})
    with urllib.request.urlopen(req,timeout=15) as r:token=json.load(r)['access_token']
    url='https://storage.googleapis.com/download/storage/v1/b/'+urllib.parse.quote(bucket,safe='')+'/o/'+urllib.parse.quote(name,safe='')+'?alt=media'
+   if os.environ['SDOW_ARTIFACT_BILLING_PROJECT']:
+    url+='&'+urllib.parse.urlencode({'userProject':os.environ['SDOW_ARTIFACT_BILLING_PROJECT']})
    req=urllib.request.Request(url,headers={'Authorization':'Bearer '+token});h=hashlib.sha256()
    with urllib.request.urlopen(req,timeout=90) as src,tmp.open('wb') as out:
     while chunk:=src.read(4*1024*1024):out.write(chunk);h.update(chunk)

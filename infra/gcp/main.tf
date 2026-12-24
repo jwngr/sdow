@@ -11,10 +11,11 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 }
 
 locals {
-  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
     "__BILLING_PROJECT__", var.project_id),
+    "__ARTIFACT_BILLING_PROJECT__", var.artifact_billing_project),
     "__APP_SHA256__", var.app_sha256),
     "__GRAPH_SHA256__", var.graph_sha256),
     "__METADATA_SHA256__", var.metadata_sha256),
@@ -81,7 +82,7 @@ resource "google_compute_instance" "app" {
     google_storage_bucket_iam_member.artifacts,
     google_storage_bucket_iam_member.backup_writer,
     google_storage_bucket_iam_member.cutover_reader,
-    google_project_iam_member.backup_billing,
+    google_project_iam_member.billing,
   ]
 }
 
@@ -129,11 +130,11 @@ resource "google_storage_bucket_iam_member" "cutover_reader" {
   }
 }
 
-resource "google_project_iam_member" "backup_billing" {
-  count   = var.backup_bucket != "" && var.backup_billing_project != "" ? 1 : 0
-  project = var.backup_billing_project
-  role    = "roles/serviceusage.serviceUsageConsumer"
-  member  = "serviceAccount:${google_service_account.app.email}"
+resource "google_project_iam_member" "billing" {
+  for_each = toset(compact([var.artifact_billing_project, var.backup_bucket != "" ? var.backup_billing_project : ""]))
+  project  = each.value
+  role     = "roles/serviceusage.serviceUsageConsumer"
+  member   = "serviceAccount:${google_service_account.app.email}"
 }
 
 # Reuse the existing uptime check/channel. The policy is opt-in and defaults off.

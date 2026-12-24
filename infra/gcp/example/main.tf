@@ -25,23 +25,28 @@ variable "metadata_sha256" { type = string }
 variable "hostname" { type = string }
 variable "public_network_tags" { type = list(string) }
 variable "backup_billing_project" { type = string }
+variable "artifact_billing_project" {
+  type    = string
+  default = ""
+}
 
 module "sdow" {
-  source                 = "../"
-  project_id             = var.project_id
-  zone                   = var.zone
-  artifact_bucket        = var.artifact_bucket
-  backup_bucket          = var.backup_bucket
-  backup_billing_project = var.backup_billing_project
-  service_account_id     = var.service_account_id
-  instance_names         = var.instance_names
-  ssh_public_key         = var.ssh_public_key
-  app_sha256             = var.app_sha256
-  graph_sha256           = var.graph_sha256
-  metadata_sha256        = var.metadata_sha256
-  hostname               = var.hostname
-  public_network_tags    = var.public_network_tags
-  backup_acl_mode        = "private"
+  source                   = "../"
+  project_id               = var.project_id
+  zone                     = var.zone
+  artifact_bucket          = var.artifact_bucket
+  artifact_billing_project = var.artifact_billing_project
+  backup_bucket            = var.backup_bucket
+  backup_billing_project   = var.backup_billing_project
+  service_account_id       = var.service_account_id
+  instance_names           = var.instance_names
+  ssh_public_key           = var.ssh_public_key
+  app_sha256               = var.app_sha256
+  graph_sha256             = var.graph_sha256
+  metadata_sha256          = var.metadata_sha256
+  hostname                 = var.hostname
+  public_network_tags      = var.public_network_tags
+  backup_acl_mode          = "private"
 }
 
 output "instances" { value = module.sdow.instances }

@@ -121,3 +121,12 @@ variable "uptime_alert_enabled" {
   type    = bool
   default = false
 }
+
+variable "artifact_billing_project" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.artifact_billing_project == "" || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.artifact_billing_project))
+    error_message = "artifact_billing_project must be empty or a valid GCP project ID"
+  }
+}
