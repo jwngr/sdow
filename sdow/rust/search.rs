@@ -67,11 +67,10 @@ impl Graph {
     fn range(&self, d: usize, v: u32) -> (usize, usize, usize) {
         let b = 8 + d * (8 * (self.n + 1) + 4 * self.m);
         let i = v as usize;
-        (
-            self.u64(b + 8 * i),
-            self.u64(b + 8 * (i + 1)),
-            b + 8 * (self.n + 1),
-        )
+        let start = self.u64(b + 8 * i);
+        let end = self.u64(b + 8 * (i + 1));
+        assert!(start <= end && end <= self.m, "invalid graph offsets");
+        (start, end, b + 8 * (self.n + 1))
     }
 }
 #[derive(Default)]
@@ -137,7 +136,6 @@ fn paths(g: &Graph, s: u32, t: u32) -> Vec<Vec<u32>> {
         let old = std::mem::take(&mut side.front);
         for v in old {
             let (x, y, base) = g.range(dir, v);
-            assert!(x <= y && y <= g.m);
             let depth = side.dist[&v] + 1;
             for e in x..y {
                 let w = g.u32(base + 4 * e);

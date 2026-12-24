@@ -53,10 +53,12 @@ class DownloadTest(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       path = Path(tmp)
       (path/'page.sql.gz.part').write_bytes(tables['page'][:3])
+      (path/'redirect.sql.gz.part').touch()
       with mock.patch.object(downloader, 'open_url', side_effect=open_url), mock.patch.object(sys, 'argv', ['download', '20261201', tmp, '--workers', '1', '--min-free-gib', '0']):
         downloader.main()
       for name, content in tables.items(): self.assertEqual((path/(name+'.sql.gz')).read_bytes(), content)
       self.assertFalse((path/'page.sql.gz.part').exists())
+      self.assertFalse((path/'redirect.sql.gz.part').exists())
 
 
 if __name__ == '__main__': unittest.main()

@@ -170,7 +170,6 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual(database.compute_shortest_paths(1, 5), [[1, 5]])
             finally:
                 database.rust_search.close()
-                database.graph.close()
                 database.sdow_conn.close()
                 database.searches_conn.close()
 
@@ -281,7 +280,6 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(fallback.status_code, 200)
                     self.assertEqual(fallback.json['pages']['5']['title'], "O'Brien")
                     server.database.rust_search.close()
-                    server.database.graph.close()
                     server.database.sdow_conn.close()
                     server.database.searches_conn.close()
                 environment = os.environ.copy()
@@ -291,7 +289,6 @@ class PipelineTest(unittest.TestCase):
                 command = "from sdow.server import app; r=app.test_client().post('/paths',json={'source':'A','target':\"O'Brien\"}); assert r.status_code==200 and r.json['paths']==[[1,2,5]]"
                 subprocess.run([sys.executable, '-c', command], cwd=BUILD.parents[2], env=environment, check=True)
             database.rust_search.close()
-            database.graph.close()
             database.sdow_conn.close()
             database.searches_conn.close()
             graph_file = artifact/'graph.bin'
@@ -345,7 +342,6 @@ class PipelineTest(unittest.TestCase):
             staged_db = Database(str(staged_output/'metadata.sqlite'), str(staged_output/'searches.sqlite'), str(staged_output/'graph.bin'))
             self.assertEqual(staged_db.wikipedia_base, 'https://test.wikipedia.org')
             staged_db.rust_search.close()
-            staged_db.graph.close()
             staged_db.sdow_conn.close()
             staged_db.searches_conn.close()
             staged_output2 = root/'staged2'
