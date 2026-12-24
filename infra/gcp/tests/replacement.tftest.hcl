@@ -56,3 +56,11 @@ run "changed_ssh_key" {
   command = plan
   variables { ssh_public_key = "ssh-ed25519 AAAA-different" }
 }
+
+run "changed_shared_config_and_new_candidate" {
+  command = plan
+  variables {
+    hostname       = "candidate.example.com"
+    instance_names = ["candidate", "candidate-2"]
+  }
+}
