@@ -1,0 +1,43 @@
+# Move search history to a replacement VM
+
+This procedure keeps the existing site serving while a consistent history snapshot is copied to a prepared candidate. Searches committed on the old VM after that snapshot are intentionally not transferred. Moving the reserved IP interrupts requests briefly. If the old VM is later brought back, searches made on the new VM will not be copied back. Do not use this procedure if those losses are unacceptable.
+
+The new deployment, its graph, HTTPS certificate, monitoring and scheduled private backups must already be set up and tested. In particular, a candidate reboot must reuse its installed graph. The helper does not create or configure the candidate. Use durable private Terraform state and review any infrastructure plan separately; this repository's cutover helper does not manage Terraform state.
+
+## Prepare
+
+1. Make sure the two machines and reserved regional IP are the intended ones. The commands below use placeholders; fill them in from the actual deployment. Never use an unverified IP or destination.
+2. Install Python 3 and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` from this repository to each. The publishing identity needs permission to create **private** objects and read their metadata in the backup bucket; the candidate needs permission to read them. If the bucket is requester-pays, both identities need service usage permission on the billing project. Test access before the maintenance window. These scripts do not grant IAM access. Use a private bucket or private object ACLs; do not change the public graph downloads.
+3. Prepare enough free disk space for a complete uncompressed SQLite snapshot plus the configured reserve on the old VM, and for a complete temporary copy alongside the destination on the new VM. Make the snapshot directory private (`chmod 700`). The snapshot and its cloud objects contain search history.
+4. Prepare the new VM with the intended application and dump. Check its graph, application and HTTPS through a private test route, then stop the candidate's application service. Disable any automation that could start it during installation. The installer requires the named systemd service to be loaded and inactive; it cannot detect other database writers. There must be no other process using the candidate history or its SQLite journal files.
+
+## Snapshot and transfer
+
+On the old VM, while it continues serving, run:
+
+```sh
+python3 cutover_history.py snapshot --source /path/to/current/searches.sqlite --directory /path/to/private/snapshots
+python3 cutover_history.py publish --manifest /path/to/private/snapshots/history-....json --bucket YOUR_PRIVATE_BACKUP_BUCKET --billing-project YOUR_PROJECT
+```
+
+The first command prints the local manifest path; pass that exact path to the second. The second prints a generation-pinned `gs://...#...` manifest URI. Save it: it identifies this specific snapshot. Uploads use unique names, a no-overwrite precondition and an explicitly private object ACL. The existing backup bucket's default ACL may be public, so do not remove that private ACL setting. The uploaded snapshot and manifest are the independent recovery backup; retain them according to your backup policy. Confirm their access policy and that the intended identity can read them. If publication fails, rerun it with the same local manifest; do not take down the old VM.
+
+On the new VM, with the candidate service and all other writers stopped:
+
+```sh
+sudo python3 cutover_history.py install --manifest-uri 'gs://BUCKET/cutovers/history-....sqlite.json#GENERATION' --destination /var/lib/sdow/searches.sqlite --service sdow-trial.service --owner sdowtrial --billing-project YOUR_PROJECT
+```
+
+Replace the service name, owner and path with the actual deployment values. Add `--replace` only when the destination contains disposable candidate history. The tool retries downloads, pins the object generation, verifies size, SHA-256, SQLite quick check, expected schema and row count, and installs atomically. A failed transfer leaves an existing destination untouched. Record the printed row count and checksum, start the candidate, and verify its health and real searches through the private test route. Do not start the service until installation has completed. Keep the old VM running if anything fails.
+
+## Switch and retire
+
+Once the candidate, TLS, backups and monitoring are checked, run from an authenticated operator machine with `gcloud` and permission to stop the old VM and manage both VMs' network interfaces:
+
+```sh
+python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --new NEW_VM --address RESERVED_ADDRESS_NAME --expected-ip RESERVED_IP --candidate-checked --accept-history-gap
+```
+
+The helper stops the old VM and moves its reserved external IP to the candidate; requests can fail during the move. It does not delete either VM or disk. If the command fails or its result is uncertain, inspect both VM states and the reserved address, then rerun the same command; it checks the current state and continues where possible. Do not create a second writer by restarting the old VM during this process.
+
+Check the real HTTPS hostname, a real search, history recording, scheduled backups and monitoring after the switch. Once satisfied, delete the old VM and its disk deliberately and remove any temporary test resources. The old boot disk may be auto-deleted with the VM: verify the independent private snapshot first. A stopped VM's disk and retained backups still incur storage charges; check the actual resource inventory and billing. The helper never deletes the old VM for you.
