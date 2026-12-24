@@ -16,6 +16,11 @@ cleanup() {
   if [ -n "$previous" ]; then ln -s "$previous" /etc/sdow/tls/current.rollback; mv -Tf /etc/sdow/tls/current.rollback /etc/sdow/tls/current; else rm -f /etc/sdow/tls/current; fi
   nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
  fi
+ # Never remove a release still referenced by current, even if rollback failed.
+ if [ "$(readlink /etc/sdow/tls/current || true)" != "$release" ]; then
+  rm -rf -- "$release"
+ fi
+ rm -f /etc/sdow/tls/current.new
 }
 trap cleanup EXIT
 install -m 644 "$source_cert" "$release/fullchain.pem"
@@ -32,4 +37,9 @@ changed=1
 /opt/sdow/deploy/activate_https.sh "$hostname"
 printf '%s\n' "$hostname" > /etc/sdow/hostname
 changed=0
+# Keep the active and immediately preceding release; remove older key copies.
+for old in /etc/sdow/tls/releases/cert.*; do
+ [ -d "$old" ] || continue
+ [ "$old" = "$release" ] || [ "$old" = "$previous" ] || rm -rf -- "$old"
+done
 trap - EXIT
