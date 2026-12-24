@@ -4,6 +4,7 @@ Server web framework.
 
 import time
 import logging
+import os
 import google.cloud.logging
 
 from flask_cors import CORS
@@ -11,16 +12,25 @@ from flask_compress import Compress
 from flask import Flask, request, jsonify
 
 from sdow.database import Database
+from sdow.rust_search import RustSearchError
 from sdow.helpers import InvalidRequest, fetch_wikipedia_pages_info
 
 
 # Connect to the SDOW database.
-database = Database(sdow_database='./sdow.sqlite', searches_database='./searches.sqlite')
+data_dir = os.environ.get('SDOW_DATA_DIR', '.')
+metadata_path = os.path.join(data_dir, 'metadata.sqlite')
+searches_path = os.path.join(data_dir, 'searches.sqlite')
+graph_path = os.path.join(data_dir, 'graph.bin')
+database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path),
+                    searches_database=os.environ.get('SDOW_SEARCHES_DATABASE', searches_path),
+                    graph_path=os.environ.get('SDOW_GRAPH_PATH', graph_path))
 
 # Initialize the Flask app.
 app = Flask(__name__)
 
 app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
+app.json.sort_keys = False
+app.json.compact = True
 
 # Add support for cross-origin requests.
 CORS(app)
@@ -44,10 +54,8 @@ def load_app(environment='dev'):
 @app.errorhandler(Exception)
 def unhandled_exception_handler(error):
   '''Unhandled exception handler.'''
-  logging.exception('Internal server error: %s', {
-      'error': error,
-      'data': request.data
-  }, stack_info=True)
+  # Do not copy search request bodies into cloud logs.
+  logging.exception('Internal server error: %s', error)
 
   return jsonify({
       'error': 'An unexpected internal server error occurred. Please try again.'
@@ -62,6 +70,12 @@ def route_not_found_handler(error):
   return jsonify({
       'error': 'Route not found: {0} {1}'.format(request.method, request.path)
   }), 404
+
+
+@app.errorhandler(RustSearchError)
+def rust_search_error_handler(error):
+  logging.warning('Rust search unavailable: %s', error)
+  return jsonify({'error': 'Search could not be completed within the local resource limits. Please try again.'}), 503
 
 
 @app.errorhandler(InvalidRequest)
@@ -96,21 +110,24 @@ def shortest_paths_route():
       InvalidRequest: If either of the provided titles correspond to pages which do not exist.
   """
   start_time = time.time()
+  body = request.get_json(silent=True)
+  if not isinstance(body, dict) or not isinstance(body.get('source'), str) or not isinstance(body.get('target'), str):
+    raise InvalidRequest('Request must contain source and target page titles.')
 
   # Look up the IDs for each page.
   try:
     (source_page_id, source_page_title,
-     is_source_redirected) = database.fetch_page(request.json['source'])
+     is_source_redirected) = database.fetch_page(body['source'])
   except ValueError:
     raise InvalidRequest(
-        'Start page "{0}" does not exist. Please try another search.'.format(request.json['source']))
+        'Start page "{0}" does not exist. Please try another search.'.format(body['source']))
 
   try:
     (target_page_id, target_page_title,
-     is_target_redirected) = database.fetch_page(request.json['target'])
+     is_target_redirected) = database.fetch_page(body['target'])
   except ValueError:
     raise InvalidRequest(
-        'End page "{0}" does not exist. Please try another search.'.format(request.json['target']))
+        'End page "{0}" does not exist. Please try another search.'.format(body['target']))
 
   # Compute the shortest paths.
   paths = database.compute_shortest_paths(source_page_id, target_page_id)
