@@ -2,14 +2,14 @@
 
 This procedure keeps the existing site serving while a consistent history snapshot is copied to a prepared candidate. Searches committed on the old VM after that snapshot are intentionally not transferred. Moving the reserved IP interrupts requests briefly. If the old VM is later brought back, searches made on the new VM will not be copied back. Do not use this procedure if those losses are unacceptable.
 
-The new deployment, its graph, HTTPS certificate, monitoring and scheduled private backups must already be set up and tested. In particular, a candidate reboot must reuse its installed graph. The helper does not create or configure the candidate. Use durable private Terraform state and review any infrastructure plan separately; this repository's cutover helper does not manage Terraform state.
+The new deployment, its graph, HTTPS certificate, monitoring and private backups must already be set up and tested. In particular, a candidate reboot must reuse its installed graph. The helper does not create or configure the candidate. Use durable private Terraform state and review any infrastructure plan separately; this repository's cutover helper does not manage Terraform state.
 
 ## Prepare
 
 1. Make sure the two machines and reserved regional IP are the intended ones. The commands below use placeholders; fill them in from the actual deployment. Never use an unverified IP or destination.
 2. Install Python 3 and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` from this repository to each. The publishing identity needs permission to create **private** objects and read their metadata in the backup bucket; the candidate needs permission to read them. If the bucket is requester-pays, both identities need service usage permission on the billing project. Test access before the maintenance window. These scripts do not grant IAM access. Use a private bucket or private object ACLs; do not change the public graph downloads.
 3. Prepare enough free disk space for a complete uncompressed SQLite snapshot plus the configured reserve on the old VM, and for a complete temporary copy alongside the destination on the new VM. Make the snapshot directory private (`chmod 700`). The snapshot and its cloud objects contain search history.
-4. Prepare the new VM with the intended application and dump. Check its graph, application and HTTPS through a private test route, then stop the candidate's application service. Disable any automation that could start it during installation. The installer requires the named systemd service to be loaded and inactive; it cannot detect other database writers. There must be no other process using the candidate history or its SQLite journal files.
+4. Prepare the new VM with the intended application and dump. When using the Terraform module with different VM configuration, create a separate module instance and leave the active module unchanged; updating shared settings in the active module would replace its VMs. Check its graph, application and HTTPS through a private test route, then stop the candidate's application service. Disable any automation that could start it during installation. The installer requires the named systemd service to be loaded and inactive; it cannot detect other database writers. There must be no other process using the candidate history or its SQLite journal files.
 
 ## Snapshot and transfer
 
@@ -40,4 +40,10 @@ python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --ne
 
 The helper stops the old VM and moves its reserved external IP to the candidate; requests can fail during the move. It does not delete either VM or disk. If the command fails or its result is uncertain, inspect both VM states and the reserved address, then rerun the same command; it checks the current state and continues where possible. Do not create a second writer by restarting the old VM during this process.
 
-Check the real HTTPS hostname, a real search, history recording, scheduled backups and monitoring after the switch. Once satisfied, delete the old VM and its disk deliberately and remove any temporary test resources. The old boot disk may be auto-deleted with the VM: verify the independent private snapshot first. A stopped VM's disk and retained backups still incur storage charges; check the actual resource inventory and billing. The helper never deletes the old VM for you.
+On the new active VM, enable scheduled backups (candidate VMs leave this timer disabled):
+
+```sh
+sudo systemctl enable --now sdow-backup.timer
+```
+
+Check the real HTTPS hostname, a real search, history recording, the enabled backup timer and monitoring after the switch. Once satisfied, delete the old VM and its disk deliberately and remove any temporary test resources. The old boot disk may be auto-deleted with the VM: verify the independent private snapshot first. A stopped VM's disk and retained backups still incur storage charges; check the actual resource inventory and billing. The helper never deletes the old VM for you.
