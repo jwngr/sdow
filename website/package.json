@@ -46,7 +46,7 @@
     "start": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "update-deps": "npx npm-check-updates -u --peer && npm install"
+    "update-deps": "npx npm-check-updates -u --peer --reject '@types/node' && npm install"
   },
   "browserslist": [
     ">0.2%",
