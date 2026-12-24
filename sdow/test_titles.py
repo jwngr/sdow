@@ -11,7 +11,6 @@ class BatchTitleTest(unittest.TestCase):
     def setUp(self):
         self.db = Database.__new__(Database)
         self.db._lock = threading.RLock()
-        self.db.graph = object()
         self.db._title_cache = OrderedDict()
         self.db.sdow_conn = sqlite3.connect(':memory:')
         self.db.sdow_cursor = self.db.sdow_conn.cursor()
@@ -23,7 +22,6 @@ class BatchTitleTest(unittest.TestCase):
         self.db.sdow_conn.close()
 
     def test_immutable_title_cache_avoids_repeated_sql(self):
-        self.db.graph = object()
         self.db._title_cache = OrderedDict()
         statements=[]
         self.db.sdow_conn.set_trace_callback(statements.append)

@@ -54,7 +54,7 @@ class Database(object):
       self.searches_conn.close()
       raise ValueError('A packed graph is required')
     try:
-      self.graph = PackedGraph(graph_path)
+      graph = PackedGraph(graph_path)
     except BaseException:
       self.sdow_conn.close()
       self.searches_conn.close()
@@ -65,7 +65,7 @@ class Database(object):
         raise ValueError('Packed graph metadata is missing')
       hash_column = 'sha256' if 'sha256' in columns else 'NULL'
       info = self.sdow_conn.execute('SELECT nodes, edges, ' + hash_column + ' FROM packed_graph_info').fetchall()
-      if len(info) != 1 or info[0][:2] != (self.graph.nodes, self.graph.edges):
+      if len(info) != 1 or info[0][:2] != (graph.nodes, graph.edges):
         raise ValueError('Packed graph and metadata do not match')
       dataset_columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_dataset_info)')}
       if dataset_columns:
@@ -80,7 +80,7 @@ class Database(object):
           if hashlib.file_digest(graph_file, 'sha256').hexdigest() != info[0][2]:
             raise ValueError('Packed graph checksum does not match metadata')
     except BaseException:
-      self.graph.close()
+      graph.close()
       self.sdow_conn.close()
       self.searches_conn.close()
       raise
@@ -89,13 +89,14 @@ class Database(object):
       executable = os.environ.get('SDOW_RUST_SEARCH_BINARY')
       if not executable:
         raise ValueError('Set SDOW_RUST_SEARCH_BINARY to the Rust worker executable')
-      self.rust_search = RustSearch(executable, graph_path, self.graph.nodes,
+      self.rust_search = RustSearch(executable, graph_path, graph.nodes,
                                         int(os.environ.get('SDOW_RUST_SEARCH_WORKERS', '1')))
     except BaseException:
-      self.graph.close()
+      graph.close()
       self.sdow_conn.close()
       self.searches_conn.close()
       raise
+    graph.close()
     self._lock = threading.RLock()
     self._history_lock = threading.RLock()
     self._title_cache = OrderedDict()

@@ -29,6 +29,18 @@ class SupervisorTests(unittest.TestCase):
         self.addCleanup(p.close)
         return p
 
+    def test_invalid_ids_do_not_reach_or_kill_worker(self):
+        self.script('print("[[1,2]]",flush=True)')
+        p = self.pool(timeout=2)
+        worker = next(iter(p.processes))
+        for source, target in [(-1, 2), (1, -1), (-1, -1), (100, 2), (2, 100), (100, 100)]:
+            with self.subTest(source=source, target=target):
+                self.assertEqual(p.search(source, target), [])
+        self.assertEqual(p.search(1, 1), [[1]])
+        self.assertEqual(p.search(1, 2), [[1, 2]])
+        self.assertIsNone(worker.poll())
+        self.assertEqual(p.processes, {worker})
+
     def test_deadline_and_recovery(self):
         self.script('time.sleep(2)')
         p = self.pool(timeout=2)
