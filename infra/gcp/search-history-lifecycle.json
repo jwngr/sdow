@@ -1,0 +1,13 @@
+{
+  "rule": [
+    {
+      "action": {"type": "Delete"},
+      "condition": {
+        "age": 30,
+        "isLive": true,
+        "matchesPrefix": ["backups/"],
+        "matchesSuffix": ["/searches.sql.gz", ".searches.sql.gz"]
+      }
+    }
+  ]
+}
