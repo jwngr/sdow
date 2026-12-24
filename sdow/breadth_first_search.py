@@ -51,6 +51,7 @@ def breadth_first_search(source_page_id, target_page_id, database):
     return [[source_page_id]]
 
   paths = []
+  seen_paths = set()
 
   # The unvisited dictionaries are a mapping from page ID to a list of that page's parents' IDs.
   # None signifies that the source and target pages have no parent.
@@ -90,8 +91,8 @@ def breadth_first_search(source_page_id, target_page_id, database):
       unvisited_forward.clear()
 
       for source_page_id, target_page_ids in outgoing_links:
-        for target_page_id in target_page_ids.split('|'):
-          if target_page_id:
+        for target_page_id in (target_page_ids.split('|') if isinstance(target_page_ids, str) else target_page_ids):
+          if target_page_id != '':
             target_page_id = int(target_page_id)
             # If the target page is in neither visited forward nor unvisited forward, add it to
             # unvisited forward.
@@ -118,8 +119,8 @@ def breadth_first_search(source_page_id, target_page_id, database):
       unvisited_backward.clear()
 
       for target_page_id, source_page_ids in incoming_links:
-        for source_page_id in source_page_ids.split('|'):
-          if source_page_id:
+        for source_page_id in (source_page_ids.split('|') if isinstance(source_page_ids, str) else source_page_ids):
+          if source_page_id != '':
             source_page_id = int(source_page_id)
             # If the source page is in neither visited backward nor unvisited backward, add it to
             # unvisited backward.
@@ -143,8 +144,9 @@ def breadth_first_search(source_page_id, target_page_id, database):
           for path_from_target in paths_from_target:
             current_path = list(path_from_source) + [page_id] + list(reversed(path_from_target))
 
-            # TODO: This line shouldn't be required, but there are some unexpected duplicates.
-            if current_path not in paths:
+            path_key = tuple(current_path)
+            if path_key not in seen_paths:
+              seen_paths.add(path_key)
               paths.append(current_path)
 
   return paths

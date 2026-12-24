@@ -3,16 +3,38 @@ Wrapper for reading from and writing to the SDOW database.
 """
 
 import os.path
+import hashlib
+import re
 import sqlite3
+import threading
+from functools import wraps, lru_cache
+from collections import OrderedDict
 
 import sdow.helpers as helpers
 from sdow.breadth_first_search import breadth_first_search
+from sdow.packed_graph import PackedGraph
+
+
+def synchronized(method):
+  @wraps(method)
+  def wrapped(self, *args, **kwargs):
+    with self._lock:
+      return method(self, *args, **kwargs)
+  return wrapped
+
+
+def synchronized_history(method):
+  @wraps(method)
+  def wrapped(self, *args, **kwargs):
+    with self._history_lock:
+      return method(self, *args, **kwargs)
+  return wrapped
 
 
 class Database(object):
   """Wrapper for connecting to the SDOW database."""
 
-  def __init__(self, sdow_database, searches_database):
+  def __init__(self, sdow_database, searches_database, graph_path=None):
     if not os.path.isfile(sdow_database):
       raise IOError('Specified SQLite file "{0}" does not exist.'.format(sdow_database))
 
@@ -27,7 +49,67 @@ class Database(object):
 
     self.sdow_cursor.arraysize = 1000
     self.searches_cursor.arraysize = 1000
+    self.wikipedia_base = 'https://en.wikipedia.org'
+    try:
+      self.graph = PackedGraph(graph_path) if graph_path else None
+    except BaseException:
+      self.sdow_conn.close()
+      self.searches_conn.close()
+      raise
+    if self.graph:
+      try:
+        columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_graph_info)')}
+        if not {'nodes', 'edges'}.issubset(columns):
+          raise ValueError('Packed graph metadata is missing')
+        hash_column = 'sha256' if 'sha256' in columns else 'NULL'
+        info = self.sdow_conn.execute('SELECT nodes, edges, ' + hash_column + ' FROM packed_graph_info').fetchall()
+        if len(info) != 1 or info[0][:2] != (self.graph.nodes, self.graph.edges):
+          raise ValueError('Packed graph and metadata do not match')
+        dataset_columns = {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(packed_dataset_info)')}
+        if dataset_columns:
+          datasets = self.sdow_conn.execute('SELECT wiki FROM packed_dataset_info').fetchall()
+          if len(datasets) != 1 or not isinstance(datasets[0][0], str) or not re.fullmatch(r'[a-z0-9_]+wiki', datasets[0][0]):
+            raise ValueError('Packed dataset has an invalid wiki identifier')
+          self.wikipedia_base = 'https://' + datasets[0][0][:-4].replace('_', '-') + '.wikipedia.org'
+        if os.environ.get('SDOW_VERIFY_GRAPH') == '1':
+          if not info[0][2]:
+            raise ValueError('Packed graph metadata has no checksum; rebuild the artifact to verify it')
+          with open(graph_path, 'rb') as graph_file:
+            if hashlib.file_digest(graph_file, 'sha256').hexdigest() != info[0][2]:
+              raise ValueError('Packed graph checksum does not match metadata')
+      except BaseException:
+        self.graph.close()
+        self.sdow_conn.close()
+        self.searches_conn.close()
+        raise
+    self.native_search = None
+    try:
+      engine = os.environ.get('SDOW_SEARCH_ENGINE', 'python')
+      if engine not in ('python', 'rust'):
+        raise ValueError('SDOW_SEARCH_ENGINE must be python or rust')
+      if engine != 'python':
+        if not self.graph:
+          raise ValueError('Native search requires a packed graph')
+        from sdow.native_search import NativeSearch
+        executable = os.environ.get('SDOW_NATIVE_SEARCH_BINARY')
+        if not executable:
+          raise ValueError('Set SDOW_NATIVE_SEARCH_BINARY to the native worker executable')
+        self.native_search = NativeSearch(executable, graph_path, self.graph.nodes,
+                                          int(os.environ.get('SDOW_NATIVE_SEARCH_WORKERS', '1')))
+    except BaseException:
+      if self.graph:
+        self.graph.close()
+      self.sdow_conn.close()
+      self.searches_conn.close()
+      raise
+    self._lock = threading.RLock()
+    self._history_lock = threading.RLock()
+    self._title_cache = OrderedDict()
+    if self.graph:
+      # Packed metadata is immutable for the lifetime of this Database.
+      self.fetch_page = lru_cache(maxsize=8192)(self.fetch_page)
 
+  @synchronized
   def fetch_page(self, page_title):
     """Returns the ID and title of the non-redirect page corresponding to the provided title,
     handling titles with incorrect capitalization as well as redirects.
@@ -45,8 +127,19 @@ class Database(object):
       ValueError: If the provided page title is invalid.
     """
     sanitized_page_title = helpers.get_sanitized_page_title(page_title)
+    # Packed builds store decoded MediaWiki titles, while the legacy import kept SQL escapes.
+    if self.graph:
+      sanitized_page_title = page_title.strip().replace(' ', '_')
 
-    query = 'SELECT * FROM pages WHERE title = ? COLLATE NOCASE;'
+    def readable(title):
+      return title.strip().replace('_', ' ') if self.graph else helpers.get_readable_page_title(title)
+
+    if self.graph:
+      # Unresolved redirects remain available for graph-page labels, but not title lookup.
+      query = '''SELECT * FROM pages WHERE title = ? COLLATE NOCASE AND
+                 (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id));'''
+    else:
+      query = 'SELECT * FROM pages WHERE title = ? COLLATE NOCASE;'
     query_bindings = (sanitized_page_title,)
     self.sdow_cursor.execute(query, query_bindings)
 
@@ -61,12 +154,12 @@ class Database(object):
     # First, look for a non-redirect page which has exact match with the page title.
     for current_page_id, current_page_title, current_page_is_redirect in results:
       if current_page_title == sanitized_page_title and not current_page_is_redirect:
-        return (current_page_id, helpers.get_readable_page_title(current_page_title), False)
+        return (current_page_id, readable(current_page_title), False)
 
     # Next, look for a match with a non-redirect page.
     for current_page_id, current_page_title, current_page_is_redirect in results:
       if not current_page_is_redirect:
-        return (current_page_id, helpers.get_readable_page_title(current_page_title), False)
+        return (current_page_id, readable(current_page_title), False)
 
     # If all the results are redirects, use the page to which the first result redirects.
     query = 'SELECT target_id, title FROM redirects INNER JOIN pages ON pages.id = target_id WHERE source_id = ?;'
@@ -81,8 +174,9 @@ class Database(object):
       raise ValueError(
           'Invalid page title {0} provided. Page title does not exist.'.format(page_title))
 
-    return (result[0], helpers.get_readable_page_title(result[1]), True)
+    return (result[0], readable(result[1]), True)
 
+  @synchronized
   def fetch_page_title(self, page_id):
     """Returns the page title corresponding to the provided page ID.
 
@@ -109,6 +203,36 @@ class Database(object):
 
     return page_title[0].replace('_', ' ')
 
+  @synchronized
+  def fetch_page_titles(self, page_ids):
+    """Fetch local page titles in batches while preserving missing-ID errors."""
+    ids = list(dict.fromkeys(page_ids))
+    for page_id in ids:
+      helpers.validate_page_id(page_id)
+    titles = {}
+    cache = self._title_cache if self.graph else None
+    missing = []
+    for page_id in ids:
+      if cache is not None and page_id in cache:
+        titles[page_id] = cache[page_id]
+        cache.move_to_end(page_id)
+      else:
+        missing.append(page_id)
+    for start in range(0, len(missing), 500):
+      batch = missing[start:start + 500]
+      placeholders = ','.join('?' for _ in batch)
+      self.sdow_cursor.execute('SELECT id, title FROM pages WHERE id IN (' + placeholders + ')', batch)
+      titles.update((page_id, title.replace('_', ' ')) for page_id, title in self.sdow_cursor.fetchall())
+    for page_id in ids:
+      if page_id not in titles:
+        raise ValueError('Invalid page ID "{0}" provided. Page ID does not exist.'.format(page_id))
+    if cache is not None:
+      for page_id in missing:
+        cache[page_id] = titles[page_id]
+        if len(cache) > 32768:
+          cache.popitem(last=False)
+    return titles
+
   def compute_shortest_paths(self, source_page_id, target_page_id):
     """Returns a list of page IDs indicating the shortest path between the source and target pages.
 
@@ -129,7 +253,9 @@ class Database(object):
     helpers.validate_page_id(source_page_id)
     helpers.validate_page_id(target_page_id)
 
-    return breadth_first_search(source_page_id, target_page_id, self)
+    if self.native_search:
+      return self.native_search.search(source_page_id, target_page_id)
+    return breadth_first_search(source_page_id, target_page_id, self.graph or self)
 
   def fetch_outgoing_links_count(self, page_ids):
     """Returns the sum of outgoing links of the provided page IDs.
@@ -222,6 +348,7 @@ class Database(object):
 
     return self.sdow_cursor
 
+  @synchronized_history
   def insert_result(self, search):
     """Inserts a new search result into the searches table.
 

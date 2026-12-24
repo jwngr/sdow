@@ -1,0 +1,48 @@
+"""Check persistent worker protocol and reconstructed paths against an independent oracle."""
+import json
+import random
+import struct
+import subprocess
+import sys
+import tempfile
+from array import array
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from benchmarks.landmarks.test_search import oracle
+
+
+def run(out, directory, executables):
+    n = len(out); incoming = [[] for _ in out]
+    for a, row in enumerate(out):
+        for b in row: incoming[b].append(a)
+    graph = directory / 'graph.bin'
+    with graph.open('wb') as f:
+        f.write(struct.pack('<II', n, sum(map(len, out))))
+        for rows in (out, incoming):
+            offsets, edges = array('Q', [0]), array('I')
+            for row in rows:
+                edges.extend(row); offsets.append(len(edges))
+            if sys.byteorder != 'little': offsets.byteswap(); edges.byteswap()
+            offsets.tofile(f); edges.tofile(f)
+    pairs = [(a,b) for a in range(n) for b in range(n)]
+    expected = [sorted(oracle(out,a,b)) for a,b in pairs]
+    for exe in executables:
+        p = subprocess.Popen([exe,str(graph)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
+        try:
+            assert p.stdout.readline() == 'READY\n'
+            for (a,b), want in zip(pairs,expected):
+                p.stdin.write(f'{a} {b}\n'); p.stdin.flush()
+                got = json.loads(p.stdout.readline())
+                assert sorted(got) == want, (exe,out,a,b,got,want)
+        finally:
+            p.stdin.close(); p.wait(timeout=10); p.stdout.close()
+        assert p.returncode == 0
+
+rng = random.Random(19673)
+cases = [[[1,2],[3],[3],[]],[[],[],[]],[[0,1],[2],[1,3],[]]]
+cases += [[sorted(j for j in range(9) if rng.random()<p) for _ in range(9)] for p in (.06,.12,.23,.38) for _ in range(15)]
+with tempfile.TemporaryDirectory(prefix='sdow-worker-test-') as tmp:
+    for out in cases: run(out,Path(tmp),sys.argv[1:])
+print(f'Passed {len(cases)} graphs, all pairs, persistent workers: {sys.argv[1:]}')
