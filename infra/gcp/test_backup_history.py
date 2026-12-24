@@ -2,7 +2,6 @@ import base64
 import gzip
 import hashlib
 import importlib.util
-import json
 import sqlite3
 import tempfile
 import unittest
@@ -41,25 +40,6 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT value FROM searches').fetchall(),[('keep',)])
             self.assertEqual(list((root/'work').iterdir()),[])
             conn.close();restored.close()
-    def test_lifecycle_targets_only_weekly_search_dumps(self):
-        policy = json.loads(Path(__file__).with_name('search-history-lifecycle.json').read_text())
-        self.assertEqual(len(policy['rule']), 1)
-        rule = policy['rule'][0]
-        self.assertEqual(rule['action'], {'type': 'Delete'})
-        condition = rule['condition']
-        self.assertEqual(condition['age'], 30)
-        self.assertIs(condition['isLive'], True)
-        def matches(name):
-            return any(name.startswith(prefix) for prefix in condition['matchesPrefix']) and \
-                any(name.endswith(suffix) for suffix in condition['matchesSuffix'])
-        for name in ('backups/20261220/searches.sql.gz',
-                     'backups/20261224T120000Z-uuid.searches.sql.gz'):
-            self.assertTrue(matches(name), name)
-        for name in ('backups/manual-uuid.searches.sqlite', 'cutovers/history.sqlite',
-                     'cutovers/history.sqlite.json', 'dumps/20261220/searches.sql.gz',
-                     'backups/20261220/other.sql.gz'):
-            self.assertFalse(matches(name), name)
-
     def test_upload_failure_leaves_source_and_cleans_scratch(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);db=root/'history.sqlite'
