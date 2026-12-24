@@ -108,6 +108,101 @@ class PipelineTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Unexpected schema', result.stderr)
 
+    def test_interwiki_redirects_and_chains_are_not_local_graph_vertices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'input'
+            source.mkdir()
+            records = {
+                'page': "(1,0,'A',0),(2,0,'B',0),(3,0,'External',1),(4,0,'Via_external',1),(5,0,'Good',0),(6,0,'Local',1),(7,0,'Null_local',1),(8,0,'Empty_local',1),(9,0,'Deep_external',1),(10,0,'External_missing',1)",
+                'redirect': "(3,0,'B','wikt',''),(4,0,'External','',''),(6,0,'Good','','section'),(7,0,'Good',NULL,NULL),(8,0,'Good','',''),(9,0,'Via_external','',''),(10,0,'Missing','wikt','')",
+                'linktarget': "(11,0,'A'),(12,0,'B'),(13,0,'External'),(14,0,'Via_external'),(15,0,'Good'),(16,0,'Local'),(17,0,'Null_local'),(18,0,'Empty_local'),(19,0,'Deep_external'),(20,0,'External_missing')",
+                'pagelinks': '(1,0,13),(1,0,14),(1,0,19),(3,0,11),(4,0,11),(1,0,16),(1,0,17),(1,0,18),(1,0,20),(2,0,15)',
+            }
+            # A chain longer than the ordinary 100-hop resolution limit must
+            # still be excluded if it eventually reaches an interwiki target.
+            for page_id in range(11, 117):
+                records['page'] += f",({page_id},0,'Chain_{page_id}',1)"
+                destination = 'External' if page_id == 11 else f'Chain_{page_id - 1}'
+                records['redirect'] += f",({page_id},0,'{destination}','','')"
+            records['linktarget'] += ",(21,0,'Chain_116')"
+            records['pagelinks'] += ',(1,0,21)'
+            schemas = {
+                'page': ('page_id', 'page_namespace', 'page_title', 'page_is_redirect'),
+                'redirect': ('rd_from', 'rd_namespace', 'rd_title', 'rd_interwiki', 'rd_fragment'),
+                'linktarget': ('lt_id', 'lt_namespace', 'lt_title'),
+                'pagelinks': ('pl_from', 'pl_from_namespace', 'pl_target_id'),
+            }
+            for name, data in records.items():
+                with gzip.open(source / f'{name}.sql.gz', 'wt') as f:
+                    f.write(f'CREATE TABLE `{name}` (\n')
+                    for column in schemas[name]: f.write(f'  `{column}` integer,\n')
+                    f.write(f') ENGINE=InnoDB;\nINSERT INTO `{name}` VALUES {data};\n')
+
+            # Run the exact redirect-trimming commands from the existing shell
+            # pipeline, substituting gzip for pigz and capturing the output.
+            original = (BUILD.parents[2] / 'scripts/buildDatabase.sh').read_text()
+            start = original.index('  time pigz -dc $REDIRECTS_FILENAME')
+            end = original.index('    | pigz --fast > redirects.txt.gz.tmp', start)
+            pipeline = original[start:end].replace('  time pigz -dc $REDIRECTS_FILENAME', 'gzip -cd "$1"') + '    | cat\n'
+            trimmed = subprocess.run(['bash', '-o', 'pipefail', '-c', pipeline, 'legacy-trim', str(source / 'redirect.sql.gz')], capture_output=True, text=True, check=True).stdout
+            self.assertIn('3\tB', trimmed.splitlines())
+            self.assertIn('4\tExternal', trimmed.splitlines())
+            pages = root / 'legacy-pages.gz'
+            redirects = root / 'legacy-redirects.gz'
+            with gzip.open(pages, 'wt') as f:
+                f.write('1\tA\t0\n2\tB\t0\n3\tExternal\t1\n4\tVia_external\t1\n5\tGood\t0\n6\tLocal\t1\n7\tNull_local\t1\n8\tEmpty_local\t1\n9\tDeep_external\t1\n10\tExternal_missing\t1\n')
+            with gzip.open(redirects, 'wt') as f: f.write(trimmed)
+            code = (BUILD.parents[2] / 'scripts/replace_titles_in_redirects_file.py').read_text()
+            import re
+            code = re.sub(r"io\.BufferedReader\(gzip\.open\(([^,]+), 'r'\)\)", r"gzip.open(\1, 'rt')", code).replace('.iteritems()', '.items()')
+            adapted = root / 'legacy-resolve.py'
+            adapted.write_text(code)
+            old_resolved = subprocess.check_output([sys.executable, str(adapted), str(pages), str(redirects)], text=True).splitlines()
+            self.assertIn('3\t2', old_resolved)
+            self.assertIn('4\t2', old_resolved)
+            self.assertIn('9\t2', old_resolved)
+
+            # This mode reproduces the existing shell pipeline, which discards
+            # rd_interwiki and treats the same-titled local B as the destination.
+            subprocess.run([sys.executable, str(BUILD), 'legacy', str(source), str(root / 'legacy')], check=True)
+            legacy_redirects = (root / 'legacy' / 'redirects.tsv').read_text().splitlines()
+            self.assertIn('3\t2', legacy_redirects)
+            self.assertIn('4\t2', legacy_redirects)
+            self.assertIn('9\t2', legacy_redirects)
+            self.assertIn('1\t2', (root / 'legacy' / 'edges.tsv').read_text().splitlines())
+
+            for mode in ('stream', 'fast'):
+                subprocess.run([sys.executable, str(BUILD), mode, str(source), str(root / mode)], check=True)
+                self.assertEqual((root / mode / 'redirects.tsv').read_text(), '6\t5\n7\t5\n8\t5\n')
+                self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t5\n2\t5\n')
+            output = root / 'packed'
+            guard = BUILD.parents[2] / 'scripts/guard_packed_build.py'
+            subprocess.run([sys.executable, str(guard), str(source), str(output), '--binary-edges'], check=True)
+            from sdow.database import Database
+            from sdow.breadth_first_search import breadth_first_search
+            database = Database(str(output / 'metadata.sqlite'), str(output / 'searches.sqlite'), str(output / 'graph.bin'))
+            try:
+                self.assertEqual(database.fetch_page('Local'), (5, 'Good', True))
+                for title in ('External', 'Via external', 'Deep external', 'External missing', 'Chain 116'):
+                    with self.subTest(title=title), self.assertRaises(ValueError):
+                        database.fetch_page(title)
+                self.assertEqual(breadth_first_search(1, 2, database.graph), [])
+                self.assertEqual(breadth_first_search(1, 5, database.graph), [[1, 5]])
+            finally:
+                database.graph.close()
+                database.sdow_conn.close()
+                database.searches_conn.close()
+
+    def test_redirect_schema_requires_interwiki_field(self):
+        from sdow.dump_builder import rows
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'redirect.sql.gz'
+            with gzip.open(path, 'wt') as f:
+                f.write("CREATE TABLE `redirect` (\n  `rd_from` int,\n  `rd_namespace` int,\n  `rd_title` int\n) ENGINE=x;\nINSERT INTO `redirect` VALUES\n(1,0,'B');\n")
+            with self.assertRaisesRegex(ValueError, 'Unexpected schema'):
+                list(rows(path))
+
     def test_chains_cycles_escaped_titles_and_edges(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -121,7 +216,7 @@ class PipelineTest(unittest.TestCase):
             }
             schemas = {
                 'page': ('page_id', 'page_namespace', 'page_title', 'page_is_redirect'),
-                'redirect': ('rd_from', 'rd_namespace', 'rd_title'),
+                'redirect': ('rd_from', 'rd_namespace', 'rd_title', 'rd_interwiki', 'rd_fragment'),
                 'linktarget': ('lt_id', 'lt_namespace', 'lt_title'),
                 'pagelinks': ('pl_from', 'pl_from_namespace', 'pl_target_id'),
             }
@@ -252,6 +347,15 @@ class PipelineTest(unittest.TestCase):
             self.assertFalse(staged_output.exists())
             prepared, = root.glob('.staged.partial-*')
             self.assertTrue((prepared/'checkpoint.json').is_file())
+            checkpoint_path = prepared/'checkpoint.json'
+            current_checkpoint = checkpoint_path.read_text()
+            old_checkpoint = json.loads(current_checkpoint)
+            old_checkpoint['format'] = 'sdow-prepared-v1'
+            checkpoint_path.write_text(json.dumps(old_checkpoint))
+            old = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/build_packed_database.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
+            self.assertNotEqual(old.returncode, 0)
+            self.assertIn('Prepared checkpoint does not match', old.stderr)
+            checkpoint_path.write_text(current_checkpoint)
             with (prepared/'.build.lock').open('a+') as held:
                 fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 locked = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/build_packed_database.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
