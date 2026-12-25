@@ -40,3 +40,21 @@ run "with_cutover_access" {
 run "revoke_cutover_access" {
   command = plan
 }
+
+run "uniform_bucket_allowed_for_backups" {
+  command = plan
+  variables { backup_acl_mode = "uniform" }
+  assert {
+    condition     = length(google_storage_bucket_iam_member.cutover_reader) == 0
+    error_message = "Uniform buckets remain available for backups without cutover access."
+  }
+}
+
+run "uniform_bucket_rejected_for_cutover" {
+  command = plan
+  variables {
+    backup_acl_mode     = "uniform"
+    cutover_read_access = true
+  }
+  expect_failures = [google_storage_bucket_iam_member.cutover_reader]
+}
