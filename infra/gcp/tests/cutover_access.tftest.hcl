@@ -1,5 +1,9 @@
 # All Google resources are mocked; this never contacts or modifies GCP.
-mock_provider "google" {}
+mock_provider "google" {
+  mock_data "google_storage_bucket" {
+    defaults = { uniform_bucket_level_access = false }
+  }
+}
 
 variables {
   project_id          = "sdow-test"
@@ -55,6 +59,16 @@ run "uniform_bucket_rejected_for_cutover" {
   variables {
     backup_acl_mode     = "uniform"
     cutover_read_access = true
+  }
+  expect_failures = [google_storage_bucket_iam_member.cutover_reader]
+}
+
+run "mismatched_bucket_mode_rejected_for_cutover" {
+  command = plan
+  variables { cutover_read_access = true }
+  override_data {
+    target = data.google_storage_bucket.cutover[0]
+    values = { uniform_bucket_level_access = true }
   }
   expect_failures = [google_storage_bucket_iam_member.cutover_reader]
 }

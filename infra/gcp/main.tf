@@ -136,6 +136,12 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
   }
 }
 
+# Inspect the bucket with the operator's credentials before granting read access.
+data "google_storage_bucket" "cutover" {
+  count = var.backup_bucket != "" && var.cutover_read_access && var.backup_acl_mode == "private" ? 1 : 0
+  name  = var.backup_bucket
+}
+
 # Fine-grained buckets cannot use IAM conditions, so this grant covers the bucket.
 resource "google_storage_bucket_iam_member" "cutover_reader" {
   count  = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
@@ -144,8 +150,8 @@ resource "google_storage_bucket_iam_member" "cutover_reader" {
   member = "serviceAccount:${google_service_account.app.email}"
   lifecycle {
     precondition {
-      condition     = var.backup_acl_mode == "private"
-      error_message = "Cutover history transfers require a fine-grained bucket and backup_acl_mode = \"private\"."
+      condition     = var.backup_acl_mode == "private" ? data.google_storage_bucket.cutover[0].uniform_bucket_level_access == false : false
+      error_message = "Cutover history transfers require a fine-grained bucket and backup_acl_mode = \"private\"; check the bucket's actual access mode."
     }
   }
 }

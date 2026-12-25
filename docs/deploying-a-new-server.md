@@ -6,7 +6,7 @@ The new deployment, its graph, HTTPS certificate, monitoring and private backups
 
 The [GCP deployment guide](../infra/gcp/README.md#preparing-a-deployment) explains how to review the current production Terraform configuration. Prepare replacements separately; do not apply a plan that replaces the active VM.
 
-History transfers require a bucket with fine-grained access, like `sdow-prod`, and `backup_acl_mode = "private"`. Uniform bucket-level access is not supported for cutovers.
+History transfers require a bucket with fine-grained access, like `sdow-prod`, and `backup_acl_mode = "private"`. Terraform checks the bucket before granting access, so the account running Terraform must be able to view its metadata.
 
 ## Prepare
 
