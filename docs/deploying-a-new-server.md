@@ -8,6 +8,8 @@ The [GCP deployment guide](../infra/gcp/README.md#preparing-a-deployment) explai
 
 ## Prepare
 
+Name each new VM `sdow-prod-YYYYMMDD` using its creation date in UTC. For another VM created the same day, append `-02`, then `-03`, and so on (for example, `sdow-prod-20261225-02`).
+
 1. Make sure the two machines and reserved regional IP are the intended ones. The commands below use placeholders; fill them in from the actual deployment. Never use an unverified IP or destination.
 2. Install Python 3 and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` from this repository to each. The publishing identity needs permission to create **private** objects and read their metadata in the backup bucket; the candidate needs permission to read them. If the bucket is requester-pays, both identities need service usage permission on the billing project. Test access before the maintenance window. These scripts do not grant IAM access. Use a private bucket or private object ACLs; do not change the public graph downloads.
 3. Prepare enough free disk space for a complete uncompressed SQLite snapshot plus the configured reserve on the old VM, and for a complete temporary copy alongside the destination on the new VM. Make the snapshot directory private (`chmod 700`). The snapshot and its cloud objects contain search history.
