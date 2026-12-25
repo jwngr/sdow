@@ -12,7 +12,7 @@ from unittest import mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-BUILD = Path(__file__).resolve().parents[1] / 'benchmarks/dump_pipeline/build.py'
+ROOT = Path(__file__).resolve().parents[1]
 
 
 class PipelineTest(unittest.TestCase):
@@ -20,7 +20,7 @@ class PipelineTest(unittest.TestCase):
     def setUpClass(cls):
         cls.worker_dir = tempfile.TemporaryDirectory()
         cls.worker = Path(cls.worker_dir.name) / 'rust-worker'
-        subprocess.run(['rustc', '--edition=2021', '-O', str(BUILD.parents[2] / 'sdow/rust/search.rs'), '-o', str(cls.worker)], check=True)
+        subprocess.run(['rustc', '--edition=2021', '-O', str(ROOT / 'sdow/rust/search.rs'), '-o', str(cls.worker)], check=True)
         cls.env_patch = mock.patch.dict(os.environ, {'SDOW_RUST_SEARCH_BINARY': str(cls.worker)})
         cls.env_patch.start()
 
@@ -31,7 +31,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_binary_external_sort_multirun_and_truncation(self):
         import random
-        sys.path.insert(0, str(BUILD.parents[2]))
+        sys.path.insert(0, str(ROOT))
         from sdow.edge_sort import executable, sort_process
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -53,7 +53,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_binary_packer_matches_text_on_larger_graph(self):
         import random, sqlite3
-        sys.path.insert(0, str(BUILD.parents[2]))
+        sys.path.insert(0, str(ROOT))
         from sdow.pack_graph import pack, pack_binary
         rng = random.Random(712)
         keys = sorted({(rng.randrange(1, 5000) << 32) | rng.randrange(1, 5000) for _ in range(30000)})
@@ -73,7 +73,7 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual((binary_work/'graph.bin').read_bytes(), (text_work/'graph.bin').read_bytes())
 
     def test_remote_details_failure_falls_back_for_remaining_batches(self):
-        sys.path.insert(0, str(BUILD.parents[2]))
+        sys.path.insert(0, str(ROOT))
         from sdow.helpers import fetch_wikipedia_pages_info
         import requests
         database = mock.Mock()
@@ -87,7 +87,7 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(pages[52]['title'], 'Local 52')
 
     def test_packed_graph_rejects_truncation_and_bad_offsets(self):
-        sys.path.insert(0, str(BUILD.parents[2]))
+        sys.path.insert(0, str(ROOT))
         from sdow.packed_graph import PackedGraph
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / 'graph.bin'
@@ -117,7 +117,7 @@ class PipelineTest(unittest.TestCase):
             source.mkdir()
             with gzip.open(source / 'page.sql.gz', 'wt') as f:
                 f.write('CREATE TABLE `page` (\n  `unexpected` int\n) ENGINE=InnoDB;\nINSERT INTO `page` VALUES\n(1);\n')
-            result = subprocess.run([sys.executable, str(BUILD), 'stream', str(source), str(Path(tmp) / 'out')], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', 'stream', str(source), str(Path(tmp) / 'out')], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Unexpected schema', result.stderr)
 
@@ -153,11 +153,11 @@ class PipelineTest(unittest.TestCase):
                     f.write(f') ENGINE=InnoDB;\nINSERT INTO `{name}` VALUES {data};\n')
 
             for mode in ('stream', 'fast'):
-                subprocess.run([sys.executable, str(BUILD), mode, str(source), str(root / mode)], check=True)
+                subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', mode, str(source), str(root / mode)], cwd=ROOT, check=True)
                 self.assertEqual((root / mode / 'redirects.tsv').read_text(), '6\t5\n7\t5\n8\t5\n')
                 self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t5\n2\t5\n')
             output = root / 'packed'
-            guard = BUILD.parents[2] / 'scripts/build_wikipedia_graph.py'
+            guard = ROOT / 'scripts/build_wikipedia_graph.py'
             subprocess.run([sys.executable, str(guard), str(source), str(output), '--binary-edges'], check=True)
             from sdow.database import Database
             database = Database(str(output / 'metadata.sqlite'), str(output / 'searches.sqlite'), str(output / 'graph.bin'))
@@ -206,10 +206,10 @@ class PipelineTest(unittest.TestCase):
                     f.write(') ENGINE=InnoDB;\n')
                     f.write(f'INSERT INTO `{name}` VALUES\n{data};\n')
             for mode in ('stream', 'fast'):
-                subprocess.run([sys.executable, str(BUILD), mode, str(source), str(root / mode)], check=True)
+                subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', mode, str(source), str(root / mode)], cwd=ROOT, check=True)
                 self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t2\n2\t5\n')
                 self.assertEqual((root / mode / 'redirects.tsv').read_text(), '3\t2\n4\t2\n')
-            subprocess.run([sys.executable, str(BUILD.with_name('pack.py')), str(root / 'stream')], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, '-m', 'sdow.pack_graph', str(root / 'stream')], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
             data = (root / 'stream' / 'graph.bin').read_bytes()
             nodes, count = struct.unpack_from('<II', data)
             self.assertEqual((nodes, count), (8, 2))
@@ -222,15 +222,15 @@ class PipelineTest(unittest.TestCase):
             # The optional binary sorter and direct forward packer must publish
             # the exact same graph as the established text pipeline.
             binary_artifact = root / 'binary-artifact'
-            subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/build_wikipedia_graph.py'), str(source), str(binary_artifact), '--binary-edges'], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(binary_artifact), '--binary-edges'], check=True, stdout=subprocess.DEVNULL)
             self.assertEqual((binary_artifact / 'graph.bin').read_bytes(), data)
             self.assertEqual(json.loads((binary_artifact / 'manifest.json').read_text())['sampled_edges_verified'], 2)
             # Exercise the published artifact through the backend's actual database API.
             artifact = root / 'artifact'
-            subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/build_wikipedia_graph.py'), str(source), str(artifact)], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([sys.executable, str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(artifact)], check=True, stdout=subprocess.DEVNULL)
             self.assertTrue((artifact/'build_stats.json').is_file())
             self.assertGreater(json.loads((artifact/'manifest.json').read_text())['sampled_edges_verified'], 0)
-            sys.path.insert(0, str(BUILD.parents[2]))
+            sys.path.insert(0, str(ROOT))
             from sdow.database import Database
             with mock.patch.dict(os.environ, {'SDOW_RUST_SEARCH_BINARY': ''}):
                 with self.assertRaisesRegex(ValueError, 'Rust worker'):
@@ -287,7 +287,7 @@ class PipelineTest(unittest.TestCase):
                     environment.pop(key, None)
                 environment.update(SDOW_DATA_DIR=str(artifact), SDOW_OFFLINE='1')
                 command = "from sdow.server import app; r=app.test_client().post('/paths',json={'source':'A','target':\"O'Brien\"}); assert r.status_code==200 and r.json['paths']==[[1,2,5]]"
-                subprocess.run([sys.executable, '-c', command], cwd=BUILD.parents[2], env=environment, check=True)
+                subprocess.run([sys.executable, '-c', command], cwd=ROOT, env=environment, check=True)
             database.rust_search.close()
             database.sdow_conn.close()
             database.searches_conn.close()
@@ -309,7 +309,7 @@ class PipelineTest(unittest.TestCase):
                     checksums[name] = hashlib.file_digest(f, 'sha1').hexdigest()
             (source/'dump_manifest.json').write_text(json.dumps({'format': 'sdow-dump-v1', 'wiki': 'testwiki', 'date': '20261201', 'sha1': checksums}))
             staged_output = root/'staged'
-            guard = str(BUILD.parents[2] / 'scripts/build_wikipedia_graph.py')
+            guard = str(ROOT / 'scripts/build_wikipedia_graph.py')
             subprocess.run([sys.executable, guard, str(source), str(staged_output), '--prepare-only'], check=True, stdout=subprocess.DEVNULL)
             self.assertFalse(staged_output.exists())
             prepared, = root.glob('.staged.partial-*')
@@ -319,19 +319,19 @@ class PipelineTest(unittest.TestCase):
             old_checkpoint = json.loads(current_checkpoint)
             old_checkpoint['format'] = 'sdow-prepared-v1'
             checkpoint_path.write_text(json.dumps(old_checkpoint))
-            old = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/assemble_wikipedia_graph.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
+            old = subprocess.run([sys.executable, str(ROOT / 'scripts/assemble_wikipedia_graph.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
             self.assertNotEqual(old.returncode, 0)
             self.assertIn('Prepared checkpoint does not match', old.stderr)
             checkpoint_path.write_text(current_checkpoint)
             with (prepared/'.build.lock').open('a+') as held:
                 fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/assemble_wikipedia_graph.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
+                locked = subprocess.run([sys.executable, str(ROOT / 'scripts/assemble_wikipedia_graph.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
                 self.assertNotEqual(locked.returncode, 0)
                 self.assertIn('already in use', locked.stderr)
             redirects_file = prepared/'redirects.tsv'
             original_redirects = redirects_file.read_bytes()
             redirects_file.write_bytes(original_redirects + b'bad')
-            rejected = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/assemble_wikipedia_graph.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
+            rejected = subprocess.run([sys.executable, str(ROOT / 'scripts/assemble_wikipedia_graph.py'), str(source), str(staged_output), '--resume-prepared', str(prepared)], capture_output=True, text=True)
             self.assertNotEqual(rejected.returncode, 0)
             self.assertIn('checkpoint checksum mismatch', rejected.stderr)
             redirects_file.write_bytes(original_redirects)
@@ -374,17 +374,17 @@ class PipelineTest(unittest.TestCase):
             self.assertIn('Reusing verified sorted edges', result.stdout)
             self.assertEqual((staged_binary/'graph.bin').read_bytes(), contents)
             stopped_output = root / 'stopped'
-            stopped = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/build_wikipedia_graph.py'), str(source), str(stopped_output), '--min-free-gib', '1000000000'], capture_output=True, text=True)
+            stopped = subprocess.run([sys.executable, str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(stopped_output), '--min-free-gib', '1000000000'], capture_output=True, text=True)
             self.assertNotEqual(stopped.returncode, 0)
             self.assertIn('disk reserve', stopped.stderr)
             self.assertFalse(stopped_output.exists())
             (source/'dump_manifest.json').write_text(json.dumps({'format': 'sdow-dump-v1', 'sha1': {}}))
-            mismatch = subprocess.run([sys.executable, str(BUILD.parents[2] / 'scripts/assemble_wikipedia_graph.py'), str(source), str(root/'mismatch')], capture_output=True, text=True)
+            mismatch = subprocess.run([sys.executable, str(ROOT / 'scripts/assemble_wikipedia_graph.py'), str(source), str(root/'mismatch')], capture_output=True, text=True)
             self.assertNotEqual(mismatch.returncode, 0)
             self.assertIn('checksum mismatch', mismatch.stderr)
             with gzip.open(source / 'pagelinks.sql.gz', 'wt') as f:
                 f.write('CREATE TABLE `pagelinks` (\n  `pl_from` int,\n  `pl_from_namespace` int,\n  `pl_target_id` int\n) ENGINE=x;\nINSERT INTO `pagelinks` VALUES\n(1,0,11),(broken);\n')
-            failed = subprocess.run([sys.executable, str(BUILD), 'fast', str(source), str(root / 'invalid')], capture_output=True, text=True)
+            failed = subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', 'fast', str(source), str(root / 'invalid')], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn('Unrecognized pagelinks row', failed.stderr)
 

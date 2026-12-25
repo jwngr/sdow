@@ -1,10 +1,16 @@
-# Number of searches
-SELECT COUNT(*) from searches;
+-- Open a copy of searches.sqlite in the sqlite3 CLI, then attach the matching
+-- Wikipedia metadata database. Use read-only URIs to avoid modifying either file.
+-- sqlite3 'file:/path/to/searches.sqlite?mode=ro'
+ATTACH DATABASE 'file:/path/to/metadata.sqlite?mode=ro' AS wikipedia;
 
-# Last 10 searches
-SELECT p1.title, p2.title, duration
+-- Number of searches
+SELECT COUNT(*) FROM searches;
+
+-- Last 10 searches. Page titles can be missing if an article no longer exists
+-- in the metadata dataset, so retain those searches with a LEFT JOIN.
+SELECT p1.title, p2.title, searches.duration
 FROM searches
-INNER JOIN pages p1 ON p1.id == source_id
-INNER JOIN pages p2 ON p2.id == target_id
+LEFT JOIN wikipedia.pages AS p1 ON p1.id = searches.source_id
+LEFT JOIN wikipedia.pages AS p2 ON p2.id = searches.target_id
 ORDER BY searches.rowid DESC
 LIMIT 10;

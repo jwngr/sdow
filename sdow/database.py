@@ -157,8 +157,7 @@ class Database(object):
 
     result = self.sdow_cursor.fetchone()
 
-    # TODO: This will no longer be required once the April 2018 database dump occurs since this
-    # scenario is prevented by the prune_pages_file.py Python script during the database creation.
+    # Reject a redirect if its target page is missing from the metadata.
     if not result:
       raise ValueError(
           'Invalid page title {0} provided. Page title does not exist.'.format(page_title))
