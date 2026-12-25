@@ -30,7 +30,7 @@ const Modal = styled(ReactModal)`
   position: absolute;
   top: 60px;
   right: 20px;
-  width: 300px;
+  width: 350px;
   padding: 12px;
   z-index: 10;
   text-align: justify;
