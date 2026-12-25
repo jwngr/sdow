@@ -11,8 +11,9 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 }
 
 locals {
-  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
+    "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
     "__ARTIFACT_BILLING_PROJECT__", var.artifact_billing_project),
     "__APP_SHA256__", var.app_sha256),

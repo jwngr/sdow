@@ -19,13 +19,13 @@ Only local redirects are resolved. Redirects with a nonempty interwiki prefix, a
 
 ## Publish a dataset
 
-After verifying a new English Wikipedia build, publish its public graph, page metadata, source manifest, and checksums to the dated `dumps/YYYYMMDD/` directory:
+After verifying a new English Wikipedia build, publish its gzip-compressed public graph and page metadata, source manifest, and uncompressed-file checksums to the dated `dumps/YYYYMMDD/` directory:
 
 ```sh
 python scripts/publish_wikipedia_dataset.py /path/to/new-dataset --billing-project YOUR_PROJECT
 ```
 
-The command validates the graph, metadata schema, dump date and manifest, and uploads only the four intended files with public-read access and no-overwrite preconditions. It writes `SHA256SUMS` last to mark a complete upload. Search history and credentials must never be published. If an upload is interrupted, inspect and deliberately remove the incomplete dated folder before retrying; the command will not overwrite existing objects. Add a section for the new date with the total size in GB (to two decimal places) and individual file sizes to [the dataset list](data-source.md#packed-wikipedia-dataset-downloads), then update the website facts below. Publication incurs storage and download charges.
+The command validates the graph, metadata schema, dump date and manifest, compresses the two data files in a temporary directory, and uploads only the four intended files with public-read access and no-overwrite preconditions. It writes `SHA256SUMS` for the decompressed files last to mark a complete upload. Allow enough temporary disk space for both compressed archives. Search history and credentials must never be published. If an upload is interrupted, inspect and deliberately remove the incomplete dated folder before retrying; the command will not overwrite existing objects. Add a section for the new date with the total size in GB (to two decimal places) and individual file sizes to [the dataset list](data-source.md#packed-wikipedia-dataset-downloads), then update the website facts below. Publication incurs storage and download charges.
 
 ## Run the API
 

@@ -49,32 +49,8 @@ apt-get install -y -qq --no-install-recommends python3 python3-venv rustc gcc ca
 install -d -m 755 /opt/sdow /opt/sdow/data
 install -d -m 700 /var/lib/sdow
 install -d -m 755 /var/lib/sdow-control /var/www/sdow-acme /etc/sdow/tls
-python3 - <<'PY'
-import hashlib,json,os,time,urllib.parse,urllib.request
-from pathlib import Path
-bucket=os.environ['SDOW_ARTIFACT_BUCKET']
-files=[('app.tar.gz',os.environ['SDOW_APP_SHA256']),('graph.bin',os.environ['SDOW_GRAPH_SHA256']),('metadata.sqlite',os.environ['SDOW_METADATA_SHA256'])]
-for name,expected in files:
- dest=(Path('/opt/sdow') if name=='app.tar.gz' else Path('/opt/sdow/data'))/name
- tmp=dest.with_name(dest.name+'.partial')
- for attempt in range(6):
-  try:
-   req=urllib.request.Request('http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',headers={'Metadata-Flavor':'Google'})
-   with urllib.request.urlopen(req,timeout=15) as r:token=json.load(r)['access_token']
-   url='https://storage.googleapis.com/download/storage/v1/b/'+urllib.parse.quote(bucket,safe='')+'/o/'+urllib.parse.quote(name,safe='')+'?alt=media'
-   if os.environ['SDOW_ARTIFACT_BILLING_PROJECT']:
-    url+='&'+urllib.parse.urlencode({'userProject':os.environ['SDOW_ARTIFACT_BILLING_PROJECT']})
-   req=urllib.request.Request(url,headers={'Authorization':'Bearer '+token});h=hashlib.sha256()
-   with urllib.request.urlopen(req,timeout=90) as src,tmp.open('wb') as out:
-    while chunk:=src.read(4*1024*1024):out.write(chunk);h.update(chunk)
-    out.flush();os.fsync(out.fileno())
-   if h.hexdigest()!=expected:raise RuntimeError('artifact checksum mismatch: '+name)
-   os.replace(tmp,dest);print('ARTIFACT_DOWNLOADED',name,dest.stat().st_size,flush=True);break
-  except Exception:
-   tmp.unlink(missing_ok=True)
-   if attempt==5:raise
-   time.sleep(5*(attempt+1))
-PY
+printf '%s' '__DOWNLOAD_ARTIFACTS_BASE64__' | base64 -d > /run/sdow-download-artifacts.py
+python3 /run/sdow-download-artifacts.py
 tar -xzf /opt/sdow/app.tar.gz -C /opt/sdow
 test -f /opt/sdow/deploy/nginx-http.conf
 sed "s/__HOST_PLACEHOLDER__/$SDOW_HOSTNAME/g" /opt/sdow/deploy/nginx-http.conf > /etc/nginx/sites-available/sdow-http

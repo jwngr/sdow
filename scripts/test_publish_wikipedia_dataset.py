@@ -1,5 +1,6 @@
 import contextlib
 import hashlib
+import gzip
 import json
 import sqlite3
 import struct
@@ -32,13 +33,36 @@ class PublishDatasetTest(unittest.TestCase):
             db.execute('INSERT INTO packed_graph_info VALUES (1, 0, ?)', (digest,))
 
     def test_uploads_only_dataset_files_with_checksum_marker_last(self):
-        with mock.patch.object(publisher.subprocess, 'run') as run:
+        contents = {}
+        def capture(command, **kwargs):
+            path = Path(command[-2])
+            contents[path.name] = path.read_bytes()
+        with mock.patch.object(publisher.subprocess, 'run', side_effect=capture) as run:
             dest = publisher.publish(self.root, 'example', 'billing')
         self.assertEqual(dest, 'gs://example/dumps/20261201/')
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([Path(call[-2]).name for call in calls],
-                         ['graph.bin', 'metadata.sqlite', 'manifest.json', 'SHA256SUMS'])
+                         ['graph.bin.gz', 'metadata.sqlite.gz', 'manifest.json', 'SHA256SUMS'])
         self.assertTrue(all('--if-generation-match=0' in call and '--predefined-acl=publicRead' in call for call in calls))
+        self.assertEqual(gzip.decompress(contents['graph.bin.gz']), (self.root / 'graph.bin').read_bytes())
+        self.assertEqual(gzip.decompress(contents['metadata.sqlite.gz']), (self.root / 'metadata.sqlite').read_bytes())
+        self.assertIn(b'graph.bin\n', contents['SHA256SUMS'])
+        self.assertIn(b'metadata.sqlite\n', contents['SHA256SUMS'])
+
+    def test_refuses_changed_dataset_and_uploads_nothing(self):
+        date, _, metadata_hash = publisher.validate(self.root)
+        with mock.patch.object(publisher, 'validate', return_value=(date, '0' * 64, metadata_hash)), \
+             mock.patch.object(publisher.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'changed while compressing'):
+                publisher.publish(self.root, 'example', 'billing')
+        run.assert_not_called()
+
+    def test_stops_before_upload_if_disk_reserve_is_missing(self):
+        with mock.patch.object(publisher.shutil, 'disk_usage', return_value=mock.Mock(free=0)), \
+             mock.patch.object(publisher.subprocess, 'run') as run:
+            with self.assertRaisesRegex(OSError, 'Insufficient free disk'):
+                publisher.publish(self.root, 'example', 'billing')
+        run.assert_not_called()
 
     def test_refuses_metadata_containing_history(self):
         with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
