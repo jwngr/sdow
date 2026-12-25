@@ -18,6 +18,17 @@ Production defaults leave `boot_disk_auto_delete` false to avoid destroying hist
 
 ## Preparing a deployment
 
+`production/` is the root configuration for the current production VM and its existing private GCS state. From the repository root, use your authorized `gcloud` account and retrieve the VM's public key from that state:
+
+```sh
+export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+terraform -chdir=infra/gcp/production init
+export TF_VAR_ssh_public_key="$(terraform -chdir=infra/gcp/production state pull | python3 -c 'import json,sys; d=json.load(sys.stdin); r=[r for r in d["resources"] if r.get("module")=="module.candidate" and r["type"]=="google_compute_instance" and r["name"]=="app"]; v=r[0]["instances"][0]["attributes"]["metadata"]["ssh-keys"]; k=[s.removeprefix("sdowadmin:") for s in v.splitlines() if s.startswith("sdowadmin:")]; assert len(k)==1; print(k[0])')"
+terraform -chdir=infra/gcp/production plan
+```
+
+The token is short-lived; refresh it if it expires and unset both variables when finished. The public key is required to match the existing VM configuration; do not commit private keys or credentials. A plan that replaces the active VM is not a routine update: use a separate candidate and the [server deployment procedure](../../docs/deploying-a-new-server.md). Do not apply the plan just to synchronize this checkout.
+
 `example/` is a root configuration using a GCS state backend. Set up a private, durable state bucket first; supply its name and prefix with `terraform init -backend-config="bucket=..." -backend-config="prefix=..."`. Populate the example's variables in a private tfvars file (or through the environment), review the resulting plan, and apply only to the intended new resources. The example uses `backup_acl_mode = "private"` for a fine-grained backup bucket; change it to `"uniform"` for a uniform-access bucket. The module creates a new service account and does not adopt the existing VM, IP, DNS, state bucket or firewall rules. Supply the network tags needed by your existing HTTP/HTTPS firewall rules. The default boot disk is retained when the VM is deleted and must be explicitly removed after verifying the replacement and backup.
 
 Create the application bundle from the exact source revision to deploy, and upload it with the matching immutable compressed graph files to the artifact bucket under the exact object names `app.tar.gz`, `graph.bin.gz` and `metadata.sqlite.gz`:

@@ -38,6 +38,8 @@ jobs:
         run: |
           terraform -chdir=infra/gcp/example init -backend=false -input=false
           terraform -chdir=infra/gcp/example validate
+          terraform -chdir=infra/gcp/production init -backend=false -input=false
+          terraform -chdir=infra/gcp/production validate
       - name: Test VM replacement plans
         if: ${{ matrix.python-version == '3.12' && hashFiles('infra/gcp/tests/replacement.tftest.hcl') != '' }}
         run: |

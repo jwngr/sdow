@@ -16,6 +16,12 @@ build/
 develop-eggs/
 dist/
 downloads/
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
 eggs/
 lib/
 lib64/

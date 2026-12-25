@@ -4,6 +4,8 @@ This procedure keeps the existing site serving while a consistent history snapsh
 
 The new deployment, its graph, HTTPS certificate, monitoring and private backups must already be set up and tested. In particular, a candidate reboot must reuse its installed graph. The helper does not create or configure the candidate. Use durable private Terraform state and review any infrastructure plan separately; this repository's cutover helper does not manage Terraform state.
 
+The [GCP deployment guide](../infra/gcp/README.md#preparing-a-deployment) explains how to review the current production Terraform configuration. Prepare replacements separately; do not apply a plan that replaces the active VM.
+
 ## Prepare
 
 1. Make sure the two machines and reserved regional IP are the intended ones. The commands below use placeholders; fill them in from the actual deployment. Never use an unverified IP or destination.
