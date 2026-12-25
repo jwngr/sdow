@@ -136,20 +136,22 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
   }
 }
 
-# The candidate must read the private snapshot created during cutover.
-# Fine-grained buckets cannot use IAM conditions, so reader access covers the
-# bucket; uniform buckets restrict access to the cutover prefix.
+# Inspect the bucket with the operator's credentials before granting read access.
+data "google_storage_bucket" "cutover" {
+  count = var.backup_bucket != "" && var.cutover_read_access && var.backup_acl_mode == "private" ? 1 : 0
+  name  = var.backup_bucket
+}
+
+# Fine-grained buckets cannot use IAM conditions, so this grant covers the bucket.
 resource "google_storage_bucket_iam_member" "cutover_reader" {
-  count  = var.backup_bucket == "" ? 0 : 1
+  count  = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
   bucket = var.backup_bucket
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.app.email}"
-  dynamic "condition" {
-    for_each = var.backup_acl_mode == "uniform" ? [1] : []
-    content {
-      title       = "sdow-cutover-history"
-      description = "Read cutover history snapshots"
-      expression  = "resource.name.startsWith('projects/_/buckets/${var.backup_bucket}/objects/cutovers/')"
+  lifecycle {
+    precondition {
+      condition     = var.backup_acl_mode == "private" ? data.google_storage_bucket.cutover[0].uniform_bucket_level_access == false : false
+      error_message = "Cutover history transfers require a fine-grained bucket and backup_acl_mode = \"private\"; check the bucket's actual access mode."
     }
   }
 }

@@ -11,6 +11,10 @@ provider "google" { project = "sdow-prod" }
 variable "ssh_public_key" {
   type = string
 }
+variable "cutover_read_access" {
+  type    = bool
+  default = false
+}
 resource "google_storage_bucket" "artifacts" {
   name                        = "sdow-prod-artifacts-replacement-20261225"
   location                    = "US-CENTRAL1"
@@ -36,6 +40,7 @@ module "candidate" {
   zone                   = "us-central1-c"
   artifact_bucket        = google_storage_bucket.artifacts.name
   backup_bucket          = "sdow-prod"
+  cutover_read_access    = var.cutover_read_access
   backup_billing_project = "sdow-prod"
   backup_acl_mode        = "private"
   service_account_id     = "sdow-replace-20261225"

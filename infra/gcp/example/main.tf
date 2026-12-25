@@ -16,6 +16,10 @@ variable "project_id" { type = string }
 variable "zone" { type = string }
 variable "artifact_bucket" { type = string }
 variable "backup_bucket" { type = string }
+variable "cutover_read_access" {
+  type    = bool
+  default = false
+}
 variable "service_account_id" { type = string }
 variable "instance_names" { type = set(string) }
 variable "ssh_public_key" { type = string }
@@ -49,6 +53,7 @@ module "sdow" {
   artifact_bucket                    = var.artifact_bucket
   artifact_billing_project           = var.artifact_billing_project
   backup_bucket                      = var.backup_bucket
+  cutover_read_access                = var.cutover_read_access
   backup_billing_project             = var.backup_billing_project
   service_account_id                 = var.service_account_id
   instance_names                     = var.instance_names

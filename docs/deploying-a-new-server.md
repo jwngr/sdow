@@ -6,14 +6,18 @@ The new deployment, its graph, HTTPS certificate, monitoring and private backups
 
 The [GCP deployment guide](../infra/gcp/README.md#preparing-a-deployment) explains how to review the current production Terraform configuration. Prepare replacements separately; do not apply a plan that replaces the active VM.
 
+History transfers require a bucket with fine-grained access, like `sdow-prod`, and `backup_acl_mode = "private"`. Terraform checks the bucket before granting access, so the account running Terraform must be able to view its metadata.
+
 ## Prepare
 
 Name each new VM `sdow-prod-YYYYMMDD` using its creation date in UTC. For another VM created the same day, append `-02`, then `-03`, and so on (for example, `sdow-prod-20261225-02`).
 
 1. Make sure the two machines and reserved regional IP are the intended ones. The commands below use placeholders; fill them in from the actual deployment. Never use an unverified IP or destination.
-2. Install Python 3 and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` from this repository to each. The publishing identity needs permission to create **private** objects and read their metadata in the backup bucket; the candidate needs permission to read them. If the bucket is requester-pays, both identities need service usage permission on the billing project. Test access before the maintenance window. These scripts do not grant IAM access. Use a private bucket or private object ACLs; do not change the public graph downloads.
+2. Install Python 3 and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` from this repository to each. Set `cutover_read_access = true` on **both** VMs' Terraform modules, review the plans, and apply the temporary read grants. The publisher needs read access as well as permission to create **private** objects. If the bucket is requester-pays, both identities need service usage permission on the billing project. Test access before the maintenance window. Keep history objects private; do not change the public graph downloads.
 3. Prepare enough free disk space for a complete uncompressed SQLite snapshot plus the configured reserve on the old VM, and for a complete temporary copy alongside the destination on the new VM. Make the snapshot directory private (`chmod 700`). The snapshot and its cloud objects contain search history.
 4. For a new English Wikipedia dump, publish the validated dataset and update its listed total size using the [publishing procedure](building-wikipedia-graph.md#publish-a-dataset). Prepare the new VM with the intended application and dump. When using the Terraform module with different VM configuration, create a separate module instance and leave the active module unchanged; updating shared settings in the active module would replace its VMs. Check its graph, application and HTTPS through a private test route, then stop the candidate's application service. Disable any automation that could start it during installation. The installer requires the named systemd service to be loaded and inactive; it cannot detect other database writers. There must be no other process using the candidate history or its SQLite journal files.
+
+In the `production/` and `example/` roots, pass `-var='cutover_read_access=true'` to both `terraform plan` and `terraform apply` for each VM's configuration. Review the plans to ensure they add only the intended grants; allow time for IAM changes to propagate.
 
 ## Snapshot and transfer
 
@@ -33,6 +37,8 @@ sudo python3 cutover_history.py install --manifest-uri 'gs://BUCKET/cutovers/his
 ```
 
 Replace the service name, owner and path with the actual deployment values. Add `--replace` only when the destination contains disposable candidate history. The tool retries downloads, pins the object generation, verifies size, SHA-256, SQLite quick check, expected schema and row count, and installs atomically. A failed transfer leaves an existing destination untouched. Record the printed row count and checksum, start the candidate, and verify its health and real searches through the private test route. Do not start the service until installation has completed. Keep the old VM running if anything fails.
+
+After the transfer is verified, set `cutover_read_access = false` on both VMs, review the Terraform plans, and apply them to remove the temporary read grants. For the `production/` and `example/` roots, pass `-var='cutover_read_access=false'` to both commands. Keep access enabled if you need to retry the transfer.
 
 ## Switch and retire
 

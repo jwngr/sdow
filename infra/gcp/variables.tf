@@ -97,6 +97,12 @@ variable "backup_bucket" {
     error_message = "backup_bucket must be empty or a valid bucket name"
   }
 }
+
+variable "cutover_read_access" {
+  description = "Allow this VM's service account to read cutover snapshots during a transfer."
+  type        = bool
+  default     = false
+}
 variable "backup_acl_mode" {
   type    = string
   default = "private"

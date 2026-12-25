@@ -13,6 +13,8 @@ def main():
         'changed_machine': {'candidate': ['delete', 'create']},
         'changed_app': {'candidate': ['delete', 'create']},
         'changed_ssh_key': {'candidate': ['delete', 'create']},
+        'grant_cutover_access': {'candidate': ['no-op']},
+        'revoke_cutover_access': {'candidate': ['no-op']},
         'new_candidate': {'candidate': ['no-op'], 'candidate-2': ['create']},
         'changed_shared_config_and_new_candidate': {
             'candidate': ['delete', 'create'], 'candidate-2': ['create']},
@@ -30,6 +32,14 @@ def main():
                   if change['type'] == 'google_compute_instance' and change['name'] == 'app'}
         if actual != expected[scenario]:
             raise ValueError(f'{scenario}: expected {expected[scenario]}, got {actual}')
+        if scenario in ('grant_cutover_access', 'revoke_cutover_access'):
+            changes = {change['address']: change['change']['actions']
+                       for change in event['test_plan']['resource_changes']
+                       if change['change']['actions'] != ['no-op']}
+            action = ['create'] if scenario == 'grant_cutover_access' else ['delete']
+            wanted = {'google_storage_bucket_iam_member.cutover_reader[0]': action}
+            if changes != wanted:
+                raise ValueError(f'{scenario}: expected only {wanted}, got {changes}')
         seen.add(scenario)
     if seen != set(expected):
         raise ValueError(f'Missing Terraform plan scenarios: {sorted(set(expected) - seen)}')
