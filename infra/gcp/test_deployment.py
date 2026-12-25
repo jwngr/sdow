@@ -33,6 +33,7 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn('systemctl enable --now sdow-health.timer', startup)
         self.assertNotIn('systemctl enable --now sdow-backup.timer', startup)
         self.assertIn('Unit=sdow-scheduled-backup.service', startup)
+        self.assertIn('/opt/sdow/deploy/scheduled_backup.py', startup)
         instructions = (ROOT / 'docs/deploying-a-new-server.md').read_text()
         self.assertIn('sudo systemctl enable --now sdow-backup.timer', instructions)
         self.assertGreater(instructions.index('sudo systemctl enable --now sdow-backup.timer'),
