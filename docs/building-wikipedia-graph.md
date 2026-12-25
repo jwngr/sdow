@@ -25,7 +25,7 @@ After verifying a new English Wikipedia build, publish its public graph, page me
 python scripts/publish_wikipedia_dataset.py /path/to/new-dataset --billing-project YOUR_PROJECT
 ```
 
-The command validates the graph, metadata schema, dump date and manifest, and uploads only the four intended files with public-read access and no-overwrite preconditions. It writes `SHA256SUMS` last to mark a complete upload. Search history and credentials must never be published. If an upload is interrupted, inspect and deliberately remove the incomplete dated folder before retrying; the command will not overwrite existing objects. Add the new date and total size in GB (to two decimal places) to [the dataset list](data-source.md#packed-wikipedia-dataset-downloads), then update the website facts below. Publication incurs storage and download charges.
+The command validates the graph, metadata schema, dump date and manifest, and uploads only the four intended files with public-read access and no-overwrite preconditions. It writes `SHA256SUMS` last to mark a complete upload. Search history and credentials must never be published. If an upload is interrupted, inspect and deliberately remove the incomplete dated folder before retrying; the command will not overwrite existing objects. Add a section for the new date with the total and individual file sizes in GB (to two decimal places) to [the dataset list](data-source.md#packed-wikipedia-dataset-downloads), then update the website facts below. Publication incurs storage and download charges.
 
 ## Run the API
 

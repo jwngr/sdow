@@ -24,11 +24,14 @@ Search history is private and stored separately in `searches.sqlite`. The `searc
 The current packed graph and metadata are published in `gs://sdow-prod/dumps/`.
 
 <details>
-  <summary>Available packed Wikipedia datasets</summary>
+  <summary>2026-12-01 (8.52 GB)</summary>
 
-| Dump date | Total size |
+| File | Size |
 | --- | ---: |
-| [2026-12-01](https://console.cloud.google.com/storage/browser/sdow-prod/dumps/20261201) | 8.52 GB |
+| [`graph.bin`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin) | 7.12 GB |
+| [`metadata.sqlite`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite) | 1.39 GB |
+| [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | &lt;0.01 GB |
+| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | &lt;0.01 GB |
 
 </details>
 
