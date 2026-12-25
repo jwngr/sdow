@@ -45,12 +45,14 @@ The backend checks graph boundaries and its metadata counts. Set `SDOW_VERIFY_GR
 
 ## Update the website
 
-When deploying a new dataset, update the Wikipedia data date in the About section in `website/src/components/Home.tsx` to match the dump date in the dataset manifest. Coordinate the website update with the server cutover so the displayed date matches the deployed graph.
+When deploying a new dataset:
 
-Regenerate the facts shown on the website:
+1. Update the Wikipedia data date in the About section in `website/src/components/Home.tsx` to match the dump date in the dataset manifest.
+2. Regenerate the facts shown on the website:
 
-```sh
-python scripts/generate_wikipedia_facts.py /path/to/new-dataset --output website/src/resources/wikipediaFacts.json
-```
+   ```sh
+   python scripts/generate_wikipedia_facts.py /path/to/new-dataset --output website/src/resources/wikipediaFacts.json
+   ```
 
-The command verifies that the graph checksum matches the metadata, then reads article titles and link counts from the new dataset. Review the resulting JSON before publishing the website.
+   The command verifies that the graph checksum matches the metadata, then reads article titles and link counts from the new dataset.
+3. Review the resulting JSON before publishing the website. Coordinate the website update with the server cutover so the displayed date matches the deployed graph.
