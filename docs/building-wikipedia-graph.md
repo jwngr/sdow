@@ -17,6 +17,16 @@ For a resumable build, use `--prepare-only --binary-edges` with the same input a
 
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
 
+## Publish a dataset
+
+After verifying a new English Wikipedia build, publish its public graph, page metadata, source manifest, and checksums to the dated `dumps/YYYYMMDD/` directory:
+
+```sh
+python scripts/publish_wikipedia_dataset.py /path/to/new-dataset --billing-project YOUR_PROJECT
+```
+
+The command validates the graph, metadata schema, dump date and manifest, and uploads only the four intended files with public-read access and no-overwrite preconditions. It writes `SHA256SUMS` last to mark a complete upload. Search history and credentials must never be published. If an upload is interrupted, inspect and deliberately remove the incomplete dated folder before retrying; the command will not overwrite existing objects. Add the new date, file names and exact sizes to [the dataset list](data-source.md#packed-wikipedia-dataset-downloads), then update the website facts below. Publication incurs storage and download charges.
+
 ## Run the API
 
 ```sh
