@@ -30,8 +30,8 @@ The current packed graph and metadata are published in `gs://sdow-prod/dumps/`.
 | --- | ---: |
 | [`graph.bin`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin) | 7.12 GB |
 | [`metadata.sqlite`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite) | 1.39 GB |
-| [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | &lt;0.01 GB |
-| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | &lt;0.01 GB |
+| [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | 569 B |
+| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | 158 B |
 
 </details>
 
