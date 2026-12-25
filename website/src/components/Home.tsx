@@ -250,6 +250,7 @@ export const Home: React.FC = () => {
         <p>
           A project by <a href="https://jwn.gr/">Jacob Wenger</a>.
         </p>
+        <p>Wikipedia data as of December 1, 2026.</p>
       </Modal>
 
       <P>Find the shortest paths from</P>
