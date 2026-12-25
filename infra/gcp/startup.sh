@@ -144,7 +144,7 @@ UNIT
 [Unit]
 Description=Weekly SDOW history backup
 [Timer]
-OnCalendar=Sun 06:00:00 UTC
+OnCalendar=Sun 09:00:00 UTC
 Persistent=true
 RandomizedDelaySec=10m
 Unit=sdow-scheduled-backup.service
