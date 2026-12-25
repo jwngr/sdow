@@ -16,12 +16,6 @@ build/
 develop-eggs/
 dist/
 downloads/
-.terraform/
-*.tfstate
-*.tfstate.*
-*.tfplan
-*.tfvars
-*.tfvars.json
 eggs/
 lib/
 lib64/
@@ -31,6 +25,14 @@ var/
 *.egg-info/
 .installed.cfg
 *.egg
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
 
 # PyInstaller
 #  Usually these files are written by a python script from a template
