@@ -140,7 +140,7 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
 # Fine-grained buckets cannot use IAM conditions, so reader access covers the
 # bucket; uniform buckets restrict access to the cutover prefix.
 resource "google_storage_bucket_iam_member" "cutover_reader" {
-  count  = var.backup_bucket == "" ? 0 : 1
+  count  = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
   bucket = var.backup_bucket
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.app.email}"
