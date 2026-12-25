@@ -4,6 +4,8 @@ import argparse
 import contextlib
 import datetime
 import hashlib
+import gzip
+import shutil
 import json
 import sqlite3
 import subprocess
@@ -63,8 +65,23 @@ def publish(dataset, bucket, billing_project):
     with tempfile.TemporaryDirectory() as tmp:
         sums = Path(tmp) / 'SHA256SUMS'
         sums.write_text(f'{graph_hash}  graph.bin\n{metadata_hash}  metadata.sqlite\n')
-        # Publish checksums last; their presence marks a complete upload.
-        for path in (Path(dataset)/'graph.bin', Path(dataset)/'metadata.sqlite', Path(dataset)/'manifest.json', sums):
+        # Stream compression through bounded buffers; the archive contains no history.
+        archives = []
+        for name, expected in (('graph.bin', graph_hash), ('metadata.sqlite', metadata_hash)):
+            path = Path(tmp) / (name + '.gz')
+            digest = hashlib.sha256()
+            with (Path(dataset) / name).open('rb') as src, path.open('wb') as raw:
+                with gzip.GzipFile(filename='', mode='wb', compresslevel=6, fileobj=raw, mtime=0) as out:
+                    while chunk := src.read(4 * 1024 * 1024):
+                        if shutil.disk_usage(tmp).free < 2 * 1024**3 + len(chunk):
+                            raise OSError('Insufficient free disk space for compressed dataset and reserve')
+                        digest.update(chunk)
+                        out.write(chunk)
+            if digest.hexdigest() != expected:
+                raise ValueError('Dataset changed while compressing: ' + name)
+            archives.append(path)
+        # Checksums describe the decompressed files and are published last.
+        for path in (*archives, Path(dataset)/'manifest.json', sums):
             subprocess.run(['gcloud', 'storage', 'cp', '--billing-project='+billing_project,
                             '--predefined-acl=publicRead', '--if-generation-match=0',
                             str(path), destination], check=True)

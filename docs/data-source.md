@@ -24,22 +24,23 @@ Search history is private and stored separately in `searches.sqlite`. The `searc
 The current packed graph and metadata are published in `gs://sdow-prod/dumps/`.
 
 <details>
-  <summary>2026-12-01 (8.52 GB)</summary>
+  <summary>2026-12-01 (4.58 GB)</summary>
 
 | File | Size |
 | --- | ---: |
-| [`graph.bin`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin) | 7.12 GB |
-| [`metadata.sqlite`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite) | 1.39 GB |
+| [`graph.bin.gz`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin.gz) | 3.89 GB |
+| [`metadata.sqlite.gz`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite.gz) | 0.69 GB |
 | [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | 0.57 KB |
 | [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | 0.16 KB |
 
 </details>
 
-Download all four files with an authorized billing project and verify their checksums:
+Download all four files with an authorized billing project, decompress the graph and metadata, and verify their checksums:
 
 ```sh
 gcloud storage cp --billing-project=YOUR_PROJECT 'gs://sdow-prod/dumps/20261201/*' /path/to/dataset/
 cd /path/to/dataset
+gzip -d graph.bin.gz metadata.sqlite.gz
 shasum -a 256 -c SHA256SUMS
 ```
 
