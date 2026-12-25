@@ -40,9 +40,11 @@ python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --ne
 
 The helper stops the old VM and moves its reserved external IP to the candidate; requests can fail during the move. It does not delete either VM or disk. If the command fails or its result is uncertain, inspect both VM states and the reserved address, then rerun the same command; it checks the current state and continues where possible. Do not create a second writer by restarting the old VM during this process.
 
-On the new active VM, enable scheduled backups (candidate VMs leave this timer disabled):
+On the new active VM, record the same reserved IPv4 address passed as `--expected-ip` above and enable scheduled backups (candidate VMs leave this timer disabled). At each scheduled run the VM checks that it currently holds this address; a different VM skips the backup and reports a failed scheduled job. A missing or unreadable address or metadata failure makes the scheduled job fail and is reported by the health check:
 
 ```sh
+echo 'RESERVED_IP' | sudo tee /etc/sdow/active-backup-ip >/dev/null
+sudo chmod 600 /etc/sdow/active-backup-ip
 sudo systemctl enable --now sdow-backup.timer
 ```
 

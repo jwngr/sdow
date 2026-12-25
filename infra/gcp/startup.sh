@@ -135,10 +135,10 @@ ExecStart=/usr/bin/flock --nonblock /var/lib/sdow/.backup.lock /opt/sdow/venv/bi
 UNIT
  cat > /etc/systemd/system/sdow-scheduled-backup.service <<'UNIT'
 [Unit]
-Description=Run SDOW scheduled history backup
+Description=Run scheduled SDOW history backup on the active VM
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl start sdow-backup.service
+ExecStart=/opt/sdow/venv/bin/python /opt/sdow/deploy/scheduled_backup.py
 UNIT
  cat > /etc/systemd/system/sdow-backup.timer <<'UNIT'
 [Unit]

@@ -134,6 +134,10 @@ class DeploymentTest(unittest.TestCase):
             self.assertIn((429, 'nosniff'), outcomes)
             self.assertIn((200, 'nosniff'), outcomes)
             self.assertEqual(request('/ok'), (200, 'nosniff'))
+            (root / 'unhealthy').write_text('scheduled_backup_failed\n')
+            self.assertEqual(request('/ok'), (503, 'nosniff'))
+            (root / 'unhealthy').unlink()
+            self.assertEqual(request('/ok'), (200, 'nosniff'))
 
     @unittest.skipUnless(shutil.which('openssl'), 'openssl is required')
     def test_certificate_failed_install_and_rotation(self):

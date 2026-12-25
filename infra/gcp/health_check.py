@@ -36,6 +36,10 @@ def collect_problems():
                             capture_output=True, text=True, timeout=10)
     if backup.returncode or backup.stdout.strip() != 'success':
         problems.append('backup_failed')
+    scheduled = subprocess.run(['systemctl', 'show', 'sdow-scheduled-backup.service', '--property=Result', '--value'],
+                               capture_output=True, text=True, timeout=10)
+    if scheduled.returncode or scheduled.stdout.strip() != 'success':
+        problems.append('scheduled_backup_failed')
     cert = subprocess.run(['openssl', 'x509', '-in', '/etc/sdow/tls/current/fullchain.pem',
                            '-noout', '-checkend', str(7 * 86400)],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)

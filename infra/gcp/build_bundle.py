@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ('__init__.py', 'database.py', 'helpers.py',
            'rust_search.py', 'packed_graph.py', 'process_memory.py', 'server.py')
 DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
-          'install_tls.sh', 'nginx-http.conf', 'nginx-https.conf', 'renew_cert.sh')
+          'install_tls.sh', 'scheduled_backup.py', 'nginx-http.conf', 'nginx-https.conf', 'renew_cert.sh')
 
 
 def build(destination):
