@@ -35,6 +35,7 @@ class BundleTest(unittest.TestCase):
                 self.assertIn('rust_search.rs', names)
                 self.assertIn('deploy/nginx-https.conf', names)
                 self.assertIn('deploy/backup_history.py', names)
+                self.assertIn('deploy/scheduled_backup.py', names)
                 self.assertFalse(any(name.endswith('.sqlite') for name in names))
                 self.assertTrue(all(not member.name.startswith('/') and '..' not in Path(member.name).parts
                                     for member in archive.getmembers()))

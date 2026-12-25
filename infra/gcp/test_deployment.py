@@ -33,6 +33,9 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn('systemctl enable --now sdow-health.timer', startup)
         self.assertNotIn('systemctl enable --now sdow-backup.timer', startup)
         self.assertIn('Unit=sdow-scheduled-backup.service', startup)
+        self.assertIn('OnCalendar=Sun 09:00:00 UTC', startup)
+        self.assertIn('RandomizedDelaySec=10m', startup)
+        self.assertIn('/opt/sdow/deploy/scheduled_backup.py', startup)
         instructions = (ROOT / 'docs/deploying-a-new-server.md').read_text()
         self.assertIn('sudo systemctl enable --now sdow-backup.timer', instructions)
         self.assertGreater(instructions.index('sudo systemctl enable --now sdow-backup.timer'),
@@ -133,6 +136,10 @@ class DeploymentTest(unittest.TestCase):
                 outcomes = list(pool.map(lambda _: search(), range(8)))
             self.assertIn((429, 'nosniff'), outcomes)
             self.assertIn((200, 'nosniff'), outcomes)
+            self.assertEqual(request('/ok'), (200, 'nosniff'))
+            (root / 'unhealthy').write_text('scheduled_backup_failed\n')
+            self.assertEqual(request('/ok'), (503, 'nosniff'))
+            (root / 'unhealthy').unlink()
             self.assertEqual(request('/ok'), (200, 'nosniff'))
 
     @unittest.skipUnless(shutil.which('openssl'), 'openssl is required')
