@@ -21,14 +21,16 @@ Search history is private and stored separately in `searches.sqlite`. The `searc
 
 ## Packed Wikipedia dataset downloads
 
-The current packed graph and metadata are published in the requester-pays bucket `gs://sdow-prod/dumps/`. These files contain Wikipedia data, not private search history. Sizes below are uncompressed file sizes; network and requester-pays charges can apply.
+The current packed graph and metadata are published in `gs://sdow-prod/dumps/`.
 
-| Dump date | File | Size |
-| --- | --- | ---: |
-| 2026-12-01 | [`graph.bin`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin) | 7,123,921,632 bytes (6.63 GiB) |
-| 2026-12-01 | [`metadata.sqlite`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite) | 1,393,082,368 bytes (1.30 GiB) |
-| 2026-12-01 | [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | 569 bytes |
-| 2026-12-01 | [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | 158 bytes |
+<details>
+  <summary>Available packed Wikipedia datasets</summary>
+
+| Dump date | Total size |
+| --- | ---: |
+| [2026-12-01](https://console.cloud.google.com/storage/browser/sdow-prod/dumps/20261201) | 8.52 GB |
+
+</details>
 
 Download all four files with an authorized billing project and verify their checksums:
 
