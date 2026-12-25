@@ -11,7 +11,7 @@ SPEC=importlib.util.spec_from_file_location('sdow_backup',Path(__file__).resolve
 MODULE=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(MODULE)
 
 class Reply:
-    def __init__(self,body,error=False):self.body=body;self.error=error
+    def __init__(self,body,error=False,status_code=200):self.body=body;self.error=error;self.status_code=status_code
     def raise_for_status(self):
         if self.error:raise RuntimeError('simulated network failure')
     def json(self):return self.body
@@ -34,12 +34,32 @@ class BackupTest(unittest.TestCase):
             fake=FakeCloud();result=MODULE.backup(db,root/'work','private-bucket','billing-project','private',fake)
             self.assertEqual(fake.params['predefinedAcl'],'private')
             self.assertEqual(fake.params['ifGenerationMatch'],'0')
-            self.assertTrue(result['object'].startswith('backups/'))
+            self.assertRegex(result['object'], r'^backups/\d{8}/searches\.sql\.gz$')
             restored=sqlite3.connect(':memory:');restored.executescript(gzip.decompress(fake.payload).decode())
             self.assertEqual(restored.execute('SELECT value FROM searches').fetchall(),[('keep',)])
             self.assertEqual(conn.execute('SELECT value FROM searches').fetchall(),[('keep',)])
             self.assertEqual(list((root/'work').iterdir()),[])
             conn.close();restored.close()
+    def test_second_backup_same_day_gets_unique_name_without_overwrite(self):
+        class CollisionCloud(FakeCloud):
+            def __init__(self):
+                super().__init__(); self.attempts = []
+            def post(self, url, params, data, headers, timeout):
+                self.attempts.append((params.copy(), data.read()))
+                if len(self.attempts) == 1:
+                    return Reply({}, status_code=412)
+                data.seek(0)
+                return super().post(url, params, data, headers, timeout)
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); db=root/'history.sqlite'
+            with sqlite3.connect(db) as c: c.execute('CREATE TABLE searches (value INTEGER)')
+            fake=CollisionCloud(); result=MODULE.backup(db,root/'work','b','','private',fake)
+            self.assertRegex(fake.attempts[0][0]['name'], r'^backups/\d{8}/searches\.sql\.gz$')
+            self.assertRegex(result['object'], r'^backups/\d{8}/searches-\d{6}-[0-9a-f]{32}\.sql\.gz$')
+            self.assertEqual(fake.attempts[0][1], fake.attempts[1][1])
+            self.assertEqual([a[0]['ifGenerationMatch'] for a in fake.attempts], ['0', '0'])
+            self.assertEqual([a[0]['predefinedAcl'] for a in fake.attempts], ['private', 'private'])
+
     def test_upload_failure_leaves_source_and_cleans_scratch(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);db=root/'history.sqlite'

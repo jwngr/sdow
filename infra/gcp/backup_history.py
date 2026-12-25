@@ -47,19 +47,26 @@ def backup(source, work_dir, bucket, billing_project='', acl_mode='private', ses
                                headers={'Metadata-Flavor': 'Google'}, timeout=15)
         metadata.raise_for_status()
         token = metadata.json()['access_token']
-        stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        name = f'backups/{stamp}-{uuid.uuid4().hex}.searches.sql.gz'
+        now = datetime.datetime.now(datetime.timezone.utc)
+        day = now.strftime('%Y%m%d')
+        name = f'backups/{day}/searches.sql.gz'
         params = {'uploadType': 'media', 'name': name, 'ifGenerationMatch': '0'}
         if acl_mode == 'private':
             params['predefinedAcl'] = 'private'
         if billing_project:
             params['userProject'] = billing_project
         url = f'https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o'
+        headers = {'Authorization': 'Bearer ' + token,
+                   'Content-Type': 'application/gzip', 'Content-Length': str(size)}
         with compressed.open('rb') as content:
-            response = session.post(url, params=params, data=content,
-                                    headers={'Authorization': 'Bearer ' + token,
-                                             'Content-Type': 'application/gzip',
-                                             'Content-Length': str(size)}, timeout=(30, 900))
+            response = session.post(url, params=params, data=content, headers=headers, timeout=(30, 900))
+            if response.status_code == 412:
+                # A second backup on the same UTC day must not overwrite the first.
+                stamp = now.strftime('%H%M%S')
+                name = f'backups/{day}/searches-{stamp}-{uuid.uuid4().hex}.sql.gz'
+                params['name'] = name
+                content.seek(0)
+                response = session.post(url, params=params, data=content, headers=headers, timeout=(30, 900))
         response.raise_for_status()
         result = response.json()
         if int(result.get('size', -1)) != size or result.get('md5Hash') != md5:

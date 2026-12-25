@@ -19,6 +19,32 @@ The manifest records the dump date and input checksums as well as graph informat
 
 Search history is private and stored separately in `searches.sqlite`. The `searches` table records `source_id`, `target_id`, `duration` in seconds, `degrees_count`, `paths_count`, and timestamp `t`. Its schema is defined in [`sql/createSearchesTable.sql`](../sql/createSearchesTable.sql). Paths themselves are not stored in the current schema. Keep this database and its backups private.
 
+## Packed Wikipedia dataset downloads
+
+The current packed graph and metadata are published in `gs://sdow-prod/dumps/`.
+
+<details>
+  <summary>2026-12-01 (8.52 GB)</summary>
+
+| File | Size |
+| --- | ---: |
+| [`graph.bin`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin) | 7.12 GB |
+| [`metadata.sqlite`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite) | 1.39 GB |
+| [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | 0.57 KB |
+| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | 0.16 KB |
+
+</details>
+
+Download all four files with an authorized billing project and verify their checksums:
+
+```sh
+gcloud storage cp --billing-project=YOUR_PROJECT 'gs://sdow-prod/dumps/20261201/*' /path/to/dataset/
+cd /path/to/dataset
+shasum -a 256 -c SHA256SUMS
+```
+
+The packed graph and its metadata must be kept together. See [build and search a packed graph](building-wikipedia-graph.md) for how to publish future datasets and run them locally.
+
 ## Historical SDOW SQLite downloads
 
 Earlier SDOW datasets are available as compressed SQLite exports in the requester-pays bucket `gs://sdow-prod/dumps/`. They are historical artifacts, not inputs to the current Rust backend. To download one, use a GCP project authorized for requester-pays billing:
