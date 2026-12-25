@@ -30,7 +30,7 @@ const Modal = styled(ReactModal)`
   position: absolute;
   top: 60px;
   right: 20px;
-  width: 300px;
+  width: 400px;
   padding: 12px;
   z-index: 10;
   text-align: justify;
@@ -231,24 +231,26 @@ export const Home: React.FC = () => {
 
       <Modal isOpen={showModal} onRequestClose={handleCloseModal}>
         <p>
-          Inspired by the concept of{' '}
+          <b>Six Degrees of Wikipedia</b> finds the shortest paths between Wikipedia pages by
+          following links from one page to another. It is inspired by the concept of{' '}
           <a href="https://en.wikipedia.org/wiki/Six_degrees_of_separation">
             six degrees of separation
           </a>
-          , <b>Six Degrees of Wikipedia</b> traverses hyperlinks on Wikipedia to find the least
-          number of clicks it takes to navigate between any of the nearly six million pages on the
-          world's largest free online encyclopedia.
+          .
+        </p>
+        <p>Enter two page titles and click “Go!” to see how they’re connected.</p>
+        <p>
+          Wikipedia is a registered trademark of the Wikimedia Foundation. This site is an
+          independent project and is not affiliated.
         </p>
         <p>
-          Enter the titles of two Wikipedia pages in the boxes on this site, click the "Go!" button,
-          and discover just how connected Wikipedia really is.
+          A project by{' '}
+          <a href="https://jwn.gr/">
+            <b>Jacob Wenger</b>
+          </a>
         </p>
         <p>
-          Wikipedia is a registered trademark of the Wikimedia Foundation. This site is made by a
-          fan with no affiliation to that organization.
-        </p>
-        <p>
-          A project by <a href="https://jwn.gr/">Jacob Wenger</a>.
+          Wikipedia data as of <b>December 1, 2026</b>
         </p>
       </Modal>
 

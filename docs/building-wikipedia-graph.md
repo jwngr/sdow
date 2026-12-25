@@ -43,12 +43,16 @@ Rust workers have a deadline and bounded waiting queue, response size, sampled w
 
 The backend checks graph boundaries and its metadata counts. Set `SDOW_VERIFY_GRAPH=1` to verify its full SHA-256 on startup, at the cost of reading the entire graph. Use only trusted immutable artifacts.
 
-## Update website facts
+## Update the website
 
-After building an English Wikipedia dataset, regenerate the facts shown on the website:
+When deploying a new dataset:
 
-```sh
-python scripts/generate_wikipedia_facts.py /path/to/new-dataset --output website/src/resources/wikipediaFacts.json
-```
+1. Update the Wikipedia data date in the About section in `website/src/components/Home.tsx` to match the dump date in the dataset manifest.
+2. Regenerate the facts shown on the website:
 
-The command verifies that the graph checksum matches the metadata, then reads article titles and link counts from the new dataset. Review the resulting JSON before publishing the website.
+   ```sh
+   python scripts/generate_wikipedia_facts.py /path/to/new-dataset --output website/src/resources/wikipediaFacts.json
+   ```
+
+   The command verifies that the graph checksum matches the metadata, then reads article titles and link counts from the new dataset.
+3. Review the resulting JSON before publishing the website. Coordinate the website update with the server cutover so the displayed date matches the deployed graph.
