@@ -244,7 +244,10 @@ export const Home: React.FC = () => {
           independent project and is not affiliated.
         </p>
         <p>
-          A project by <a href="https://jwn.gr/">Jacob Wenger</a>
+          A project by{' '}
+          <a href="https://jwn.gr/">
+            <b>Jacob Wenger</b>
+          </a>
         </p>
         <p>
           Wikipedia data as of <b>December 1, 2026</b>
