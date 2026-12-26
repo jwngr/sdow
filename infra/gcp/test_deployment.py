@@ -39,7 +39,7 @@ class DeploymentTest(unittest.TestCase):
         instructions = (ROOT / 'docs/deploying-a-new-server.md').read_text()
         self.assertIn('sudo systemctl enable --now sdow-backup.timer', instructions)
         self.assertGreater(instructions.index('sudo systemctl enable --now sdow-backup.timer'),
-                           instructions.index('## Switch and retire'))
+                           instructions.index('## Transfer history and switch traffic'))
 
     def test_tls_config_limits_only_search_and_has_security_headers(self):
         conf = (GCP / 'nginx-https.conf').read_text()

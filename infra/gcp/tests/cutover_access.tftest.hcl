@@ -54,13 +54,20 @@ run "uniform_bucket_allowed_for_backups" {
   }
 }
 
-run "uniform_bucket_rejected_for_cutover" {
+run "uniform_bucket_allowed_for_cutover" {
   command = plan
   variables {
     backup_acl_mode     = "uniform"
     cutover_read_access = true
   }
-  expect_failures = [google_storage_bucket_iam_member.cutover_reader]
+  override_data {
+    target = data.google_storage_bucket.cutover[0]
+    values = { uniform_bucket_level_access = true }
+  }
+  assert {
+    condition     = length(google_storage_bucket_iam_member.cutover_writer) == 1
+    error_message = "Uniform cutover requires temporary write permission."
+  }
 }
 
 run "mismatched_bucket_mode_rejected_for_cutover" {
@@ -71,4 +78,21 @@ run "mismatched_bucket_mode_rejected_for_cutover" {
     values = { uniform_bucket_level_access = true }
   }
   expect_failures = [google_storage_bucket_iam_member.cutover_reader]
+}
+
+run "uniform_base" {
+  command = apply
+  variables { backup_acl_mode = "uniform" }
+}
+
+run "uniform_grant_cutover_access" {
+  command = plan
+  variables {
+    backup_acl_mode     = "uniform"
+    cutover_read_access = true
+  }
+  override_data {
+    target = data.google_storage_bucket.cutover[0]
+    values = { uniform_bucket_level_access = true }
+  }
 }

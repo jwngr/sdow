@@ -11,10 +11,11 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 }
 
 locals {
-  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
     "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
+    "__ARTIFACT_PREFIX__", var.artifact_prefix),
     "__ARTIFACT_BILLING_PROJECT__", var.artifact_billing_project),
     "__APP_SHA256__", var.app_sha256),
     "__GRAPH_SHA256__", var.graph_sha256),
@@ -138,7 +139,7 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
 
 # Inspect the bucket with the operator's credentials before granting read access.
 data "google_storage_bucket" "cutover" {
-  count = var.backup_bucket != "" && var.cutover_read_access && var.backup_acl_mode == "private" ? 1 : 0
+  count = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
   name  = var.backup_bucket
 }
 
@@ -150,8 +151,26 @@ resource "google_storage_bucket_iam_member" "cutover_reader" {
   member = "serviceAccount:${google_service_account.app.email}"
   lifecycle {
     precondition {
-      condition     = var.backup_acl_mode == "private" ? data.google_storage_bucket.cutover[0].uniform_bucket_level_access == false : false
-      error_message = "Cutover history transfers require a fine-grained bucket and backup_acl_mode = \"private\"; check the bucket's actual access mode."
+      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (var.backup_acl_mode == "uniform")
+      error_message = "The cutover bucket access mode must match backup_acl_mode."
+    }
+  }
+}
+
+resource "google_storage_bucket_iam_member" "cutover_writer" {
+  count  = var.backup_bucket != "" && var.cutover_read_access && var.backup_acl_mode == "uniform" ? 1 : 0
+  bucket = var.backup_bucket
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.app.email}"
+  condition {
+    title       = "sdow-cutover-writer"
+    description = "Create history transfer objects during cutover"
+    expression  = "resource.name.startsWith('projects/_/buckets/${var.backup_bucket}/objects/cutovers/')"
+  }
+  lifecycle {
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access
+      error_message = "The cutover bucket must use uniform access."
     }
   }
 }

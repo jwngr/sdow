@@ -2,8 +2,9 @@
 """Stop the old VM and move its reserved external IP to a ready candidate.
 
 Run only after the history snapshot has been installed and the candidate has
-been checked. Searches recorded on the old VM after the snapshot are not
-transferred. This command never deletes a VM or disk.
+been checked. Searches recorded after the snapshot are not transferred. Stop
+the history writer before the final snapshot to avoid a gap. This command never
+deletes a VM or disk.
 """
 import argparse
 import ipaddress
@@ -120,8 +121,11 @@ def main():
     p.add_argument('--expected-ip', required=True)
     p.add_argument('--candidate-checked', action='store_true', required=True,
                    help='confirm that the snapshot was installed and candidate health and TLS were checked')
-    p.add_argument('--accept-history-gap', action='store_true', required=True,
-                   help='accept loss of searches written after the snapshot')
+    history = p.add_mutually_exclusive_group(required=True)
+    history.add_argument('--accept-history-gap', action='store_true',
+                         help='accept loss of searches written after the snapshot')
+    history.add_argument('--writes-paused', action='store_true',
+                         help='confirm history writes stopped before the final snapshot and remain stopped')
     args = p.parse_args()
     try:
         print(switch(args.project, args.zone, args.old, args.new, args.address, args.expected_ip))

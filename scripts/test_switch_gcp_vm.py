@@ -109,6 +109,14 @@ class SwitchTest(unittest.TestCase):
             self.run_switch()
         self.assertEqual(self.cloud.ops, [])
 
+    def test_cli_accepts_explicitly_paused_writes(self):
+        args = ['switch', '--project', 'project-one', '--zone', 'us-central1-c',
+                '--old', 'old-vm', '--new', 'new-vm', '--address', 'reserved-ip',
+                '--expected-ip', '192.0.2.10', '--candidate-checked', '--writes-paused']
+        with mock.patch('sys.argv', args):
+            self.assertEqual(switch.main(), 0)
+        self.assertEqual(self.cloud.old['status'], 'TERMINATED')
+
 
 if __name__ == '__main__':
     unittest.main()

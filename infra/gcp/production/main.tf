@@ -44,7 +44,7 @@ module "candidate" {
   backup_billing_project = "sdow-prod"
   backup_acl_mode        = "private"
   service_account_id     = "sdow-replace-20261225"
-  instance_names         = ["sdow-replacement-20261225"]
+  instance_names         = []
   ssh_public_key         = var.ssh_public_key
   app_sha256             = "feeb06f2e7258724baa3e26772d732b8f2dda8b4e94d3e5759e4bc5b185ccd65"
   graph_sha256           = "80676e27c15684d52cdb173654b2c15d8cb29780046f2bb759cc99c7c98cbffd"

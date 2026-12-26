@@ -13,6 +13,14 @@ variable "artifact_bucket" {
     error_message = "artifact_bucket must be a valid bucket name"
   }
 }
+variable "artifact_prefix" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.artifact_prefix == "" || can(regex("^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$", var.artifact_prefix))
+    error_message = "artifact_prefix must contain safe path components"
+  }
+}
 variable "service_account_id" { type = string }
 variable "instance_names" { type = set(string) }
 variable "ssh_public_key" { type = string }

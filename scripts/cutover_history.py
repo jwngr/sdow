@@ -62,7 +62,9 @@ def atomic_json(path, data):
         Path(name).unlink(missing_ok=True)
 
 
-def snapshot(source, directory, reserve_bytes):
+def snapshot(source, directory, reserve_bytes, stopped_service=None):
+    if stopped_service:
+        require_stopped(stopped_service)
     source = source.resolve(strict=True)
     directory = directory.resolve(strict=True)
     if not source.is_file() or not directory.is_dir():
@@ -90,6 +92,8 @@ def snapshot(source, directory, reserve_bytes):
                 if dst.execute('PRAGMA journal_mode=DELETE').fetchone()[0].lower() != 'delete':
                     raise ValueError('Could not make the snapshot self-contained')
         rows = inspect_database(temp)
+        if stopped_service:
+            require_stopped(stopped_service)
         sha, md5 = hashes(temp)
         info = {'format': FORMAT, 'created_utc': stamp, 'snapshot_name': final.name,
                 'bytes': temp.stat().st_size, 'sha256': sha, 'md5': md5, 'rows': rows}
@@ -171,11 +175,15 @@ def matches_remote(metadata, size, md5, sha=None):
         return False
 
 
-def put_private(path, uri, billing_project, sha=None, attempts=3):
+def put_private(path, uri, billing_project, sha=None, attempts=3, acl_mode='private'):
     gs_uri(uri)
+    if acl_mode not in ('private', 'uniform'):
+        raise ValueError('Unsupported ACL mode')
     size = path.stat().st_size
     _, md5 = hashes(path)
-    args = ['cp', '--predefined-acl=private', '--if-generation-match=0']
+    args = ['cp', '--if-generation-match=0']
+    if acl_mode == 'private':
+        args.append('--predefined-acl=private')
     if sha is not None:
         args.append('--custom-metadata=sha256=' + sha)
     args.extend([str(path), uri])
@@ -201,7 +209,7 @@ def put_private(path, uri, billing_project, sha=None, attempts=3):
     raise AssertionError('unreachable')
 
 
-def publish(manifest_path, bucket, billing_project):
+def publish(manifest_path, bucket, billing_project, acl_mode='private'):
     if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', bucket):
         raise ValueError('Invalid bucket name')
     info = load_manifest(manifest_path)
@@ -209,7 +217,7 @@ def publish(manifest_path, bucket, billing_project):
     if not source.is_file() or source.stat().st_size != info['bytes'] or hashes(source) != (info['sha256'], info['md5']):
         raise ValueError('Snapshot does not match its manifest')
     uri = 'gs://' + bucket + '/cutovers/' + info['snapshot_name']
-    generation = put_private(source, uri, billing_project, sha=info['sha256'])
+    generation = put_private(source, uri, billing_project, sha=info['sha256'], acl_mode=acl_mode)
     published = dict(info, object_uri=uri, generation=generation)
     # A separate, immutable private manifest lets the candidate identify and
     # verify the exact object generation without copying credentials or state.
@@ -217,7 +225,7 @@ def publish(manifest_path, bucket, billing_project):
         path = Path(directory) / 'manifest.json'
         atomic_json(path, published)
         manifest_uri = uri + '.json'
-        manifest_generation = put_private(path, manifest_uri, billing_project)
+        manifest_generation = put_private(path, manifest_uri, billing_project, acl_mode=acl_mode)
     return manifest_uri + '#' + manifest_generation
 
 
@@ -311,10 +319,12 @@ def main():
     p.add_argument('--source', type=Path, required=True)
     p.add_argument('--directory', type=Path, required=True)
     p.add_argument('--reserve-bytes', type=int, default=2 * 1024**3)
+    p.add_argument('--stopped-service', help='require this service to remain stopped while snapshotting')
     p = sub.add_parser('publish', help='upload the snapshot and manifest as private immutable objects')
     p.add_argument('--manifest', type=Path, required=True)
     p.add_argument('--bucket', required=True)
     p.add_argument('--billing-project', default='')
+    p.add_argument('--acl-mode', choices=('private', 'uniform'), default='private')
     p = sub.add_parser('install', help='verify and install the snapshot on an inactive candidate')
     p.add_argument('--manifest-uri', required=True)
     p.add_argument('--destination', type=Path, required=True)
@@ -326,9 +336,9 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == 'snapshot':
-            print(snapshot(args.source, args.directory, args.reserve_bytes))
+            print(snapshot(args.source, args.directory, args.reserve_bytes, args.stopped_service))
         elif args.command == 'publish':
-            print(publish(args.manifest, args.bucket, args.billing_project))
+            print(publish(args.manifest, args.bucket, args.billing_project, args.acl_mode))
         else:
             result = install(args.manifest_uri, args.destination, args.service, args.owner,
                              args.billing_project, args.attempts, args.replace)

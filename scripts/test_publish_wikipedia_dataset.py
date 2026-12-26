@@ -38,7 +38,7 @@ class PublishDatasetTest(unittest.TestCase):
             path = Path(command[-2])
             contents[path.name] = path.read_bytes()
         with mock.patch.object(publisher.subprocess, 'run', side_effect=capture) as run:
-            dest = publisher.publish(self.root, 'example', 'billing')
+            dest = publisher.publish(self.root, 'example', 'billing', acl_mode='private')
         self.assertEqual(dest, 'gs://example/dumps/20261201/')
         calls = [call.args[0] for call in run.call_args_list]
         self.assertEqual([Path(call[-2]).name for call in calls],
@@ -56,6 +56,14 @@ class PublishDatasetTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed while compressing'):
                 publisher.publish(self.root, 'example', 'billing')
         run.assert_not_called()
+
+    def test_uniform_bucket_uses_iam_without_object_acl(self):
+        with mock.patch.object(publisher.subprocess, 'run') as run:
+            publisher.publish(self.root, 'example', 'billing')
+        calls = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(all('--if-generation-match=0' in call for call in calls))
+        self.assertTrue(all(not any(flag.startswith('--predefined-acl') for flag in call) for call in calls))
 
     def test_stops_before_upload_if_disk_reserve_is_missing(self):
         with mock.patch.object(publisher.shutil, 'disk_usage', return_value=mock.Mock(free=0)), \

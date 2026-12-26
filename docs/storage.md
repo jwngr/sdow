@@ -1,0 +1,33 @@
+# Production storage
+
+| Storage | Location | Purpose | Access |
+| --- | --- | --- | --- |
+| `sdow-prod-datasets` | `us-central1` | Published graphs, metadata, and historical datasets | Public object read, restricted publishing, Requester Pays |
+| `sdow-prod-search-backups` | `US` multi-region | Search-history backups and cutover recovery files | Private |
+| `sdow-prod-deployments` | `us-central1` | Application, graph, and metadata for each retained deployment | Private |
+| `sdow-prod-tfstate-1e99c77d` | Existing location | Terraform state | Private, infrastructure administrators |
+| Cloud Logging | Managed logging | Application logs | Restricted through Cloud Logging IAM |
+
+All buckets use uniform bucket-level access. Private buckets enforce public access prevention. Review project and inherited IAM as well as bucket permissions.
+
+## Datasets
+
+The datasets bucket contains only public material. Requester Pays requires downloaders to supply an eligible billing project. The bucket's project pays for storage. Deploy a published dataset separately to update the running server.
+
+## Search backups
+
+The VM service account can create backups. An authorized operator can read and restore them. Grant temporary access when needed for a cutover and remove it afterward. Monitor backup freshness and periodically verify restoration.
+
+Search backups become eligible for deletion at 30 days of object age. Soft delete retains deleted objects for seven more days. Lifecycle deletion is asynchronous. Scope the age rule to backups so that cutover recovery files are not removed while needed.
+
+## Deployment artifacts
+
+Each deployment has an immutable set in `sdow-prod-deployments` containing its application bundle, graph, and metadata. Its path includes the dataset date and a unique deployment identifier. Record the expected hashes and prevent overwrites.
+
+The VM normally serves from its own disk, but can need these artifacts to rebuild. Keep the active set. During a deployment, keep the old and new sets until the new VM is healthy and serving traffic and a new backup has been restored and verified. Then retire the old VM and rollback option, confirm nothing needs the old set, and remove it.
+
+## State and logs
+
+Terraform state is private, versioned, and protected by soft delete. Keep a tested state recovery path.
+
+Python application logs go to Cloud Logging. Gunicorn output is also available in the VM's systemd journal. Keep request bodies and credentials out of logs.
