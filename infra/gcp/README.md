@@ -1,6 +1,6 @@
 # GCP VM deployment
 
-The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access. The `legacy/` root retains resources from the previous VM while the old bucket remains in service.
+The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access. The `previous-20261226/` root retains the stopped rollback VM; its plan must be reviewed carefully because its IP is detached. The `legacy/` root retains older resources while the old bucket remains in service.
 
 The VM installs a hash-verified application bundle, graph, and metadata from its deployment artifact path. It binds Gunicorn to loopback and serves HTTPS through nginx. On later boots, it reuses the installed graph when the recorded artifact identities and file sizes match. This fast check does not detect same-size disk corruption.
 
