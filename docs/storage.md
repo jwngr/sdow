@@ -5,7 +5,7 @@
 | `sdow-prod-datasets` | `us-central1` | Published graphs, metadata, and historical datasets | Public object read, restricted publishing, Requester Pays |
 | `sdow-prod-search-backups` | `US` multi-region | Search-history backups and cutover recovery files | Private |
 | `sdow-prod-deployments` | `us-central1` | Application, graph, and metadata for each retained deployment | Private |
-| `sdow-prod-tfstate-1e99c77d` | Existing location | Terraform state | Private, infrastructure administrators |
+| `sdow-prod-tfstate-1e99c77d` | `us-central1` | Terraform state | Private, infrastructure administrators |
 | Cloud Logging | Managed logging | Application logs | Restricted through Cloud Logging IAM |
 
 All buckets use uniform bucket-level access. Private buckets enforce public access prevention. Review project and inherited IAM as well as bucket permissions.
