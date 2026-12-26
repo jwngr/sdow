@@ -151,10 +151,36 @@ resource "google_storage_bucket_iam_member" "cutover_reader" {
   bucket = local.cutover_bucket
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.app.email}"
+  dynamic "condition" {
+    for_each = local.cutover_acl_mode == "uniform" ? [1] : []
+    content {
+      title       = "sdow-cutover-reader"
+      description = "Read history transfer objects during cutover"
+      expression  = "resource.name == 'projects/_/buckets/${local.cutover_bucket}' || resource.name.startsWith('projects/_/buckets/${local.cutover_bucket}/objects/cutovers/')"
+    }
+  }
   lifecycle {
     precondition {
       condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (local.cutover_acl_mode == "uniform")
       error_message = "The cutover bucket access mode must match cutover_acl_mode (or backup_acl_mode when unset)."
+    }
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].public_access_prevention == "enforced"
+      error_message = "The cutover bucket must explicitly enforce public access prevention."
+    }
+  }
+}
+
+# The transfer helper reads bucket metadata before uploading private history.
+resource "google_storage_bucket_iam_member" "cutover_metadata" {
+  count  = local.cutover_bucket != "" && var.cutover_read_access ? 1 : 0
+  bucket = local.cutover_bucket
+  role   = "roles/storage.legacyBucketReader"
+  member = "serviceAccount:${google_service_account.app.email}"
+  lifecycle {
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].public_access_prevention == "enforced"
+      error_message = "The cutover bucket must explicitly enforce public access prevention."
     }
   }
 }
@@ -176,6 +202,10 @@ resource "google_storage_bucket_iam_member" "cutover_writer" {
     precondition {
       condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (local.cutover_acl_mode == "uniform")
       error_message = "The cutover bucket access mode must match cutover_acl_mode (or backup_acl_mode when unset)."
+    }
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].public_access_prevention == "enforced"
+      error_message = "The cutover bucket must explicitly enforce public access prevention."
     }
   }
 }

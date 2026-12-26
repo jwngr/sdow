@@ -43,7 +43,32 @@ def external_config(vm):
     return configs[0]['natIP']
 
 
-def switch(project, zone, old_name, new_name, address_name, expected_ip):
+PAUSE_CHECK = r'''sudo sh -c 'set -e
+test -f /var/lib/sdow-control/cutover-paused
+test -f /etc/systemd/system/sdow-trial.service.d/sdow-cutover.conf
+grep -Fxq "ConditionPathExists=!/var/lib/sdow-control/cutover-paused" /etc/systemd/system/sdow-trial.service.d/sdow-cutover.conf
+test "$(systemctl show sdow-trial.service -p NeedDaemonReload --value)" = no
+test "$(systemctl show sdow-trial.service -p LoadState --value)" = loaded
+test "$(systemctl show sdow-trial.service -p ActiveState --value)" = inactive
+test -s /var/lib/sdow/searches.sqlite
+command -v fuser >/dev/null
+if fuser -s /var/lib/sdow/searches.sqlite; then exit 1; else result=$?; test "$result" -eq 1; fi' '''
+
+
+def verify_pause(project, zone, instance_name, ssh_user, ssh_key_file):
+    if not re.fullmatch(r'[a-z_][a-z0-9_-]*', ssh_user):
+        raise ValueError('Invalid SSH user')
+    command = ['gcloud', 'compute', 'ssh', ssh_user + '@' + instance_name,
+               '--project=' + project, '--zone=' + zone, '--tunnel-through-iap', '--quiet']
+    if ssh_key_file:
+        command.append('--ssh-key-file=' + ssh_key_file)
+    command.extend(['--command', PAUSE_CHECK])
+    result = subprocess.run(command, capture_output=True, text=True, timeout=90)
+    if result.returncode:
+        raise ValueError('Could not verify the persistent history pause on the old VM')
+
+
+def switch(project, zone, old_name, new_name, address_name, expected_ip, pause_verifier=None):
     for value in (project, old_name, new_name, address_name):
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,61}[a-z0-9]', value):
             raise ValueError('Invalid project or resource name')
@@ -77,9 +102,13 @@ def switch(project, zone, old_name, new_name, address_name, expected_ip):
         raise ValueError('Old VM has an unexpected external address')
     if users and old_ip != expected_ip:
         raise ValueError('Address ownership and VM state disagree; wait and rerun')
+    if pause_verifier and old.get('status') == 'TERMINATED':
+        raise ValueError('Old VM is stopped; inspect the pause and switch state before manual recovery')
 
     common = ['--project=' + project, '--zone=' + zone]
     if old.get('status') == 'RUNNING':
+        if pause_verifier:
+            pause_verifier(project, zone, old_name)
         print('Stopping old VM; requests may fail during the switch.', flush=True)
         call(['instances', 'stop', old_name, *common])
         old = instance(project, zone, old_name)
@@ -125,10 +154,13 @@ def main():
     history.add_argument('--accept-history-gap', action='store_true',
                          help='accept loss of searches written after the snapshot')
     history.add_argument('--writes-paused', action='store_true',
-                         help='confirm history writes stopped before the final snapshot and remain stopped')
+                         help='verify the persistent pause on the old VM before moving the IP')
+    p.add_argument('--ssh-user', default='sdowadmin', help='administrator used to verify the history pause')
+    p.add_argument('--ssh-key-file', default='', help='private SSH key for IAP access, if not using the gcloud default')
     args = p.parse_args()
     try:
-        print(switch(args.project, args.zone, args.old, args.new, args.address, args.expected_ip))
+        verifier = (lambda project, zone, name: verify_pause(project, zone, name, args.ssh_user, args.ssh_key_file)) if args.writes_paused else None
+        print(switch(args.project, args.zone, args.old, args.new, args.address, args.expected_ip, verifier))
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print('VM switch: ' + str(exc), file=sys.stderr)
         return 1

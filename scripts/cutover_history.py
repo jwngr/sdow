@@ -175,8 +175,19 @@ def matches_remote(metadata, size, md5, sha=None):
         return False
 
 
+def require_private_bucket(bucket, billing_project, acl_mode):
+    """Fail closed unless this exact bucket enforces public access prevention."""
+    response = run_gcloud(['buckets', 'describe', 'gs://' + bucket, '--format=json'], billing_project)
+    metadata = json.loads(response.stdout)
+    if metadata.get('public_access_prevention') != 'enforced':
+        raise ValueError('Transfer bucket must enforce public access prevention')
+    uniform = metadata.get('uniform_bucket_level_access')
+    if uniform is not (acl_mode == 'uniform'):
+        raise ValueError('Transfer bucket access mode does not match the requested ACL mode')
+
+
 def put_private(path, uri, billing_project, sha=None, attempts=3, acl_mode='private'):
-    gs_uri(uri)
+    parsed = gs_uri(uri)
     if acl_mode not in ('private', 'uniform'):
         raise ValueError('Unsupported ACL mode')
     size = path.stat().st_size
@@ -188,6 +199,7 @@ def put_private(path, uri, billing_project, sha=None, attempts=3, acl_mode='priv
         args.append('--custom-metadata=sha256=' + sha)
     args.extend([str(path), uri])
     for attempt in range(attempts):
+        require_private_bucket(parsed.netloc, billing_project, acl_mode)
         failure = None
         try:
             run_gcloud(args, billing_project)

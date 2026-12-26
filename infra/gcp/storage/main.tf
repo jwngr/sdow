@@ -42,7 +42,7 @@ resource "google_storage_bucket" "backups" {
       action { type = "Delete" }
       condition {
         age            = 30
-        matches_prefix = ["backups/"]
+        matches_prefix = ["backups/", "cutovers/"]
       }
     }
   }

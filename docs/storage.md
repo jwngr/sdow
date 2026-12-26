@@ -18,7 +18,7 @@ The datasets bucket contains only public material. Requester Pays requires downl
 
 The VM service account can create backups. An authorized operator can read and restore them. Grant temporary access when needed for a cutover and remove it afterward. Monitor backup freshness and periodically verify restoration.
 
-Search backups become eligible for deletion at 30 days of object age. Soft delete retains deleted objects for seven more days. Lifecycle deletion is asynchronous. Scope the age rule to backups so that cutover recovery files are not removed while needed.
+Search backups and cutover transfer files become eligible for deletion at 30 days of object age. Soft delete retains deleted objects for seven more days. Lifecycle deletion is asynchronous. Remove a transfer snapshot and manifest after the rollback window rather than relying on the lifecycle rule.
 
 ## Deployment artifacts
 

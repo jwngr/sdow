@@ -88,4 +88,18 @@ module "sdow" {
   uptime_alert_enabled               = var.uptime_alert_enabled
 }
 
+resource "google_compute_firewall" "iap_ssh" {
+  name                    = "${var.service_account_id}-iap-ssh"
+  network                 = "default"
+  direction               = "INGRESS"
+  priority                = 800
+  source_ranges           = ["35.235.240.0/20"]
+  target_service_accounts = ["${var.service_account_id}@${var.project_id}.iam.gserviceaccount.com"]
+  allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+  depends_on = [module.sdow]
+}
+
 output "instances" { value = module.sdow.instances }
