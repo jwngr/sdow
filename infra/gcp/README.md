@@ -1,6 +1,6 @@
 # GCP VM deployment
 
-The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access. The `legacy/` root retains resources from the previous VM while the old bucket remains in service.
+The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access. The `previous-20261226/` root retains the stopped rollback VM; its plan must be reviewed carefully because its IP is detached. The `legacy/` root retains older resources while the old bucket remains in service.
 
 The VM installs a hash-verified application bundle, graph, and metadata from its deployment artifact path. It binds Gunicorn to loopback and serves HTTPS through nginx. On later boots, it reuses the installed graph when the recorded artifact identities and file sizes match. This fast check does not detect same-size disk corruption.
 
@@ -8,16 +8,16 @@ Changing startup configuration, artifact digests, VM size, disk settings, SSH ke
 
 ## Review production configuration
 
-The production root uses the existing private GCS state bucket. Provide the public SSH key configured on the active VM and use your authenticated Google Cloud account:
+The production root uses its existing state in the private GCS state bucket. Provide the public SSH key configured on the active VM and use your authenticated Google Cloud account:
 
 ```sh
 export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
 export TF_VAR_ssh_public_key="$(cat /path/to/active-vm-ssh-key.pub)"
-terraform -chdir=infra/gcp/production init
+terraform -chdir=infra/gcp/production init -reconfigure
 terraform -chdir=infra/gcp/production plan
 ```
 
-Replace the key path with the actual public key. Review the full plan before applying it. The access token is short-lived. Do not put tokens, private keys or credentials into Terraform variables or instance metadata.
+Replace the key path with the actual public key. `-reconfigure` selects the backend in the current configuration without migrating an older checkout's state into the active backend. Review the full plan before applying it. The access token is short-lived. Do not put tokens, private keys or credentials into Terraform variables or instance metadata.
 
 `example/` is a template for a separate candidate with a private GCS state backend. Supply its backend bucket and prefix during initialization and configure its variables for the candidate. It creates a dedicated IAP SSH rule for the candidate's service account. Review the other firewall rules that also apply. The module does not move history, certificates, traffic, or the production IP. A candidate using different startup settings needs its own module and state.
 
