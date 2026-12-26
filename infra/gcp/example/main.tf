@@ -28,6 +28,14 @@ variable "cutover_read_access" {
   type    = bool
   default = false
 }
+variable "cutover_bucket" {
+  type    = string
+  default = ""
+}
+variable "cutover_acl_mode" {
+  type    = string
+  default = ""
+}
 variable "service_account_id" { type = string }
 variable "instance_names" { type = set(string) }
 variable "ssh_public_key" { type = string }
@@ -63,6 +71,8 @@ module "sdow" {
   artifact_billing_project           = var.artifact_billing_project
   backup_bucket                      = var.backup_bucket
   cutover_read_access                = var.cutover_read_access
+  cutover_bucket                     = var.cutover_bucket
+  cutover_acl_mode                   = var.cutover_acl_mode
   backup_billing_project             = var.backup_billing_project
   service_account_id                 = var.service_account_id
   instance_names                     = var.instance_names

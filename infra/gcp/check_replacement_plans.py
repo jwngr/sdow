@@ -16,6 +16,8 @@ def main():
         'grant_cutover_access': {'candidate': ['no-op']},
         'revoke_cutover_access': {'candidate': ['no-op']},
         'uniform_grant_cutover_access': {'candidate': ['no-op']},
+        'shared_transfer_bucket': {'candidate': ['no-op']},
+        'separate_fine_grained_transfer_bucket': {'candidate': ['no-op']},
         'new_candidate': {'candidate': ['no-op'], 'candidate-2': ['create']},
         'changed_shared_config_and_new_candidate': {
             'candidate': ['delete', 'create'], 'candidate-2': ['create']},

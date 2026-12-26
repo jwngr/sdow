@@ -13,9 +13,9 @@ instance_names     = ["sdow-prod-api-20261226-01"]
 
 Use the Wikipedia dataset date and deployment identifier for the artifact path. A deployment on December 26 using the December 1 dataset would use `20261201/20261226-01/`. These dates can differ. Existing resources keep their names until they are retired.
 
-1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket, and durable Terraform state. Keep the current VM and its artifacts available for rollback.
+1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket, and durable Terraform state. The candidate may use the active VM's backup bucket or a separate one. Keep the current VM and its artifacts available for rollback.
 2. Prevent public access to the candidate while testing. Install a valid HTTPS certificate without putting private keys in metadata. Verify the graph, application, certificate, health check, backup and independent restore. Reboot the candidate and verify that it reuses its installed graph.
-3. Install Python and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` to each. Grant temporary cutover access to the old and new VM identities in the private backup bucket. Both need to create and read objects under `cutovers/`. The transfer client also needs bucket listing permission. For a uniform bucket, use `backup_acl_mode = "uniform"` and set `cutover_read_access = true` for both VM modules. Review the IAM plans and verify access before the maintenance window.
+3. Install Python and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` to each. Choose one private transfer bucket for both VMs, such as `sdow-prod-search-backups`. Set `cutover_read_access = true` on each VM module. If the transfer bucket differs from either VM's backup bucket, set `cutover_bucket` to that same transfer bucket and `cutover_acl_mode` to its access mode on both modules. When these settings are empty, each module uses its own backup bucket and access mode. Do not change the active VM's `backup_bucket` just to transfer history, because that change forces a VM replacement. Both identities need to create and read objects under `cutovers/`, and the transfer client needs bucket listing permission. The temporary read grant covers the whole bucket. For a fine-grained bucket, any temporary create grant also covers the whole bucket. Review the IAM plans and verify access before the maintenance window.
 4. Confirm free disk space for a history snapshot on the old VM and an additional copy on the candidate. Use private directories. Check the project, zone, VM names, reserved IP, certificate, health checks, backup timer and rollback plan.
 
 ## Transfer history and switch traffic
@@ -27,14 +27,14 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
 
    ```sh
    python3 cutover_history.py snapshot --source /var/lib/sdow/searches.sqlite --directory /path/to/private/snapshots --stopped-service sdow-trial.service
-   python3 cutover_history.py publish --manifest /path/to/private/snapshots/history-....json --bucket sdow-prod-search-backups --acl-mode uniform
+   python3 cutover_history.py publish --manifest /path/to/private/snapshots/history-....json --bucket TRANSFER_BUCKET --acl-mode uniform
    ```
 
-   Save the generation-pinned manifest URI printed by `publish`. The helper checks that the source service is stopped before and after snapshotting. It verifies the snapshot and uploads immutable objects. Keep the old writer stopped throughout the remaining steps.
+   Replace `TRANSFER_BUCKET` with the shared bucket. Use `--acl-mode private` for a fine-grained bucket. If it uses Requester Pays, pass `--billing-project` and ensure both identities can use that billing project. Save the generation-pinned manifest URI printed by `publish`. The helper checks that the source service is stopped before and after snapshotting. It verifies the snapshot and uploads immutable objects. Keep the old writer stopped throughout the remaining steps.
 3. Stop the candidate service and all other writers. Install the snapshot using its exact manifest URI:
 
    ```sh
-   sudo python3 cutover_history.py install --manifest-uri 'gs://sdow-prod-search-backups/cutovers/history-....sqlite.json#GENERATION' --destination /var/lib/sdow/searches.sqlite --service sdow-trial.service --owner sdowtrial --replace
+   sudo python3 cutover_history.py install --manifest-uri 'gs://TRANSFER_BUCKET/cutovers/history-....sqlite.json#GENERATION' --destination /var/lib/sdow/searches.sqlite --service sdow-trial.service --owner sdowtrial --replace
    ```
 
    Use `--replace` only for disposable candidate history. The helper verifies the object generation, checksum, SQLite integrity, schema and row count before replacing the destination. If transfer or verification fails, leave the candidate stopped and restore service on the old VM.

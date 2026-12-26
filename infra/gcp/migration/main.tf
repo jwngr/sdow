@@ -12,6 +12,14 @@ variable "cutover_read_access" {
   type    = bool
   default = false
 }
+variable "cutover_bucket" {
+  type    = string
+  default = ""
+}
+variable "cutover_acl_mode" {
+  type    = string
+  default = ""
+}
 resource "google_compute_firewall" "iap_ssh" {
   name                    = "sdow-migrate-20261226-iap-ssh"
   network                 = "default"
@@ -33,6 +41,8 @@ module "candidate" {
   backup_bucket         = "sdow-prod-search-backups"
   backup_acl_mode       = "uniform"
   cutover_read_access   = var.cutover_read_access
+  cutover_bucket        = var.cutover_bucket
+  cutover_acl_mode      = var.cutover_acl_mode
   service_account_id    = "sdow-migrate-20261226"
   instance_names        = ["sdow-migrate-20261226"]
   ssh_public_key        = var.ssh_public_key

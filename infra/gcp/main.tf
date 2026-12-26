@@ -11,6 +11,8 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 }
 
 locals {
+  cutover_bucket   = var.cutover_bucket == "" ? var.backup_bucket : var.cutover_bucket
+  cutover_acl_mode = var.cutover_acl_mode == "" ? var.backup_acl_mode : var.cutover_acl_mode
   startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
     "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
@@ -139,38 +141,41 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
 
 # Inspect the bucket with the operator's credentials before granting read access.
 data "google_storage_bucket" "cutover" {
-  count = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
-  name  = var.backup_bucket
+  count = local.cutover_bucket != "" && var.cutover_read_access ? 1 : 0
+  name  = local.cutover_bucket
 }
 
 # Fine-grained buckets cannot use IAM conditions, so this grant covers the bucket.
 resource "google_storage_bucket_iam_member" "cutover_reader" {
-  count  = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
-  bucket = var.backup_bucket
+  count  = local.cutover_bucket != "" && var.cutover_read_access ? 1 : 0
+  bucket = local.cutover_bucket
   role   = "roles/storage.objectViewer"
   member = "serviceAccount:${google_service_account.app.email}"
   lifecycle {
     precondition {
-      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (var.backup_acl_mode == "uniform")
-      error_message = "The cutover bucket access mode must match backup_acl_mode."
+      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (local.cutover_acl_mode == "uniform")
+      error_message = "The cutover bucket access mode must match cutover_acl_mode (or backup_acl_mode when unset)."
     }
   }
 }
 
 resource "google_storage_bucket_iam_member" "cutover_writer" {
-  count  = var.backup_bucket != "" && var.cutover_read_access && var.backup_acl_mode == "uniform" ? 1 : 0
-  bucket = var.backup_bucket
+  count  = local.cutover_bucket != "" && var.cutover_read_access && (local.cutover_acl_mode == "uniform" || local.cutover_bucket != var.backup_bucket) ? 1 : 0
+  bucket = local.cutover_bucket
   role   = "roles/storage.objectCreator"
   member = "serviceAccount:${google_service_account.app.email}"
-  condition {
-    title       = "sdow-cutover-writer"
-    description = "Create history transfer objects during cutover"
-    expression  = "resource.name.startsWith('projects/_/buckets/${var.backup_bucket}/objects/cutovers/')"
+  dynamic "condition" {
+    for_each = local.cutover_acl_mode == "uniform" ? [1] : []
+    content {
+      title       = "sdow-cutover-writer"
+      description = "Create history transfer objects during cutover"
+      expression  = "resource.name.startsWith('projects/_/buckets/${local.cutover_bucket}/objects/cutovers/')"
+    }
   }
   lifecycle {
     precondition {
-      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access
-      error_message = "The cutover bucket must use uniform access."
+      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (local.cutover_acl_mode == "uniform")
+      error_message = "The cutover bucket access mode must match cutover_acl_mode (or backup_acl_mode when unset)."
     }
   }
 }

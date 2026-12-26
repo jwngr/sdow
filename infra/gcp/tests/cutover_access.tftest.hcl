@@ -96,3 +96,39 @@ run "uniform_grant_cutover_access" {
     values = { uniform_bucket_level_access = true }
   }
 }
+
+run "shared_transfer_bucket" {
+  command = plan
+  variables {
+    backup_acl_mode     = "uniform"
+    cutover_bucket      = "sdow-shared-transfer"
+    cutover_acl_mode    = "uniform"
+    cutover_read_access = true
+  }
+  override_data {
+    target = data.google_storage_bucket.cutover[0]
+    values = { uniform_bucket_level_access = true }
+  }
+  assert {
+    condition     = google_storage_bucket_iam_member.cutover_reader[0].bucket == "sdow-shared-transfer" && google_storage_bucket_iam_member.cutover_writer[0].bucket == "sdow-shared-transfer"
+    error_message = "Both cutover grants must target the shared transfer bucket."
+  }
+  assert {
+    condition     = google_storage_bucket_iam_member.cutover_writer[0].condition[0].expression == "resource.name.startsWith('projects/_/buckets/sdow-shared-transfer/objects/cutovers/')"
+    error_message = "Cutover writes must be scoped to the shared bucket's cutovers prefix."
+  }
+}
+
+run "separate_fine_grained_transfer_bucket" {
+  command = plan
+  variables {
+    backup_acl_mode     = "uniform"
+    cutover_bucket      = "sdow-shared-transfer"
+    cutover_acl_mode    = "private"
+    cutover_read_access = true
+  }
+  assert {
+    condition     = google_storage_bucket_iam_member.cutover_writer[0].bucket == "sdow-shared-transfer" && length(google_storage_bucket_iam_member.cutover_writer[0].condition) == 0
+    error_message = "A separate fine-grained transfer bucket needs temporary bucket-wide create access."
+  }
+}

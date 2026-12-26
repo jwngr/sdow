@@ -47,6 +47,8 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 
 The VM writes verified SQLite history backups to `sdow-prod-search-backups`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's weekly timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
 
+Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `cutover_acl_mode` when both VMs need to transfer through a different shared bucket. These settings affect temporary IAM grants without changing the VM's backup configuration.
+
 The health check reports problems with the service, disk space, backup freshness and certificate. Python application logs go to Cloud Logging. Gunicorn output is available through `journalctl -u sdow-trial.service`. Keep request bodies and credentials out of logs.
 
 The VM installs Python dependencies from the hash-verified `requirements.lock`. Regenerate it with Python 3.13 and `pip-compile --generate-hashes --strip-extras --output-file infra/gcp/requirements.lock requirements.txt` when direct requirements change, and test the lock on Linux before deploying.
