@@ -10,7 +10,7 @@ terraform {
 provider "google" { project = "sdow-prod" }
 
 variable "enable_backup_lifecycle" {
-  description = "Enable the 30-day backup lifecycle after migration verification."
+  description = "Enable the 30-day lifecycle for backups and cutover files."
   type        = bool
   default     = true
 }

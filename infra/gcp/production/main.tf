@@ -20,10 +20,6 @@ variable "cutover_acl_mode" {
   type    = string
   default = ""
 }
-variable "candidate_private" {
-  type    = bool
-  default = false
-}
 module "api" {
   source                = "../"
   project_id            = "sdow-prod"
@@ -56,20 +52,6 @@ resource "google_compute_firewall" "iap_ssh" {
   allow {
     protocol = "tcp"
     ports    = ["22"]
-  }
-  depends_on = [module.api]
-}
-resource "google_compute_firewall" "candidate_gate" {
-  name                    = "sdow-prod-api-20261226-01-candidate-gate"
-  network                 = "default"
-  direction               = "INGRESS"
-  priority                = 700
-  source_ranges           = ["0.0.0.0/0"]
-  target_service_accounts = ["sdow-prod-api-20261226-01@sdow-prod.iam.gserviceaccount.com"]
-  disabled                = !var.candidate_private
-  deny {
-    protocol = "tcp"
-    ports    = ["80", "443"]
   }
   depends_on = [module.api]
 }
