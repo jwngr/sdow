@@ -71,10 +71,16 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
    sudo systemctl start sdow-health.service
    ```
 
-   Confirm HTTPS, a real search, history recording, backup freshness, alerts and certificate renewal. Create a fresh backup and independently restore and verify it. Remove temporary cutover grants after they are no longer needed. Once rollback is no longer needed, delete the exact snapshot and manifest generations used for the transfer. The `cutovers/` lifecycle rule provides a 30-day fallback, followed by seven-day soft delete.
+   Confirm HTTPS, a real search, history recording, backup freshness, alerts and certificate renewal. Create a fresh backup and independently restore and verify it. Remove temporary cutover grants after they are no longer needed. Once rollback is no longer needed, delete the exact snapshot and manifest generations used for the transfer. When enabled, the lifecycle rule on `sdow-prod-search-backups` provides a 30-day fallback for `cutovers/`, followed by seven-day soft delete. Check the actual lifecycle and soft-delete settings before relying on a fallback, especially when using another transfer bucket.
 
 ## Rollback and cleanup
 
 Before moving traffic back, create the pause marker on the new VM, drain requests and stop its history writer. Start the old VM without a public IP. Its pause marker must still be present and its service stopped. Snapshot and transfer the new VM's latest history back to the old service, verify the installed database, then move the IP. Remove the pause marker on the old VM and resume its service and backup timer. Moving the IP alone does not copy searches back. If history cannot be verified, keep writes paused while investigating.
 
-Retain both VMs, their disks and deployment artifacts until the new service is healthy and serving traffic and a new backup has been restored and verified. Then retire the old VM and its artifacts deliberately. The helper never deletes a VM or disk. Follow the retention and cleanup rules in the [storage guide](storage.md).
+Retain both VMs, their disks and deployment artifacts until the new service is healthy and serving traffic and a new backup has been restored and verified. Once rollback is no longer needed, complete the following cleanup.
+
+1. Retire the old VM and disk. The switch helper does not delete either resource.
+2. Identify the old deployment's exact artifact prefix in `sdow-prod-deployments`. Check the active VM's configuration and any retained rollback deployments to confirm none uses it.
+3. Delete the objects under that old prefix and verify that the active deployment's application bundle, graph and metadata remain available. Do not delete the shared bucket or the active artifact set.
+
+Deployment artifacts have no age-based deletion rule because an active VM may need them to rebuild. Follow the [storage guide](storage.md) for their retention and access.
