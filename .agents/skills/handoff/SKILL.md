@@ -5,7 +5,7 @@ description: Summarize active work so another agent or session can pick it up wi
 
 # Handoff
 
-Give the next session everything it needs to pick up smoothly and safely, without making it re-read the whole conversation.
+Give the next session everything it needs to pick up smoothly and safely, without making it re-read the whole conversation. If the user specifies what the next session will focus on, tailor the handoff to that.
 
 ## Include
 
