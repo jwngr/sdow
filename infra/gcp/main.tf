@@ -127,8 +127,8 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
   bucket = var.backup_bucket
   role   = "roles/storage.objectCreator"
   member = "serviceAccount:${google_service_account.app.email}"
-  # IAM conditions require uniform bucket access. With fine-grained ACLs,
-  # objectCreator still cannot overwrite or delete objects.
+  # IAM conditions require uniform bucket access. Fine-grained object ACLs
+  # can grant additional access beyond the objectCreator role.
   dynamic "condition" {
     for_each = var.backup_acl_mode == "uniform" ? [1] : []
     content {
