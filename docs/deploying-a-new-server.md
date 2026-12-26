@@ -4,6 +4,15 @@ Prepare and verify a candidate before moving production traffic. The [GCP deploy
 
 ## Prepare the candidate
 
+Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
+
+```hcl
+service_account_id = "sdow-prod-api-20261226-01"
+instance_names     = ["sdow-prod-api-20261226-01"]
+```
+
+Use the Wikipedia dataset date and deployment identifier for the artifact path. A deployment on December 26 using the December 1 dataset would use `20261201/20261226-01/`. These dates can differ. Existing resources keep their names until they are retired.
+
 1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket, and durable Terraform state. Keep the current VM and its artifacts available for rollback.
 2. Prevent public access to the candidate while testing. Install a valid HTTPS certificate without putting private keys in metadata. Verify the graph, application, certificate, health check, backup and independent restore. Reboot the candidate and verify that it reuses its installed graph.
 3. Install Python and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` to each. Grant temporary cutover access to the old and new VM identities in the private backup bucket. Both need to create and read objects under `cutovers/`. The transfer client also needs bucket listing permission. For a uniform bucket, use `backup_acl_mode = "uniform"` and set `cutover_read_access = true` for both VM modules. Review the IAM plans and verify access before the maintenance window.
