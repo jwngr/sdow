@@ -59,7 +59,9 @@ def validate(dataset):
         graph.close()
 
 
-def publish(dataset, bucket, billing_project):
+def publish(dataset, bucket, billing_project, acl_mode='uniform'):
+    if acl_mode not in ('private', 'uniform'):
+        raise ValueError('Unsupported ACL mode')
     date, graph_hash, metadata_hash = validate(dataset)
     destination = f'gs://{bucket}/dumps/{date}/'
     with tempfile.TemporaryDirectory() as tmp:
@@ -82,19 +84,23 @@ def publish(dataset, bucket, billing_project):
             archives.append(path)
         # Checksums describe the decompressed files and are published last.
         for path in (*archives, Path(dataset)/'manifest.json', sums):
-            subprocess.run(['gcloud', 'storage', 'cp', '--billing-project='+billing_project,
-                            '--predefined-acl=publicRead', '--if-generation-match=0',
-                            str(path), destination], check=True)
+            command = ['gcloud', 'storage', 'cp', '--billing-project='+billing_project,
+                       '--if-generation-match=0']
+            if acl_mode == 'private':
+                command.append('--predefined-acl=publicRead')
+            subprocess.run([*command, str(path), destination], check=True)
     return destination
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset', type=Path)
-    parser.add_argument('--bucket', default='sdow-prod')
+    parser.add_argument('--bucket', default='sdow-prod-datasets')
     parser.add_argument('--billing-project', required=True)
+    parser.add_argument('--acl-mode', choices=('private', 'uniform'), default='uniform',
+                        help='use private for a legacy fine-grained bucket, uniform for bucket IAM')
     args = parser.parse_args()
-    print(publish(args.dataset, args.bucket, args.billing_project))
+    print(publish(args.dataset, args.bucket, args.billing_project, args.acl_mode))
 
 
 if __name__ == '__main__':

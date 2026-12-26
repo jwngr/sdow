@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import time
 import urllib.parse
@@ -12,6 +13,13 @@ from pathlib import Path
 
 CHUNK_SIZE = 4 * 1024 * 1024
 MIN_FREE_BYTES = 2 * 1024**3
+
+
+def artifact_object(prefix, name):
+    """Return a validated deployment object name, preserving root deployments."""
+    if prefix and not re.fullmatch(r'[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*', prefix):
+        raise ValueError('Invalid artifact prefix')
+    return prefix + '/' + name if prefix else name
 
 
 def download(url, destination, expected, token, compressed=False, reserve=MIN_FREE_BYTES):
@@ -47,6 +55,7 @@ def main():
     for source, name, digest, compressed in artifacts:
         destination = (Path('/opt/sdow') if name == 'app.tar.gz' else Path('/opt/sdow/data')) / name
         url = 'https://storage.googleapis.com/download/storage/v1/b/' + urllib.parse.quote(bucket, safe='')
+        source = artifact_object(os.environ.get('SDOW_ARTIFACT_PREFIX', ''), source)
         url += '/o/' + urllib.parse.quote(source, safe='') + '?alt=media'
         if os.environ['SDOW_ARTIFACT_BILLING_PROJECT']:
             url += '&' + urllib.parse.urlencode({'userProject': os.environ['SDOW_ARTIFACT_BILLING_PROJECT']})

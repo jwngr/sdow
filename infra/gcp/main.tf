@@ -11,10 +11,13 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 }
 
 locals {
-  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  cutover_bucket   = var.cutover_bucket == "" ? var.backup_bucket : var.cutover_bucket
+  cutover_acl_mode = var.cutover_acl_mode == "" ? var.backup_acl_mode : var.cutover_acl_mode
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
     "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
+    "__ARTIFACT_PREFIX__", var.artifact_prefix),
     "__ARTIFACT_BILLING_PROJECT__", var.artifact_billing_project),
     "__APP_SHA256__", var.app_sha256),
     "__GRAPH_SHA256__", var.graph_sha256),
@@ -138,20 +141,71 @@ resource "google_storage_bucket_iam_member" "backup_writer" {
 
 # Inspect the bucket with the operator's credentials before granting read access.
 data "google_storage_bucket" "cutover" {
-  count = var.backup_bucket != "" && var.cutover_read_access && var.backup_acl_mode == "private" ? 1 : 0
-  name  = var.backup_bucket
+  count = local.cutover_bucket != "" && var.cutover_read_access ? 1 : 0
+  name  = local.cutover_bucket
 }
 
 # Fine-grained buckets cannot use IAM conditions, so this grant covers the bucket.
 resource "google_storage_bucket_iam_member" "cutover_reader" {
-  count  = var.backup_bucket != "" && var.cutover_read_access ? 1 : 0
-  bucket = var.backup_bucket
+  count  = local.cutover_bucket != "" && var.cutover_read_access ? 1 : 0
+  bucket = local.cutover_bucket
   role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.app.email}"
+  dynamic "condition" {
+    for_each = local.cutover_acl_mode == "uniform" ? [1] : []
+    content {
+      title       = "sdow-cutover-reader"
+      description = "Read history transfer objects during cutover"
+      expression  = "resource.name == 'projects/_/buckets/${local.cutover_bucket}' || resource.name.startsWith('projects/_/buckets/${local.cutover_bucket}/objects/cutovers/')"
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (local.cutover_acl_mode == "uniform")
+      error_message = "The cutover bucket access mode must match cutover_acl_mode (or backup_acl_mode when unset)."
+    }
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].public_access_prevention == "enforced"
+      error_message = "The cutover bucket must explicitly enforce public access prevention."
+    }
+  }
+}
+
+# The transfer helper reads bucket metadata before uploading private history.
+resource "google_storage_bucket_iam_member" "cutover_metadata" {
+  count  = local.cutover_bucket != "" && var.cutover_read_access ? 1 : 0
+  bucket = local.cutover_bucket
+  role   = "roles/storage.legacyBucketReader"
   member = "serviceAccount:${google_service_account.app.email}"
   lifecycle {
     precondition {
-      condition     = var.backup_acl_mode == "private" ? data.google_storage_bucket.cutover[0].uniform_bucket_level_access == false : false
-      error_message = "Cutover history transfers require a fine-grained bucket and backup_acl_mode = \"private\"; check the bucket's actual access mode."
+      condition     = data.google_storage_bucket.cutover[0].public_access_prevention == "enforced"
+      error_message = "The cutover bucket must explicitly enforce public access prevention."
+    }
+  }
+}
+
+resource "google_storage_bucket_iam_member" "cutover_writer" {
+  count  = local.cutover_bucket != "" && var.cutover_read_access && (local.cutover_acl_mode == "uniform" || local.cutover_bucket != var.backup_bucket) ? 1 : 0
+  bucket = local.cutover_bucket
+  role   = "roles/storage.objectCreator"
+  member = "serviceAccount:${google_service_account.app.email}"
+  dynamic "condition" {
+    for_each = local.cutover_acl_mode == "uniform" ? [1] : []
+    content {
+      title       = "sdow-cutover-writer"
+      description = "Create history transfer objects during cutover"
+      expression  = "resource.name.startsWith('projects/_/buckets/${local.cutover_bucket}/objects/cutovers/')"
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].uniform_bucket_level_access == (local.cutover_acl_mode == "uniform")
+      error_message = "The cutover bucket access mode must match cutover_acl_mode (or backup_acl_mode when unset)."
+    }
+    precondition {
+      condition     = data.google_storage_bucket.cutover[0].public_access_prevention == "enforced"
+      error_message = "The cutover bucket must explicitly enforce public access prevention."
     }
   }
 }

@@ -1,5 +1,9 @@
 import copy
+import os
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from scripts import switch_gcp_vm as switch
@@ -108,6 +112,74 @@ class SwitchTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'another resource'):
             self.run_switch()
         self.assertEqual(self.cloud.ops, [])
+
+    def test_cli_accepts_explicitly_paused_writes(self):
+        args = ['switch', '--project', 'project-one', '--zone', 'us-central1-c',
+                '--old', 'old-vm', '--new', 'new-vm', '--address', 'reserved-ip',
+                '--expected-ip', '192.0.2.10', '--candidate-checked', '--writes-paused']
+        with mock.patch('sys.argv', args), mock.patch.object(switch, 'verify_pause') as verify:
+            self.assertEqual(switch.main(), 0)
+        verify.assert_called_once_with('project-one', 'us-central1-c', 'old-vm', 'sdowadmin', '')
+        self.assertEqual(self.cloud.old['status'], 'TERMINATED')
+
+    def test_failed_pause_check_prevents_mutation(self):
+        with self.assertRaisesRegex(ValueError, 'pause'):
+            switch.switch('project-one', 'us-central1-c', 'old-vm', 'new-vm',
+                          'reserved-ip', '192.0.2.10',
+                          lambda *_: (_ for _ in ()).throw(ValueError('pause not verified')))
+        self.assertEqual(self.cloud.ops, [])
+
+    def test_stopped_old_vm_requires_manual_recovery_when_pause_cannot_be_checked(self):
+        self.cloud.old['status'] = 'TERMINATED'
+        with self.assertRaisesRegex(ValueError, 'manual recovery'):
+            switch.switch('project-one', 'us-central1-c', 'old-vm', 'new-vm',
+                          'reserved-ip', '192.0.2.10', lambda *_: None)
+        self.assertEqual(self.cloud.ops, [])
+
+    def test_pause_verification_fails_closed(self):
+        failed = mock.Mock(returncode=1)
+        with mock.patch.object(switch.subprocess, 'run', return_value=failed) as run:
+            with self.assertRaisesRegex(ValueError, 'persistent history pause'):
+                switch.verify_pause('project-one', 'us-central1-c', 'old-vm', 'sdowadmin', '/key')
+        self.assertIn('--tunnel-through-iap', run.call_args.args[0])
+        self.assertIn('--ssh-key-file=/key', run.call_args.args[0])
+        self.assertIn('cutover-paused', run.call_args.args[0][-1])
+
+    def test_pause_check_requires_loaded_gate_and_idle_writer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker, dropin, database = root / 'paused', root / 'cutover.conf', root / 'history.sqlite'
+            marker.touch()
+            dropin.write_text('[Unit]\nConditionPathExists=!' + str(marker) + '\n')
+            database.write_bytes(b'test')
+            commands = {
+                'sudo': '#!/bin/sh\nexec "$@"\n',
+                'fuser': '#!/bin/sh\nexit "${TEST_FUSER:-1}"\n',
+                'systemctl': '#!/bin/sh\ncase "$*" in\n'
+                             '*NeedDaemonReload*) echo "${TEST_RELOAD:-no}";;\n'
+                             '*LoadState*) echo loaded;;\n'
+                             '*ActiveState*) echo "${TEST_ACTIVE:-inactive}";;\n'
+                             '*) exit 2;;\nesac\n',
+            }
+            for name, text in commands.items():
+                command = root / name
+                command.write_text(text)
+                command.chmod(0o755)
+            check = (switch.PAUSE_CHECK
+                     .replace('/var/lib/sdow-control/cutover-paused', str(marker))
+                     .replace('/etc/systemd/system/sdow-trial.service.d/sdow-cutover.conf', str(dropin))
+                     .replace('/var/lib/sdow/searches.sqlite', str(database)))
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ['PATH'])
+            def check_status(**overrides):
+                return subprocess.run(check, shell=True, env={**env, **overrides},
+                                      capture_output=True, text=True).returncode
+            self.assertEqual(check_status(), 0)
+            self.assertNotEqual(check_status(TEST_ACTIVE='active'), 0)
+            self.assertNotEqual(check_status(TEST_RELOAD='yes'), 0)
+            self.assertNotEqual(check_status(TEST_FUSER='0'), 0)
+            self.assertNotEqual(check_status(TEST_FUSER='2'), 0)
+            marker.unlink()
+            self.assertNotEqual(check_status(), 0)
 
 
 if __name__ == '__main__':

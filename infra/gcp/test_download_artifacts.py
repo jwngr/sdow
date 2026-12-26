@@ -10,6 +10,14 @@ from infra.gcp import download_artifacts as artifacts
 
 
 class DownloadArtifactsTest(unittest.TestCase):
+    def test_artifact_prefix_validation(self):
+        self.assertEqual(artifacts.artifact_object('', 'app.tar.gz'), 'app.tar.gz')
+        self.assertEqual(artifacts.artifact_object('20261201/release-1', 'app.tar.gz'),
+                         '20261201/release-1/app.tar.gz')
+        for prefix in ('../escape', '/absolute', 'a//b', 'a/', "a'bad"):
+            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
+                artifacts.artifact_object(prefix, 'app.tar.gz')
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

@@ -1,39 +1,29 @@
-# GCP VM deployment module
+# GCP VM deployment
 
-This module provisions a dedicated service account, artifact access, and one or more GCE VMs for the packed Rust-backed service. The VM streams the gzip-compressed graph and metadata to disk, checks their uncompressed SHA-256 values, and verifies the application before installation, binds the application to loopback, and refuses an empty history database by default. The startup script configures nginx, certificate installation and renewal helpers, a SQLite online-backup timer that is enabled explicitly after promotion, and a local health check. The optional alert policy uses an existing uptime check and notification channel. Nothing in this module automatically transfers live history or moves the production IP.
+The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access. The `legacy/` root retains resources from the previous VM while the old bucket remains in service.
 
-**This is a deployment foundation, not an automatic production switch.** Prepare a candidate and use the [server deployment procedure](../../docs/deploying-a-new-server.md) after verifying history, HTTPS and service health. Searches written after the snapshot are not transferred; returning to the old VM does not copy searches back. This module does not manage Terraform's state backend or the reserved production IP. The production state must be private, durable and lockable before applying this module to a real deployment.
+The VM installs a hash-verified application bundle, graph, and metadata from its deployment artifact path. It binds Gunicorn to loopback and serves HTTPS through nginx. On later boots, it reuses the installed graph when the recorded artifact identities and file sizes match. This fast check does not detect same-size disk corruption.
 
-On later boots `/opt/sdow/.ready` records artifact identities and file sizes. If they match and the installed service is present, startup reuses the graph and metadata without downloading them. The fast reboot check does not detect same-size disk corruption. Bootstrap installs direct and transitive Python dependencies from the hash-verified lockfile.
+Changing startup configuration, artifact digests, VM size, disk settings, SSH keys, or other boot-time settings forces a VM replacement. **Do not apply a plan that replaces the active VM in place.** Prepare a separate candidate and follow the [replacement procedure](../../docs/deploying-a-new-server.md). Keep the active deployment artifacts until its VM and rollback option are retired.
 
-Backups use SQLite's online backup, validate a temporary copy, gzip an SQL dump, upload to a unique object with a generation precondition, and verify its reported size and checksum. For a fine-grained bucket, configure `backup_acl_mode = "private"`: the existing production bucket has a public default object ACL, so omitting this setting would expose search history. Requester-pays buckets need the appropriate billing project and service-usage permission: set `artifact_billing_project` for the artifact bucket and `backup_billing_project` for the history bucket. Cutover transfers require a fine-grained bucket; enable `cutover_read_access` temporarily on both VMs while transferring history. Terraform checks the actual bucket using the operator's credentials before granting access. This grant applies to the whole bucket. Verify restoration independently before relying on backups. Do not put secrets in startup metadata or Terraform variables; install TLS keys through a protected channel.
+## Review production configuration
 
-Removing the bucket-wide read grant does not remove access granted by object ACLs: the VM's service account can still read private objects it owns, including backups it created.
-
-Search-history backups are gzipped SQL dumps in `backups/YYYYMMDD/searches.sql.gz` using the UTC date, the same format as the earlier backups. If another backup already exists that day, the new file gets a unique time-and-ID suffix in that dated folder; backups are never overwritten. Every backup must remain private. The number of retained backups is managed manually, not automatically limited to three.
-
-The `sdow-prod` bucket has no automatic age-based deletion rule for search-history backups. Retain backups until deliberately deleted and review storage usage periodically. The bucket's seven-day soft-delete policy provides a recovery window after deletion; it does not delete live backups. Manual SQLite snapshots and `cutovers/` recovery objects also require deliberate cleanup. The existing bucket and its lifecycle configuration are not managed by this module.
-
-Changes to the startup script, artifact digests, VM size, boot disk settings, SSH key, network tags, or other boot-time configuration force VM replacement. All instance names in one module share these settings: adding a name with unchanged configuration leaves existing VMs alone, but changing shared configuration replaces all of them. **Do not apply an in-place replacement plan to the active VM:** it can stop the site and requires transferring history, HTTPS and the production IP. For a candidate with different configuration, use a separate module instance with its own variables and a new VM name; retain the active module unchanged. Review the complete plan, follow the cutover procedure, then retire the old VM. A same-name replacement may also fail while its retained boot disk exists.
-
-Production defaults leave `boot_disk_auto_delete` false to avoid destroying history with a VM. A deleted VM can therefore leave a billable disk; verify and remove it after migration when safe. The production Terraform state must have a durable, restricted, lockable backend: the rehearsal's temporary local state is not appropriate for production. Account for any state and backup storage, network usage, and overlap of old and new machines when estimating cost.
-
-## Preparing a deployment
-
-`production/` is the root configuration for the current production VM and its existing private GCS state. From the repository root, use your authorized `gcloud` account and retrieve the VM's public key from that state:
+The production root uses the existing private GCS state bucket. Provide the public SSH key configured on the active VM and use your authenticated Google Cloud account:
 
 ```sh
 export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
+export TF_VAR_ssh_public_key="$(cat /path/to/active-vm-ssh-key.pub)"
 terraform -chdir=infra/gcp/production init
-export TF_VAR_ssh_public_key="$(terraform -chdir=infra/gcp/production state pull | python3 -c 'import json,sys; d=json.load(sys.stdin); r=[r for r in d["resources"] if r.get("module")=="module.candidate" and r["type"]=="google_compute_instance" and r["name"]=="app"]; v=r[0]["instances"][0]["attributes"]["metadata"]["ssh-keys"]; k=[s.removeprefix("sdowadmin:") for s in v.splitlines() if s.startswith("sdowadmin:")]; assert len(k)==1; print(k[0])')"
 terraform -chdir=infra/gcp/production plan
 ```
 
-The token is short-lived; refresh it if it expires and unset both variables when finished. The public key is required to match the existing VM configuration; do not commit private keys or credentials. A plan that replaces the active VM is not a routine update: use a separate candidate and the [server deployment procedure](../../docs/deploying-a-new-server.md). Do not apply the plan just to synchronize this checkout.
+Replace the key path with the actual public key. Review the full plan before applying it. The access token is short-lived. Do not put tokens, private keys or credentials into Terraform variables or instance metadata.
 
-`example/` is a root configuration using a GCS state backend. Set up a private, durable state bucket first; supply its name and prefix with `terraform init -backend-config="bucket=..." -backend-config="prefix=..."`. Populate the example's variables in a private tfvars file (or through the environment), review the resulting plan, and apply only to the intended new resources. The example uses `backup_acl_mode = "private"` for a fine-grained backup bucket; change it to `"uniform"` for a uniform-access bucket. The module creates a new service account and does not adopt the existing VM, IP, DNS, state bucket or firewall rules. Supply the network tags needed by your existing HTTP/HTTPS firewall rules. The default boot disk is retained when the VM is deleted and must be explicitly removed after verifying the replacement and backup.
+`example/` is a template for a separate candidate with a private GCS state backend. Supply its backend bucket and prefix during initialization and configure its variables for the candidate. It creates a dedicated IAP SSH rule for the candidate's service account. Review the other firewall rules that also apply. The module does not move history, certificates, traffic, or the production IP. A candidate using different startup settings needs its own module and state.
 
-Create the application bundle from the exact source revision to deploy, and upload it with the matching immutable compressed graph files to the artifact bucket under the exact object names `app.tar.gz`, `graph.bin.gz` and `metadata.sqlite.gz`:
+## Prepare artifacts
+
+Build an application bundle from the intended source revision. Compress the matching graph and metadata, then calculate their uncompressed SHA-256 values:
 
 ```sh
 python3 infra/gcp/build_bundle.py /path/to/new/app.tar.gz
@@ -43,12 +33,22 @@ python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"
 python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' /path/to/new-dataset/metadata.sqlite
 ```
 
-The bundle command prints the application SHA-256. Supply all three digests as Terraform variables, then use `gcloud storage cp` with the appropriate billing project and private bucket permissions to publish the files. An existing artifact object must not be changed while a VM is starting; use a dedicated immutable bucket or otherwise pin your deployment process to known files. The VM streams decompression into temporary files, reserves at least 2 GiB of free disk, and verifies the application digest and both decompressed data digests before installation. The current dataset requires about 7.93 GiB for the decompressed files; reserve additional space for the OS and history. Never put history, certificate keys, or credentials in the bundle.
+The bundle command prints its SHA-256. Upload the three files to a unique path, using a dataset date and a unique deployment identifier:
 
-Before moving traffic, install and test the history snapshot and the real hostname's certificate using a private connection. Run a manual backup (`systemctl start sdow-backup.service`), verify its restore, and check `/ok`, HTTPS and monitoring. `/ok` reports unhealthy when the backup is unverified or stale, the disk is low, a service is down, or the certificate is invalid or expiring. The weekly backup is scheduled for Sunday at 09:00 UTC, with up to 10 minutes of randomized delay. The candidate backup timer remains disabled until promotion; record the reserved production IP and enable the timer as described in the cutover procedure. Each scheduled run checks the VM metadata for that IP and fails without starting the backup if the VM does not hold it. A failed scheduled check or backup makes the existing health endpoint fail, allowing the configured uptime alert to notify you. The deployment starts without a traffic gate; do not expose the candidate to production traffic until it is ready. After the switch, run `deploy/renew_cert.sh HOSTNAME EMAIL` on the candidate to obtain and enable certificate renewal.
+```sh
+gcloud storage cp --if-generation-match=0 /path/to/new/app.tar.gz /path/to/new/graph.bin.gz /path/to/new/metadata.sqlite.gz gs://sdow-prod-deployments/YYYYMMDD/DEPLOYMENT_ID/
+```
 
-The service sends Python application logs to Cloud Logging using its dedicated service account; Gunicorn access and error output is also available in the VM's systemd journal (`journalctl -u sdow-trial.service`). Logging uses Google Cloud's monthly free allowance and can incur charges if that allowance is exceeded. Do not include credentials in log messages.
+Configure the candidate's `artifact_bucket`, `artifact_prefix`, and three digests. The downloader checks the bundle and the uncompressed data against those digests before installing them.
 
-The existing HTTPS uptime check can use an email alert without creating another check. Set `uptime_alert_check_id`, `uptime_alert_notification_channels`, and `uptime_alert_enabled` in the root configuration. If the policy already exists, import it into `module.sdow.google_monitoring_alert_policy.uptime[0]` before applying, using its `projects/PROJECT/alertPolicies/ID` name; otherwise Terraform would create a duplicate. Uptime checks are free within Google's monthly execution allowance. Google currently lists alert policies using uptime metrics as exempt from its planned metric-alert charges; consult current [Observability pricing](https://cloud.google.com/products/observability/pricing) and account for the project's other usage.
+Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The current decompressed graph and metadata occupy about 7.93 GiB.
 
-The VM installs Python dependencies from the hash-verified `requirements.lock`. Regenerate it with Python 3.13 and `pip-compile --generate-hashes --strip-extras --output-file infra/gcp/requirements.lock requirements.txt` whenever the direct requirements change; test the lock on Linux before deploying.
+## Backups and health
+
+The VM writes verified SQLite history backups to `sdow-prod-search-backups`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's weekly timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
+
+Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `cutover_acl_mode` when both VMs need to transfer through a different shared bucket. These settings affect temporary IAM grants without changing the VM's backup configuration.
+
+The health check reports problems with the service, disk space, backup freshness and certificate. Python application logs go to Cloud Logging. Gunicorn output is available through `journalctl -u sdow-trial.service`. Keep request bodies and credentials out of logs.
+
+The VM installs Python dependencies from the hash-verified `requirements.lock`. Regenerate it with Python 3.13 and `pip-compile --generate-hashes --strip-extras --output-file infra/gcp/requirements.lock requirements.txt` when direct requirements change, and test the lock on Linux before deploying.

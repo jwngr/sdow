@@ -21,24 +21,24 @@ Search history is private and stored separately in `searches.sqlite`. The `searc
 
 ## Packed Wikipedia dataset downloads
 
-The current packed graph and metadata are published in `gs://sdow-prod/dumps/`.
+The current packed graph and metadata are published in `gs://sdow-prod-datasets/dumps/`.
 
 <details>
   <summary>2026-12-01 (4.58 GB)</summary>
 
 | File | Size |
 | --- | ---: |
-| [`graph.bin.gz`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/graph.bin.gz) | 3.89 GB |
-| [`metadata.sqlite.gz`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/metadata.sqlite.gz) | 0.69 GB |
-| [`manifest.json`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/manifest.json) | 0.57 KB |
-| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod/dumps/20261201/SHA256SUMS) | 0.16 KB |
+| [`graph.bin.gz`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/graph.bin.gz) | 3.89 GB |
+| [`metadata.sqlite.gz`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/metadata.sqlite.gz) | 0.69 GB |
+| [`manifest.json`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/manifest.json) | 0.57 KB |
+| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/SHA256SUMS) | 0.16 KB |
 
 </details>
 
 Download all four files with an authorized billing project, decompress the graph and metadata, and verify their checksums:
 
 ```sh
-gcloud storage cp --billing-project=YOUR_PROJECT 'gs://sdow-prod/dumps/20261201/*' /path/to/dataset/
+gcloud storage cp --billing-project=YOUR_PROJECT 'gs://sdow-prod-datasets/dumps/20261201/*' /path/to/dataset/
 cd /path/to/dataset
 gzip -d graph.bin.gz metadata.sqlite.gz
 shasum -a 256 -c SHA256SUMS
@@ -48,10 +48,10 @@ The packed graph and its metadata must be kept together. See [build and search a
 
 ## Historical SDOW SQLite downloads
 
-Earlier SDOW datasets are available as compressed SQLite exports in the requester-pays bucket `gs://sdow-prod/dumps/`. They are historical artifacts, not inputs to the current Rust backend. To download one, use a GCP project authorized for requester-pays billing:
+Earlier SDOW datasets are available as compressed SQLite exports in the requester-pays bucket `gs://sdow-prod-datasets/dumps/`. They are historical artifacts, not inputs to the current Rust backend. To download one, use a GCP project authorized for requester-pays billing:
 
 ```sh
-gcloud storage cp --billing-project=YOUR_PROJECT gs://sdow-prod/dumps/YYYYMMDD/sdow.sqlite.gz .
+gcloud storage cp --billing-project=YOUR_PROJECT gs://sdow-prod-datasets/dumps/YYYYMMDD/sdow.sqlite.gz .
 gzip -d sdow.sqlite.gz
 ```
 
@@ -63,45 +63,45 @@ The following is the previously published archive list; object availability and 
     available for download:
   </summary>
 
-- `gs://sdow-prod/dumps/20180201/sdow.sqlite.gz` (2.99 GB)
-- `gs://sdow-prod/dumps/20180301/sdow.sqlite.gz` (3.01 GB)
-- `gs://sdow-prod/dumps/20180401/sdow.sqlite.gz` (3.04 GB)
-- `gs://sdow-prod/dumps/20180501/sdow.sqlite.gz` (3.06 GB)
-- `gs://sdow-prod/dumps/20180601/sdow.sqlite.gz` (3.08 GB)
-- `gs://sdow-prod/dumps/20180701/sdow.sqlite.gz` (3.10 GB)
-- `gs://sdow-prod/dumps/20180801/sdow.sqlite.gz` (3.12 GB)
-- `gs://sdow-prod/dumps/20180901/sdow.sqlite.gz` (3.14 GB)
-- `gs://sdow-prod/dumps/20181001/sdow.sqlite.gz` (3.15 GB)
-- `gs://sdow-prod/dumps/20181101/sdow.sqlite.gz` (3.17 GB)
-- `gs://sdow-prod/dumps/20181201/sdow.sqlite.gz` (3.19 GB)
-- `gs://sdow-prod/dumps/20190101/sdow.sqlite.gz` (3.21 GB)
-- `gs://sdow-prod/dumps/20190201/sdow.sqlite.gz` (3.23 GB)
-- `gs://sdow-prod/dumps/20190301/sdow.sqlite.gz` (3.24 GB)
-- `gs://sdow-prod/dumps/20190401/sdow.sqlite.gz` (3.21 GB)
-- `gs://sdow-prod/dumps/20190501/sdow.sqlite.gz` (3.23 GB)
-- `gs://sdow-prod/dumps/20190601/sdow.sqlite.gz` (3.25 GB)
-- `gs://sdow-prod/dumps/20190701/sdow.sqlite.gz` (3.26 GB)
-- `gs://sdow-prod/dumps/20190801/sdow.sqlite.gz` (3.28 GB)
-- `gs://sdow-prod/dumps/20190901/sdow.sqlite.gz` (3.31 GB)
-- `gs://sdow-prod/dumps/20191001/sdow.sqlite.gz` (3.33 GB)
-- `gs://sdow-prod/dumps/20191101/sdow.sqlite.gz` (3.35 GB)
-- `gs://sdow-prod/dumps/20191201/sdow.sqlite.gz` (3.36 GB)
-- `gs://sdow-prod/dumps/20200101/sdow.sqlite.gz` (3.38 GB)
-- `gs://sdow-prod/dumps/20200201/sdow.sqlite.gz` (3.40 GB)
-- `gs://sdow-prod/dumps/20200301/sdow.sqlite.gz` (3.41 GB)
-- `gs://sdow-prod/dumps/20200401/sdow.sqlite.gz` (3.44 GB)
-- `gs://sdow-prod/dumps/20200501/sdow.sqlite.gz` (3.47 GB)
-- `gs://sdow-prod/dumps/20200601/sdow.sqlite.gz` (3.50 GB)
-- `gs://sdow-prod/dumps/20200701/sdow.sqlite.gz` (3.53 GB)
-- `gs://sdow-prod/dumps/20200801/sdow.sqlite.gz` (3.56 GB)
-- `gs://sdow-prod/dumps/20200801/sdow.sqlite.gz` (3.59 GB)
-- `gs://sdow-prod/dumps/20200901/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod/dumps/20201001/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod/dumps/20201101/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod/dumps/20201201/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod/dumps/20210101/sdow.sqlite.gz` (3.6 GB)
+- `gs://sdow-prod-datasets/dumps/20180201/sdow.sqlite.gz` (2.99 GB)
+- `gs://sdow-prod-datasets/dumps/20180301/sdow.sqlite.gz` (3.01 GB)
+- `gs://sdow-prod-datasets/dumps/20180401/sdow.sqlite.gz` (3.04 GB)
+- `gs://sdow-prod-datasets/dumps/20180501/sdow.sqlite.gz` (3.06 GB)
+- `gs://sdow-prod-datasets/dumps/20180601/sdow.sqlite.gz` (3.08 GB)
+- `gs://sdow-prod-datasets/dumps/20180701/sdow.sqlite.gz` (3.10 GB)
+- `gs://sdow-prod-datasets/dumps/20180801/sdow.sqlite.gz` (3.12 GB)
+- `gs://sdow-prod-datasets/dumps/20180901/sdow.sqlite.gz` (3.14 GB)
+- `gs://sdow-prod-datasets/dumps/20181001/sdow.sqlite.gz` (3.15 GB)
+- `gs://sdow-prod-datasets/dumps/20181101/sdow.sqlite.gz` (3.17 GB)
+- `gs://sdow-prod-datasets/dumps/20181201/sdow.sqlite.gz` (3.19 GB)
+- `gs://sdow-prod-datasets/dumps/20190101/sdow.sqlite.gz` (3.21 GB)
+- `gs://sdow-prod-datasets/dumps/20190201/sdow.sqlite.gz` (3.23 GB)
+- `gs://sdow-prod-datasets/dumps/20190301/sdow.sqlite.gz` (3.24 GB)
+- `gs://sdow-prod-datasets/dumps/20190401/sdow.sqlite.gz` (3.21 GB)
+- `gs://sdow-prod-datasets/dumps/20190501/sdow.sqlite.gz` (3.23 GB)
+- `gs://sdow-prod-datasets/dumps/20190601/sdow.sqlite.gz` (3.25 GB)
+- `gs://sdow-prod-datasets/dumps/20190701/sdow.sqlite.gz` (3.26 GB)
+- `gs://sdow-prod-datasets/dumps/20190801/sdow.sqlite.gz` (3.28 GB)
+- `gs://sdow-prod-datasets/dumps/20190901/sdow.sqlite.gz` (3.31 GB)
+- `gs://sdow-prod-datasets/dumps/20191001/sdow.sqlite.gz` (3.33 GB)
+- `gs://sdow-prod-datasets/dumps/20191101/sdow.sqlite.gz` (3.35 GB)
+- `gs://sdow-prod-datasets/dumps/20191201/sdow.sqlite.gz` (3.36 GB)
+- `gs://sdow-prod-datasets/dumps/20200101/sdow.sqlite.gz` (3.38 GB)
+- `gs://sdow-prod-datasets/dumps/20200201/sdow.sqlite.gz` (3.40 GB)
+- `gs://sdow-prod-datasets/dumps/20200301/sdow.sqlite.gz` (3.41 GB)
+- `gs://sdow-prod-datasets/dumps/20200401/sdow.sqlite.gz` (3.44 GB)
+- `gs://sdow-prod-datasets/dumps/20200501/sdow.sqlite.gz` (3.47 GB)
+- `gs://sdow-prod-datasets/dumps/20200601/sdow.sqlite.gz` (3.50 GB)
+- `gs://sdow-prod-datasets/dumps/20200701/sdow.sqlite.gz` (3.53 GB)
+- `gs://sdow-prod-datasets/dumps/20200801/sdow.sqlite.gz` (3.56 GB)
+- `gs://sdow-prod-datasets/dumps/20200801/sdow.sqlite.gz` (3.59 GB)
+- `gs://sdow-prod-datasets/dumps/20200901/sdow.sqlite.gz` (3.6 GB)
+- `gs://sdow-prod-datasets/dumps/20201001/sdow.sqlite.gz` (3.6 GB)
+- `gs://sdow-prod-datasets/dumps/20201101/sdow.sqlite.gz` (3.6 GB)
+- `gs://sdow-prod-datasets/dumps/20201201/sdow.sqlite.gz` (3.6 GB)
+- `gs://sdow-prod-datasets/dumps/20210101/sdow.sqlite.gz` (3.6 GB)
 - Data missing from Feb 2021 - Nov 2023
-- `gs://sdow-prod/dumps/20231220/sdow.sqlite.gz` (4.3 GB)
+- `gs://sdow-prod-datasets/dumps/20231220/sdow.sqlite.gz` (4.3 GB)
 </details>
 
 

@@ -13,6 +13,14 @@ variable "artifact_bucket" {
     error_message = "artifact_bucket must be a valid bucket name"
   }
 }
+variable "artifact_prefix" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.artifact_prefix == "" || can(regex("^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$", var.artifact_prefix))
+    error_message = "artifact_prefix must contain safe path components"
+  }
+}
 variable "service_account_id" { type = string }
 variable "instance_names" { type = set(string) }
 variable "ssh_public_key" { type = string }
@@ -102,6 +110,24 @@ variable "cutover_read_access" {
   description = "Allow this VM's service account to read cutover snapshots during a transfer."
   type        = bool
   default     = false
+}
+variable "cutover_bucket" {
+  description = "Shared transfer bucket. Empty uses the VM's backup bucket."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.cutover_bucket == "" || can(regex("^[a-z0-9][a-z0-9._-]*[a-z0-9]$", var.cutover_bucket))
+    error_message = "cutover_bucket must be empty or a valid bucket name"
+  }
+}
+variable "cutover_acl_mode" {
+  description = "Transfer bucket access mode. Empty uses backup_acl_mode."
+  type        = string
+  default     = ""
+  validation {
+    condition     = contains(["", "private", "uniform"], var.cutover_acl_mode)
+    error_message = "cutover_acl_mode must be empty, private, or uniform"
+  }
 }
 variable "backup_acl_mode" {
   type    = string
