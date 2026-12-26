@@ -28,8 +28,8 @@ Account for the current repository, clean up completed work, and finish with the
 Before deleting anything, present a concise, complete accounting in this exact order using numeric counts. Keep visible text focused on decisions and put full exact lists in collapsible `<details>` sections when helpful. Account for every local branch and standalone worktree (including those without PRs).
 
 ```markdown
-### 🧹 Clean up — [non-zero counts, or 0]
-<!-- Omit categories with 0 items from the heading (e.g., `2 branches only`, or `0` if empty). Merged PRs, or closed PRs clearly superseded/abandoned, with all commits accounted for, no open PR, no uncommitted work/papercuts, only regenerable ignored files, and no concrete evidence of an actively running process/agent. Show `None` if empty; do not imply readiness if checks are incomplete. -->
+### 🧹 Clean up — [N branches, N worktrees]
+<!-- Show total branch count and worktree count, omitting whichever is 0 (e.g., `3 branches`, `5 branches, 2 worktrees`, or `0` if empty). Merged PRs, or closed PRs clearly superseded/abandoned, with all commits accounted for, no open PR, no uncommitted work/papercuts, only regenerable ignored files, and no concrete evidence of an actively running process/agent. Show `None` if empty; do not imply readiness if checks are incomplete. -->
 <!-- State briefly that only regenerable local files will be removed. -->
 <details>
 <summary>Exact deletion list</summary>
@@ -39,8 +39,8 @@ Before deleting anything, present a concise, complete accounting in this exact o
 ### 🟡 Decide — [N]
 <!-- Numbered list grouped in order: 🗑️ **Delete local data**, 💾 **Save or review work**, 🔍 **Resolve uncertainty**. Start each item with its branch name (or path for a standalone worktree), concrete reason, and recommended next action. Flag changed AI papercuts with 📄 (even if they are the only changes). Name specific local data (e.g., `.env`, local DB, captures) instead of just "ignored files". Show `None` if empty. -->
 
-### 📌 In progress and retained — [non-zero counts, or 0]
-<!-- Omit categories with 0 items from the heading (or `0` if empty). Exclude the integration branch and primary worktree (covered in the final section). Summarize open PRs and actual ongoing work. Account for every other retained branch (including those without PRs) with reasons, in a concise list or collapsed `<details>`. Call out each standalone worktree with its path and context. Show `None` if empty. -->
+### 📌 In progress and retained — [N branches, N worktrees]
+<!-- Show total branch count and worktree count, omitting whichever is 0 (or `0` if empty). Exclude the integration branch and primary worktree (covered in the final section). Summarize open PRs and actual ongoing work. Account for every other retained branch (including those without PRs) with reasons, in a concise list or collapsed `<details>`. Call out each standalone worktree with its path and context. Show `None` if empty. -->
 
 ### [🟢/🟡/🔴] [Integration branch name]
 <!-- Always last. 🟢 = primary worktree is on this branch, clean, and at latest fetched upstream; 🟡 = needs a safe action or preservation decision; 🔴 = conflict, divergence, active work, or other blocker. State branch, ahead/behind, relevant changes/commits, and recommended action. If changes/commits could be lost, propose a concrete backup and location (e.g., named backup branch + stash with untracked files, or safe copy of ignored files) and ask before acting. -->
