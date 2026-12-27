@@ -13,8 +13,8 @@ Account for the current repository, clean up completed work, and finish with the
 - **Scope:** Current repository only. Follow repo Git/agent guidance when present, and use the owning agent app's cleanup mechanism when available.
 - **Safety:** Never remove the current or primary worktree, force-remove dirty worktrees, overwrite local commits/changes, or disturb actual ongoing work.
 - **Active use vs. lingering sessions:** A lingering chat or unverified agent-app reservation is never proof of active work or a blocker—do not mention it, and do not hold back a merged, clean worktree just because you cannot confirm whether an app session still points to it.
-- **Ambiguity goes to Decide:** Put ambiguous PR evidence, uncommitted work, extra commits, locked/inaccessible worktrees, changed agent papercuts (if the repo has a papercut log), and non-regenerable ignored files under **Decide**—never **Clean up** or **In progress**.
-- **Ignored files:** Classify by what they actually are. Dependencies, builds, and caches are normally regenerable; `.env`, local databases, browser captures, and unexplained files need a decision. Never assume ignored files are disposable just because they are ignored.
+- **Ambiguity goes to Decide:** Put ambiguous PR evidence, uncommitted work, extra commits, locked/inaccessible worktrees, changed agent papercuts (if the repo has a papercut log), and deliberately saved, unusual, or unexplained local files under **Decide**—never **Clean up** or **In progress**.
+- **Routine local development data:** Treat checkout-local development artifacts as disposable when evaluating a worktree for cleanup. These include `.env` and `.env.local` files, local development databases, agent runtime directories and browser profiles, Playwright CLI output and captures, dependencies, builds, and caches. Their presence alone does not move an otherwise eligible worktree to **Decide**. Protect files that appear to be deliberately saved work; put unusual or unexplained local files under **Decide**.
 - **Explicit approval:** Require explicit approval before deleting, backing up, or modifying checkouts. Silence is not approval; a blank Enter counts only if the UI explicitly presents and submits it as approval. Ask for approval directly and concisely, without unnecessary explanation.
 
 ## 1. Inventory
@@ -29,15 +29,15 @@ Before deleting anything, present a concise, complete accounting in this exact o
 
 ```markdown
 ### 🧹 Clean up — [N branches, N worktrees]
-<!-- Show total branch count and worktree count, omitting whichever is 0 (e.g., `3 branches`, `5 branches, 2 worktrees`, or `0` if empty). Merged PRs, or closed PRs clearly superseded/abandoned, with all commits accounted for, no open PR, no uncommitted work/papercuts, only regenerable ignored files, and no concrete evidence of an actively running process/agent. Show `None` if empty; do not imply readiness if checks are incomplete. -->
-<!-- State briefly that only regenerable local files will be removed. -->
+<!-- Show total branch count and worktree count, omitting whichever is 0 (e.g., `3 branches`, `5 branches, 2 worktrees`, or `0` if empty). Merged PRs, or closed PRs clearly superseded/abandoned, with all commits accounted for, no open PR, no uncommitted work/papercuts, only routine local development data or regenerable ignored files, and no concrete evidence of an actively running process/agent. Show `None` if empty; do not imply readiness if checks are incomplete. -->
+<!-- State briefly that approval includes deleting the worktrees' local development data. -->
 <details>
 <summary>Exact deletion list</summary>
 <!-- Group under **Branches with worktrees** (branch + exact path), **Branches only** (exact branch), and **Standalone worktrees** (exact path); omit empty groups. Link relevant PRs. -->
 </details>
 
 ### 🟡 Decide — [N]
-<!-- Numbered list grouped in order: 🗑️ **Delete local data**, 💾 **Save or review work**, 🔍 **Resolve uncertainty**. Start each item with its branch name (or path for a standalone worktree), concrete reason, and recommended next action. Flag changed AI papercuts with 📄 (even if they are the only changes). Name specific local data (e.g., `.env`, local DB, captures) instead of just "ignored files". Show `None` if empty. -->
+<!-- Numbered list grouped in order: 🗑️ **Delete local data**, 💾 **Save or review work**, 🔍 **Resolve uncertainty**. Start each item with its branch name (or path for a standalone worktree), concrete reason, and recommended next action. Flag changed AI papercuts with 📄 (even if they are the only changes). Name specific unusual or deliberately saved local data instead of just "ignored files". Show `None` if empty. -->
 
 ### 📌 In progress and retained — [N branches, N worktrees]
 <!-- Show total branch count and worktree count, omitting whichever is 0 (or `0` if empty). Exclude the integration branch and primary worktree (covered in the final section). Summarize open PRs and actual ongoing work. Account for every other retained branch (including those without PRs) with reasons, in a concise list or collapsed `<details>`. Call out each standalone worktree with its path and context. Show `None` if empty. -->
