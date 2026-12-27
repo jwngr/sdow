@@ -1,13 +1,15 @@
 import * as d3 from 'd3';
-import React, {useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import styled from 'styled-components';
 
+import {fetchPageDetails} from '../api';
 import defaultPageThumbnail from '../images/defaultPageThumbnail.png';
-import {WikipediaPage, WikipediaPageId} from '../types';
+import {WikipediaPage, WikipediaPageDetails, WikipediaPageId} from '../types';
 import {LazyLoadWrapper} from './common/LazyLoadWrapper';
 
 /** Number of results to load at a time. */
 const RESULT_BATCH_LOAD_SIZE = 50;
+const MAX_DETAIL_BATCHES = 40;
 
 const ResultsListWrapper = styled.div`
   margin: 0 auto;
@@ -136,13 +138,15 @@ const PageDescription = styled.p`
 const ResultListItem: React.FC<{
   readonly path: readonly WikipediaPageId[];
   readonly pagesById: Record<WikipediaPageId, WikipediaPage>;
-}> = ({path, pagesById}) => {
+  readonly details: Record<WikipediaPageId, WikipediaPageDetails>;
+}> = ({path, pagesById, details}) => {
   const color = d3.scaleOrdinal(d3.schemeCategory10);
 
   const pagesContent = path.map((pageId, i) => {
     const page = pagesById[pageId];
     if (!page) return null;
-    const {description, title, url, thumbnailUrl} = page;
+    const {title, url} = page;
+    const {description, thumbnailUrl} = {...page, ...details[pageId]};
 
     const descriptionContent = description ? (
       <PageDescription>{description}</PageDescription>
@@ -153,7 +157,16 @@ const ResultListItem: React.FC<{
 
     return (
       <PageWrapper key={i} href={url} $highlightColor={highlightColor.toString()} target="_blank">
-        <PageImage src={thumbnailUrl || defaultPageThumbnail} />
+        <PageImage
+          alt=""
+          loading="lazy"
+          src={thumbnailUrl || defaultPageThumbnail}
+          onError={(event) => {
+            if (thumbnailUrl && event.currentTarget.getAttribute('src') === thumbnailUrl) {
+              event.currentTarget.src = defaultPageThumbnail;
+            }
+          }}
+        />
         <PageInnerWrapper>
           <PageTitle>{title}</PageTitle>
           {descriptionContent}
@@ -163,6 +176,68 @@ const ResultListItem: React.FC<{
   });
 
   return <ResultsListItemWrapper>{pagesContent}</ResultsListItemWrapper>;
+};
+
+const ResultCards: React.FC<{
+  readonly paths: readonly WikipediaPageId[][];
+  readonly pagesById: Record<WikipediaPageId, WikipediaPage>;
+}> = ({paths, pagesById}) => {
+  const [details, setDetails] = useState<Record<WikipediaPageId, WikipediaPageDetails>>({});
+  const [failed, setFailed] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
+  const completedBatches = useRef(0);
+
+  useEffect(() => () => activeRequest.current?.abort(), []);
+
+  useEffect(() => {
+    if (failed || (activeRequest.current && !activeRequest.current.signal.aborted)) return;
+    if (completedBatches.current >= MAX_DETAIL_BATCHES) return;
+    const ids = Array.from(new Set(paths.flat()))
+      .filter((id) => !Object.prototype.hasOwnProperty.call(details, id))
+      .slice(0, 50);
+    if (!ids.length) return;
+
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    void fetchPageDetails(ids, controller.signal)
+      .then((pages) => {
+        if (controller.signal.aborted) return;
+        activeRequest.current = null;
+        if (pages === null) {
+          completedBatches.current = MAX_DETAIL_BATCHES;
+          return;
+        }
+        completedBatches.current += 1;
+        // Remember absent fields too so a deleted page gets queried just once.
+        setDetails((previous) => ({
+          ...previous,
+          ...Object.fromEntries(ids.map((id) => [id, pages[id] ?? {}])),
+        }));
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        activeRequest.current = null;
+        setFailed(true);
+      });
+  }, [paths, details, failed]);
+
+  return (
+    <>
+      {failed && (
+        <>
+          <ResultsListSubHeader role="status">
+            Some page details are unavailable.
+          </ResultsListSubHeader>
+          <LoadMoreButton onClick={() => setFailed(false)}>Retry page details</LoadMoreButton>
+        </>
+      )}
+      <ResultsListWrapper>
+        {paths.map((path, i) => (
+          <ResultListItem key={i} path={path} pagesById={pagesById} details={details} />
+        ))}
+      </ResultsListWrapper>
+    </>
+  );
 };
 
 export const ResultsList: React.FC<{
@@ -190,11 +265,7 @@ export const ResultsList: React.FC<{
         {paths.length !== 1 ? 's' : ''}
       </ResultsListSubHeader>
       <LazyLoadWrapper fallback={null}>
-        <ResultsListWrapper>
-          {resultsListItems.map((path, i) => (
-            <ResultListItem key={i} path={path} pagesById={pagesById} />
-          ))}
-        </ResultsListWrapper>
+        <ResultCards paths={resultsListItems} pagesById={pagesById} />
       </LazyLoadWrapper>
       {hasMorePaths && (
         <LoadMoreButton onClick={handleLoadMore}>

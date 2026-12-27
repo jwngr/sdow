@@ -1,9 +1,11 @@
 export type WikipediaPageId = string;
 
-export interface WikipediaPage {
-  readonly id: WikipediaPageId;
+export interface WikipediaPage extends WikipediaPageDetails {
   readonly title: string;
   readonly url: string;
+}
+
+export interface WikipediaPageDetails {
   readonly description?: string;
   readonly thumbnailUrl?: string;
 }
