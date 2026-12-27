@@ -264,7 +264,7 @@ export const ResultsGraph: React.FC<{
     if (!graphSvgRef.current) return;
 
     const pathsLength = paths[0].length;
-    const targetPageId = pagesById[paths[0][pathsLength - 1]].id;
+    const targetPageId = paths[0][pathsLength - 1];
 
     const {nodesData, linksData} = getGraphData();
 

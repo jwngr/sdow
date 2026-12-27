@@ -74,44 +74,6 @@ class PipelineTest(unittest.TestCase):
                 pack_binary(binary_work)
             self.assertEqual((binary_work/'graph.bin').read_bytes(), (text_work/'graph.bin').read_bytes())
 
-    def test_remote_batches_share_a_session_only_within_one_search(self):
-        from sdow.helpers import fetch_wikipedia_pages_info
-        database = mock.Mock(wikipedia_base='https://simple.wikipedia.org')
-        ids = [str(i) for i in range(1, 52)]
-        timings = {}
-        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('requests.Session') as factory:
-            session = factory.return_value.__enter__.return_value
-            response = session.get.return_value
-            response.json.side_effect = [
-                {'query': {'pages': {i: {'title': i, 'fullurl': '/' + i} for i in batch}}}
-                for batch in (ids[:50], ids[50:], ids[:1])
-            ]
-            pages = fetch_wikipedia_pages_info(ids, database, timings)
-            self.assertEqual(len(pages), 51)
-            self.assertEqual(timings['wikipedia_batches'], 2)
-            factory.assert_called_once_with()
-            factory.return_value.__exit__.assert_called_once()
-            self.assertEqual(session.get.call_count, 2)
-            self.assertEqual(session.get.call_args.args[0], 'https://simple.wikipedia.org/w/api.php')
-            self.assertEqual(session.get.call_args.kwargs['params']['pageids'], '51')
-            fetch_wikipedia_pages_info(ids[:1], database)
-            self.assertEqual(factory.call_count, 2)
-
-    def test_remote_details_failure_falls_back_for_remaining_batches(self):
-        from sdow.helpers import fetch_wikipedia_pages_info
-        import requests
-        database = mock.Mock()
-        database.fetch_page_titles.side_effect = lambda values: {value: f'Local {value}' for value in values}
-        response = mock.Mock()
-        response.json.return_value = {'query': {'pages': {str(i): {'title': f'Remote {i}', 'fullurl': f'https://example.org/{i}'} for i in range(1, 51)}}}
-        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('sdow.helpers.requests.Session.get', side_effect=[response, requests.Timeout('private-request-url')]), mock.patch('sdow.helpers.logging.warning') as warning:
-            pages = fetch_wikipedia_pages_info([str(i) for i in range(1, 53)], database)
-        self.assertEqual(warning.call_args.args[0]['reason'], 'timeout')
-        self.assertNotIn('private-request-url', str(warning.call_args))
-        self.assertEqual(len(pages), 52)
-        self.assertEqual(pages[1]['title'], 'Remote 1')
-        self.assertEqual(pages[52]['title'], 'Local 52')
-
     def test_packed_graph_rejects_truncation_and_bad_offsets(self):
         from sdow.packed_graph import PackedGraph
         with tempfile.TemporaryDirectory() as tmp:
@@ -316,7 +278,7 @@ class PipelineTest(unittest.TestCase):
                     self.assertNotIn('other-private', str(event))
                     self.assertNotIn('source_id', event)
                     self.assertNotIn('target_id', event)
-                    with mock.patch.object(server.logging, 'info') as timing_log, mock.patch.object(server, 'fetch_wikipedia_pages_info', return_value={'1': {}, '2': {}, '5': {}}):
+                    with mock.patch.object(server.logging, 'info') as timing_log:
                         measured = client.post('/paths', json={'source': 'A', 'target': "O'Brien"})
                     timing = timing_log.call_args.args[0]
                     self.assertEqual(measured.status_code, 200)
@@ -324,7 +286,7 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(timing['outcome'], 'success')
                     self.assertEqual(timing['path_count'], 1)
                     self.assertEqual(timing['page_count'], 3)
-                    for key in ('total_ms', 'title_lookup_ms', 'worker_queue_ms', 'graph_search_ms', 'wikipedia_details_ms'):
+                    for key in ('total_ms', 'title_lookup_ms', 'worker_queue_ms', 'graph_search_ms', 'page_titles_ms'):
                         self.assertGreaterEqual(timing[key], 0)
                     self.assertNotIn("O'Brien", str(timing))
                     with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), (2, 'B', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as timing_log, mock.patch('flask_compress.flask_compress._compress_data', side_effect=RuntimeError('compression failed')), mock.patch.dict(server.app.config, {'COMPRESS_MIN_SIZE': 0}):
@@ -349,7 +311,7 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(invalid.status_code, 400)
                     self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
                     self.assertNotIn('private-title', str(timing_log.call_args))
-                    with mock.patch.object(server, 'fetch_wikipedia_pages_info', return_value={'1': {}, '2': {}, '5': {}}):
+                    with mock.patch('sdow.helpers.requests.get', side_effect=AssertionError('network used')):
                         response = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                         def request(_):
                             return server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
@@ -365,11 +327,6 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(offline.json['paths'], [[1, 2, 5]])
                     self.assertEqual(offline.json['pages']['5']['title'], "O'Brien")
                     self.assertIn('%27', offline.json['pages']['5']['url'])
-                    import requests
-                    with mock.patch('requests.Session.get', side_effect=requests.ConnectionError('offline')):
-                        fallback = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
-                    self.assertEqual(fallback.status_code, 200)
-                    self.assertEqual(fallback.json['pages']['5']['title'], "O'Brien")
                     server.database.rust_search.close()
                     server.database.sdow_conn.close()
                     server.database.searches_conn.close()

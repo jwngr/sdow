@@ -17,4 +17,6 @@ gcloud monitoring dashboards create --project=sdow-prod \
   --config-from-file=infra/gcp/observability/dashboard.json
 ```
 
+The paths-first API logs local result title lookup time as `page_titles_ms`. The existing Wikipedia details charts describe older builds that enriched results inside the search request.
+
 These are explicit operator-managed resources, independent of the VM Terraform module. Use `gcloud logging metrics update` or `gcloud monitoring dashboards update` to update an existing resource, and inspect the current remote definition before changing it. Avoid creating a second dashboard for routine updates.

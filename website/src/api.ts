@@ -3,6 +3,7 @@ import {
   ShortestPathsApiResponse,
   ShortestPathsErrorResponse,
   WikipediaPage,
+  WikipediaPageDetails,
   WikipediaPageId,
 } from './types';
 
@@ -43,4 +44,17 @@ export async function fetchShortestPaths({
     isSourceRedirected: data.isSourceRedirected,
     isTargetRedirected: data.isTargetRedirected,
   };
+}
+
+export async function fetchPageDetails(ids: readonly WikipediaPageId[], signal: AbortSignal) {
+  const response = await fetch(`${SDOW_API_URL}/details`, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ids: ids.map(Number)}),
+    signal,
+  });
+
+  if (!response.ok) throw new Error('Page details are unavailable.');
+  const data: {pages: Record<WikipediaPageId, WikipediaPageDetails>} = await response.json();
+  return data.pages;
 }
