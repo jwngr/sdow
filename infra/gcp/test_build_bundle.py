@@ -27,6 +27,7 @@ class BundleTest(unittest.TestCase):
             with tarfile.open(path) as archive:
                 names = set(archive.getnames())
                 self.assertIn('sdow/server.py', names)
+                self.assertIn('sdow/logging_utils.py', names)
                 self.assertIn('sdow/rust_search.py', names)
                 self.assertIn('requirements.lock', names)
                 self.assertEqual(archive.extractfile('requirements.lock').read(),

@@ -8,6 +8,8 @@ from urllib.parse import quote
 
 import requests
 
+from sdow.logging_utils import safe_error
+
 
 WIKIPEDIA_API_URL = 'https://en.wikipedia.org/w/api.php'
 
@@ -84,7 +86,11 @@ def fetch_wikipedia_pages_info(page_ids, database):
       if any(not isinstance(page, dict) or ('missing' not in page and ('title' not in page or 'fullurl' not in page)) for page in pages_result.values()):
         raise ValueError('Malformed MediaWiki API response')
     except (requests.RequestException, ValueError) as error:
-      logging.warning('Wikipedia page details unavailable; using local titles: %s', error)
+      reason = ('timeout' if isinstance(error, requests.Timeout) else
+                'connection_failed' if isinstance(error, requests.ConnectionError) else
+                'http_error' if isinstance(error, requests.HTTPError) else
+                'request_failed' if isinstance(error, requests.RequestException) else 'invalid_response')
+      logging.warning({'event': 'wikipedia_details_unavailable', 'reason': reason, **safe_error(error)})
       pages_info.update(local_pages_info(page_ids[batch_start:], database))
       return pages_info
 
