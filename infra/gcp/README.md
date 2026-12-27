@@ -1,4 +1,4 @@
-# GCP VM deployment
+# GCP deployment
 
 The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access.
 
@@ -52,3 +52,11 @@ Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `c
 The health check reports problems with the service, disk space, backup freshness and certificate. It writes fixed failure codes to the `sdow-health` Cloud Logging log; the HTTPS health signal continues to work if logging fails. Python application logs go to Cloud Logging without HTTP request metadata. Gunicorn output is available through `journalctl -u sdow-trial.service` and can include request URLs; keep it private. See the [storage guide](../../docs/storage.md) for application log details.
 
 The VM installs Python dependencies from the hash-verified `requirements.lock`. Regenerate it with Python 3.13 and `pip-compile --generate-hashes --strip-extras --output-file infra/gcp/requirements.lock requirements.txt` when direct requirements change, and test the lock on Linux before deploying.
+
+## Frontend previews
+
+Same-repository PRs build the frontend without cloud credentials, then deploy a preview to Firebase Hosting in `sdow-staging` using the `sdow-hosting-preview` service account. Previews call the production search API. Hosting Admin lets this account manage staging Hosting sites, but grants no production access.
+
+The `staging-preview/` Terraform root manages the preview identity and trust. Its state is in `sdow-staging-tfstate` under `hosting-preview`; the bucket is private, versioned, and protected by seven-day soft delete. The staging project needs the Firebase Hosting, IAM, IAM Credentials, Security Token Service, Cloud Resource Manager, and Service Usage APIs.
+
+The provider trusts a specific commit of the reusable deployment workflow. To update it, review and retain the new commit under a durable tag, temporarily allow both commit references in Terraform, and apply the reviewed staging plan. Update the caller to pin the new commit, verify a preview, then remove the old reference. Never trust a mutable tag or branch. Keep the workflow's Hosting headers and rewrites aligned with `firebase.json`.
