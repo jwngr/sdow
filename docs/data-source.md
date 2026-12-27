@@ -23,17 +23,21 @@ Search history is private and stored separately in `searches.sqlite`. The `searc
 
 Use **`latest/`** for the current English Wikipedia graph. Use **`archive/YYYYMMDD/`** to reproduce an older result. Both are public [Requester Pays](https://cloud.google.com/storage/docs/requester-pays) downloads. Sign in to the Google Cloud CLI and replace `YOUR_PROJECT` with a billing-enabled project where you can use services. **Your project pays for downloads.**
 
-| Download | Storage | Example compressed size | Estimated US internet download |
-| --- | --- | ---: | ---: |
-| Latest packed graph and metadata (2026-12-01) | Standard | 4.58 GB (4.27 GiB) | $0.51 |
-| Archived SQLite export (2018-02-01) | Coldline | 3.21 GB (2.99 GiB) | $0.42 |
-| Archived SQLite export (2023-12-20) | Coldline | 4.07 GB (3.80 GiB) | $0.53 |
-
-These USD examples assume $0.12/GiB for internet transfer from Iowa to a US destination, plus $0.02/GiB for Coldline retrieval. They exclude small request fees, discounts, free allowances and taxes. Destination, file size and [Google Cloud Storage rates](https://cloud.google.com/storage/pricing) affect your bill. Coldline files are available immediately.
+Estimated US download costs use [Google Cloud Storage rates](https://cloud.google.com/storage/pricing) of $0.12/GiB for internet transfer from Iowa, plus $0.02/GiB for Coldline retrieval. They exclude request fees, discounts, free allowances and taxes. Copy a `gs://` URL into the Google Cloud CLI or click it to open Google Cloud Console.
 
 ### Latest
 
-Download into a new directory. The December 2026 release includes `graph.bin.gz` (3.89 GB), `metadata.sqlite.gz` (0.69 GB), `manifest.json` and `SHA256SUMS`.
+The **December 1, 2026** packed release uses Standard storage. Download all four files together.
+
+| Item | Download URL | File size | Estimated US download cost |
+| --- | --- | ---: | ---: |
+| Wikipedia link graph | [gs://sdow-prod-datasets/latest/graph.bin.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/graph.bin.gz) | 3.89 GB | $0.44 |
+| Article titles and redirects | [gs://sdow-prod-datasets/latest/metadata.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/metadata.sqlite.gz) | 0.69 GB | $0.08 |
+| Dataset manifest and source information | [gs://sdow-prod-datasets/latest/manifest.json](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/manifest.json) | &lt;0.01 GB | &lt;$0.01 |
+| SHA-256 checksums for verifying downloads | [gs://sdow-prod-datasets/latest/SHA256SUMS](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/SHA256SUMS) | &lt;0.01 GB | &lt;$0.01 |
+| **Total** | | **4.58 GB** | **$0.51** |
+
+The total uses unrounded file sizes, so rounded costs may differ by a cent.
 
 ```sh
 mkdir dataset && cd dataset
@@ -44,13 +48,59 @@ shasum -a 256 -c SHA256SUMS
 
 Keep the graph and metadata together. Check the dump date in `manifest.json`. The December 2026 checksums cover only the two data files, so also compare `graph_sha256` in its manifest with the graph hash in `SHA256SUMS`. New releases checksum the manifest too. A publication replaces files one at a time. If any file is missing or a checksum fails, retry the whole download in a fresh directory before [running the graph](building-wikipedia-graph.md).
 
-### Archive
+### All releases
 
-Each superseded packed release moves to `archive/YYYYMMDD/` under its original dump date. For a packed release, substitute that prefix for `latest/` above and use the same checksum procedure.
+Each new packed release replaces `latest/`. Previous packed releases move to `archive/YYYYMMDD/` and use the same checksum procedure. The 37 historical SQLite exports use the [older schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
+
+<details>
+<summary>Browse all 38 releases, newest first</summary>
+
+| Dump date | Download URL | Compressed size | Estimated US download cost |
+| --- | --- | ---: | ---: |
+| December 1, 2026 ([latest](#latest)) | [gs://sdow-prod-datasets/latest/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/latest/) | 4.58 GB | $0.51 |
+| December 20, 2023 | [gs://sdow-prod-datasets/archive/20231220/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20231220/sdow.sqlite.gz) | 4.07 GB | $0.53 |
+| January 1, 2021 | [gs://sdow-prod-datasets/archive/20210101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20210101/sdow.sqlite.gz) | 3.92 GB | $0.51 |
+| December 1, 2020 | [gs://sdow-prod-datasets/archive/20201201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20201201/sdow.sqlite.gz) | 3.89 GB | $0.51 |
+| November 1, 2020 | [gs://sdow-prod-datasets/archive/20201101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20201101/sdow.sqlite.gz) | 3.87 GB | $0.50 |
+| October 1, 2020 | [gs://sdow-prod-datasets/archive/20201001/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20201001/sdow.sqlite.gz) | 3.85 GB | $0.50 |
+| September 1, 2020 | [gs://sdow-prod-datasets/archive/20200901/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200901/sdow.sqlite.gz) | 3.83 GB | $0.50 |
+| August 1, 2020 | [gs://sdow-prod-datasets/archive/20200801/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200801/sdow.sqlite.gz) | 3.81 GB | $0.50 |
+| July 1, 2020 | [gs://sdow-prod-datasets/archive/20200701/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200701/sdow.sqlite.gz) | 3.78 GB | $0.49 |
+| June 1, 2020 | [gs://sdow-prod-datasets/archive/20200601/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200601/sdow.sqlite.gz) | 3.76 GB | $0.49 |
+| May 1, 2020 | [gs://sdow-prod-datasets/archive/20200501/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200501/sdow.sqlite.gz) | 3.72 GB | $0.49 |
+| April 1, 2020 | [gs://sdow-prod-datasets/archive/20200401/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200401/sdow.sqlite.gz) | 3.69 GB | $0.48 |
+| March 1, 2020 | [gs://sdow-prod-datasets/archive/20200301/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200301/sdow.sqlite.gz) | 3.66 GB | $0.48 |
+| February 1, 2020 | [gs://sdow-prod-datasets/archive/20200201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200201/sdow.sqlite.gz) | 3.65 GB | $0.48 |
+| January 1, 2020 | [gs://sdow-prod-datasets/archive/20200101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20200101/sdow.sqlite.gz) | 3.63 GB | $0.47 |
+| December 1, 2019 | [gs://sdow-prod-datasets/archive/20191201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20191201/sdow.sqlite.gz) | 3.61 GB | $0.47 |
+| November 1, 2019 | [gs://sdow-prod-datasets/archive/20191101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20191101/sdow.sqlite.gz) | 3.59 GB | $0.47 |
+| October 1, 2019 | [gs://sdow-prod-datasets/archive/20191001/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20191001/sdow.sqlite.gz) | 3.57 GB | $0.47 |
+| September 1, 2019 | [gs://sdow-prod-datasets/archive/20190901/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190901/sdow.sqlite.gz) | 3.55 GB | $0.46 |
+| August 1, 2019 | [gs://sdow-prod-datasets/archive/20190801/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190801/sdow.sqlite.gz) | 3.53 GB | $0.46 |
+| July 1, 2019 | [gs://sdow-prod-datasets/archive/20190701/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190701/sdow.sqlite.gz) | 3.50 GB | $0.46 |
+| June 1, 2019 | [gs://sdow-prod-datasets/archive/20190601/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190601/sdow.sqlite.gz) | 3.49 GB | $0.45 |
+| May 1, 2019 | [gs://sdow-prod-datasets/archive/20190501/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190501/sdow.sqlite.gz) | 3.47 GB | $0.45 |
+| April 1, 2019 | [gs://sdow-prod-datasets/archive/20190401/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190401/sdow.sqlite.gz) | 3.45 GB | $0.45 |
+| March 1, 2019 | [gs://sdow-prod-datasets/archive/20190301/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190301/sdow.sqlite.gz) | 3.48 GB | $0.45 |
+| February 1, 2019 | [gs://sdow-prod-datasets/archive/20190201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190201/sdow.sqlite.gz) | 3.47 GB | $0.45 |
+| January 1, 2019 | [gs://sdow-prod-datasets/archive/20190101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20190101/sdow.sqlite.gz) | 3.45 GB | $0.45 |
+| December 1, 2018 | [gs://sdow-prod-datasets/archive/20181201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20181201/sdow.sqlite.gz) | 3.42 GB | $0.45 |
+| November 1, 2018 | [gs://sdow-prod-datasets/archive/20181101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20181101/sdow.sqlite.gz) | 3.41 GB | $0.44 |
+| October 1, 2018 | [gs://sdow-prod-datasets/archive/20181001/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20181001/sdow.sqlite.gz) | 3.39 GB | $0.44 |
+| September 1, 2018 | [gs://sdow-prod-datasets/archive/20180901/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180901/sdow.sqlite.gz) | 3.37 GB | $0.44 |
+| August 1, 2018 | [gs://sdow-prod-datasets/archive/20180801/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180801/sdow.sqlite.gz) | 3.35 GB | $0.44 |
+| July 1, 2018 | [gs://sdow-prod-datasets/archive/20180701/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180701/sdow.sqlite.gz) | 3.33 GB | $0.43 |
+| June 1, 2018 | [gs://sdow-prod-datasets/archive/20180601/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180601/sdow.sqlite.gz) | 3.31 GB | $0.43 |
+| May 1, 2018 | [gs://sdow-prod-datasets/archive/20180501/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180501/sdow.sqlite.gz) | 3.29 GB | $0.43 |
+| April 1, 2018 | [gs://sdow-prod-datasets/archive/20180401/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180401/sdow.sqlite.gz) | 3.27 GB | $0.43 |
+| March 1, 2018 | [gs://sdow-prod-datasets/archive/20180301/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180301/sdow.sqlite.gz) | 3.23 GB | $0.42 |
+| February 1, 2018 | [gs://sdow-prod-datasets/archive/20180201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20180201/sdow.sqlite.gz) | 3.21 GB | $0.42 |
+
+</details>
 
 ## Historical SDOW SQLite downloads
 
-The 37 earlier exports cover the first of every month from **2018-02-01 through 2021-01-01**, plus **2023-12-20**. These use the older SQLite schema below. Some directories also contain a build report (`output.txt`). For example, to download the last SQLite export and check its integrity, run the following in a new directory.
+To download the December 20, 2023 export and check its integrity, run the following in a new directory. For another date, substitute its URL from [all releases](#all-releases). Some archive directories also contain a build report (`output.txt`).
 
 ```sh
 gcloud storage cp --billing-project=YOUR_PROJECT gs://sdow-prod-datasets/archive/20231220/sdow.sqlite.gz .

@@ -71,16 +71,33 @@ class PublishDatasetTest(unittest.TestCase):
             publisher.publish(self.root, 'example', 'billing')
             self.assertEqual(list(contents), ['latest/SHA256SUMS'])
 
-    def test_refuses_legacy_layout_and_fine_grained_access(self):
+    def test_refuses_fine_grained_access(self):
         bucket = mock.Mock()
         bucket.iam_configuration.uniform_bucket_level_access_enabled = False
         with self.assertRaisesRegex(ValueError, 'uniform'):
             publisher.rotate(bucket, '20261201', {})
-        bucket.iam_configuration.uniform_bucket_level_access_enabled = True
-        bucket.list_blobs.return_value = [mock.Mock()]
-        with self.assertRaisesRegex(ValueError, 'migration'):
-            publisher.rotate(bucket, '20261201', {})
         bucket.delete_blob.assert_not_called()
+
+    def test_archive_rewrite_is_conditional_and_reusable(self):
+        bucket = mock.Mock()
+        source = mock.Mock(size=100, crc32c='checksum', generation=123)
+        key = 'archive/20261201/graph.bin.gz'
+        archived = mock.Mock(size=100, crc32c='checksum', storage_class='COLDLINE')
+        archived.name = key
+        bucket.get_blob.side_effect = [None, archived, archived, archived]
+        dest = bucket.blob.return_value
+        dest.rewrite.side_effect = [('continue', 50, 100), (None, 100, 100)]
+
+        publisher.copy_once(bucket, source, key, 'COLDLINE')
+        publisher.copy_once(bucket, source, key, 'COLDLINE')
+        bucket.blob.assert_called_once_with(key)
+        self.assertEqual(dest.storage_class, 'COLDLINE')
+        self.assertEqual(dest.rewrite.call_args_list, [
+            mock.call(source, token=token, if_generation_match=0, if_source_generation_match=123)
+            for token in (None, 'continue')])
+        archived.crc32c = 'changed'
+        with self.assertRaisesRegex(ValueError, 'conflicting'):
+            publisher.copy_once(bucket, source, key, 'COLDLINE')
 
     def test_archive_before_removing_marker(self):
         bucket = mock.Mock()

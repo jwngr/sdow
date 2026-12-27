@@ -88,8 +88,6 @@ def rotate(bucket, date, files):
     bucket.reload()
     if not bucket.iam_configuration.uniform_bucket_level_access_enabled:
         raise ValueError('Expected uniform bucket-level access')
-    if inventory(bucket, 'dumps/'):
-        raise ValueError('Complete the legacy dataset migration first')
     current = inventory(bucket, 'latest/')
     if current.keys() - {'latest/' + name for name in PACKED}:
         raise ValueError('Unexpected files under latest/')
