@@ -119,23 +119,27 @@ def ok_endpoint():
 
 
 @app.before_request
-def start_search_timing():
+def start_request_timing():
   if request.endpoint == 'shortest_paths_route' and request.method == 'POST':
-    g.search_started = time.monotonic()
-    g.search_timing = {'event': 'search_timing', **versions}
+    g.request_started = time.monotonic()
+    g.request_timing = {'event': 'search_timing', **versions}
+  elif request.endpoint == 'page_details_route' and request.method == 'POST':
+    g.request_started = time.monotonic()
+    g.request_timing = {'event': 'wikipedia_details_timing', 'wikipedia_batches': 0, **versions}
 
 
 @app.after_request
-def log_search_timing(response):
-  timing = getattr(g, 'search_timing', None)
-  if timing is not None:
-    timing['total_ms'] = round((time.monotonic() - g.search_started) * 1000, 3)
-    timing['status_code'] = response.status_code
-    if response.status_code >= 400:
-      timing['outcome'] = 'error'
-    else:
-      timing.setdefault('outcome', 'success')
-    logging.info(timing)
+def log_request_timing(response):
+  timing = getattr(g, 'request_timing', None)
+  if timing is None:
+    return response
+  timing['total_ms'] = round((time.monotonic() - g.request_started) * 1000, 3)
+  timing['status_code'] = response.status_code
+  if response.status_code >= 400:
+    timing['outcome'] = 'error'
+  else:
+    timing.setdefault('outcome', 'success')
+  logging.info(timing)
   return response
 
 
@@ -212,11 +216,11 @@ def shortest_paths_route():
       raise InvalidRequest(
           'End page "{0}" does not exist. Please try another search.'.format(target))
   finally:
-    g.search_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
+    g.request_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
 
   # Compute the shortest paths.
-  paths = database.compute_shortest_paths(source_page_id, target_page_id, timings=g.search_timing)
-  g.search_timing['path_count'] = len(paths)
+  paths = database.compute_shortest_paths(source_page_id, target_page_id, timings=g.request_timing)
+  g.request_timing['path_count'] = len(paths)
 
   response = {
       'sourcePageTitle': source_page_title,
@@ -230,18 +234,18 @@ def shortest_paths_route():
     logging.info({'event': 'no_path_found', 'duration_ms': round((time.time() - start_time) * 1000),
                   'source_redirected': is_source_redirected, 'target_redirected': is_target_redirected,
                   **versions})
-    g.search_timing['outcome'] = 'no_path'
-    g.search_timing['page_count'] = 0
+    g.request_timing['outcome'] = 'no_path'
+    g.request_timing['page_count'] = 0
     response['paths'] = []
     response['pages'] = []
   # Paths found
   else:
     page_ids = list(dict.fromkeys(page_id for path in paths for page_id in path))
-    g.search_timing['page_count'] = len(page_ids)
+    g.request_timing['page_count'] = len(page_ids)
     response['paths'] = paths
     titles_started = time.monotonic()
     response['pages'] = local_pages_info(page_ids, database)
-    g.search_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
+    g.request_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
 
   try:
     database.insert_result({
@@ -264,4 +268,6 @@ def page_details_route():
   if (not isinstance(ids, list) or not 1 <= len(ids) <= WIKIPEDIA_BATCH_SIZE
       or any(type(page_id) is not int or not 0 < page_id < 2**32 for page_id in ids)):
     raise InvalidRequest(f'Request must contain 1 to {WIKIPEDIA_BATCH_SIZE} positive integer page IDs.')
-  return jsonify({'pages': fetch_wikipedia_details(list(dict.fromkeys(ids)), database)})
+  ids = list(dict.fromkeys(ids))
+  g.request_timing['page_count'] = len(ids)
+  return jsonify({'pages': fetch_wikipedia_details(ids, database, g.request_timing)})

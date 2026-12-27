@@ -39,7 +39,7 @@ def local_pages_info(page_ids, database):
   return pages
 
 
-def fetch_wikipedia_details(page_ids, database):
+def fetch_wikipedia_details(page_ids, database, timing):
   """Return optional card fields for one batch."""
   global _wikipedia_next_start, _wikipedia_paused_until
 
@@ -54,6 +54,7 @@ def fetch_wikipedia_details(page_ids, database):
     sleep(max(0, _wikipedia_next_start - now))
     started = monotonic()
     _wikipedia_next_start = started + 0.35
+    timing['wikipedia_batches'] = 1
     try:
       return _fetch_wikipedia_details(page_ids, database.wikipedia_base)
     except (requests.RequestException, ValueError) as error:
@@ -69,6 +70,7 @@ def fetch_wikipedia_details(page_ids, database):
       raise InvalidRequest('Page details are temporarily unavailable.', status_code=503) from None
     finally:
       finished = monotonic()
+      timing['wikipedia_details_ms'] = round((finished - started) * 1000, 3)
       if finished - started > 1:
         _wikipedia_paused_until = max(_wikipedia_paused_until, finished + 5)
   finally:
@@ -86,6 +88,8 @@ def _fetch_wikipedia_details(page_ids, wikipedia_base):
       'pilimit': WIKIPEDIA_BATCH_SIZE,
       'wbptterms': 'description',
   }
+  # Wikimedia requires an identifying User-Agent with a reachable contact.
+  # https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
   headers = {
       'User-Agent': 'Six Degrees of Wikipedia/1.0 (https://www.sixdegreesofwikipedia.com/; wenger.jacob@gmail.com)',
   }

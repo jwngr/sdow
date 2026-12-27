@@ -90,8 +90,13 @@ class SearchLimitsTest(unittest.TestCase):
     @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '1'})
     @mock.patch('sdow.helpers.requests.get')
     def test_details_offline(self, get):
-        response = self.client.post('/details', json={'ids': [1]})
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/details', json={'ids': [1]})
         self.assertEqual(response.json, {'pages': {}})
+        timing = logs.records[-1].msg
+        self.assertEqual(timing['event'], 'wikipedia_details_timing')
+        self.assertEqual(timing['wikipedia_batches'], 0)
+        self.assertNotIn('wikipedia_details_ms', timing)
         get.assert_not_called()
         self.database.insert_result.assert_not_called()
 
@@ -106,12 +111,20 @@ class SearchLimitsTest(unittest.TestCase):
             '2': {'missing': ''},
             '4': {'terms': {'description': ['unrequested']}},
         }}}
-        response = self.client.post('/details', json={'ids': [1, 1, 2, 3]})
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/details', json={'ids': [1, 1, 2, 3]})
         self.assertEqual(response.status_code, 200)
+        timing = logs.records[-1].msg
+        self.assertEqual(timing['wikipedia_batches'], 1)
+        self.assertGreaterEqual(timing['wikipedia_details_ms'], 0)
+        self.assertEqual(timing['page_count'], 3)
         self.assertEqual(response.json, {'pages': {'1': {
             'description': 'Description', 'thumbnailUrl': 'https://thumb.wikimedia.org/example.jpg',
         }}})
         self.assertEqual(get.call_args.kwargs['params']['pageids'], '1|2|3')
+        user_agent = get.call_args.kwargs['headers']['User-Agent']
+        self.assertTrue(user_agent.startswith('Six Degrees of Wikipedia/'))
+        self.assertIn('@', user_agent)
         self.assertFalse(get.call_args.kwargs['allow_redirects'])
         self.assertEqual(get.call_args.kwargs['timeout'].total, 10)
         self.database.insert_result.assert_not_called()
@@ -131,7 +144,13 @@ class SearchLimitsTest(unittest.TestCase):
         response.status_code = 429
         response.headers['Retry-After'] = '120'
         get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
-        self.assertEqual(self.client.post('/details', json={'ids': [1]}).status_code, 503)
-        self.assertGreater(helpers._wikipedia_paused_until - helpers.monotonic(), 100)
-        self.assertEqual(self.client.post('/details', json={'ids': [2]}).status_code, 503)
+        with self.assertLogs(level='INFO') as logs:
+            self.assertEqual(self.client.post('/details', json={'ids': [1]}).status_code, 503)
+            self.assertGreater(helpers._wikipedia_paused_until - helpers.monotonic(), 100)
+            self.assertEqual(self.client.post('/details', json={'ids': [2]}).status_code, 503)
+        timings = [record.msg for record in logs.records
+                   if record.msg['event'] == 'wikipedia_details_timing']
+        self.assertEqual([timing['wikipedia_batches'] for timing in timings], [1, 0])
+        self.assertIn('wikipedia_details_ms', timings[0])
+        self.assertNotIn('wikipedia_details_ms', timings[1])
         get.assert_called_once()

@@ -1,6 +1,6 @@
 {
-  "description": "Distribution of SDOW search wikipedia_details_ms in milliseconds",
-  "filter": "logName=\"projects/sdow-prod/logs/python\" AND jsonPayload.event=\"search_timing\" AND jsonPayload.wikipedia_details_ms:*",
+  "description": "Distribution of SDOW Wikipedia batch time in milliseconds",
+  "filter": "logName=\"projects/sdow-prod/logs/python\" AND jsonPayload.event=\"wikipedia_details_timing\" AND jsonPayload.wikipedia_details_ms:*",
   "metricDescriptor": {
     "metricKind": "DELTA",
     "valueType": "DISTRIBUTION",
