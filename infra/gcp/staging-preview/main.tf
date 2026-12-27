@@ -19,7 +19,7 @@ locals {
   project_number = "897093656770"
   repository_id  = "27011227"
   owner_id       = "4149793"
-  workflow_ref   = "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@e5e34dd2a6f1533a78e27ca953ed41c0a2808f3b"
+  workflow_ref   = "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@20a36ed3cd98f5ce8d4763ec971993791b165e71"
 }
 
 resource "google_service_account" "preview" {

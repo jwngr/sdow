@@ -80,4 +80,4 @@ jobs:
           channelId: pr-${{ github.event.pull_request.number }}
           entryPoint: ${{ runner.temp }}/sdow-preview
           firebaseToolsVersion: 15.11.0
-          expires: 7d
+          expires: 2d
