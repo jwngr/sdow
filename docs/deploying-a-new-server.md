@@ -4,6 +4,8 @@ Prepare and verify a candidate before moving production traffic. The [GCP deploy
 
 ## Prepare the candidate
 
+Check the private [backend release record](deploying-backend-code.md) before preparing a candidate. Include the intended compatible application in the candidate bundle or reapply it before promotion. Verify the running version after reboot. A bootstrap pin can predate the active release.
+
 Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
 
 ```hcl
