@@ -1,0 +1,129 @@
+"""Stage a trusted, checksum-pinned backend bundle without touching the running service."""
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+
+if __package__:
+    from .download_artifacts import download, MIN_FREE_BYTES
+else:
+    from download_artifacts import download, MIN_FREE_BYTES
+
+ROOT = Path('/opt/sdow')
+LOCK = Path('/run/sdow-bootstrap.lock')
+
+
+@contextmanager
+def exclusive():
+    # Share the bootstrap lock so a boot and a manual deployment cannot overlap.
+    with LOCK.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        previous = os.umask(0o022)
+        try:
+            yield
+        finally:
+            os.umask(previous)
+
+
+def checksum(value):
+    if not re.fullmatch('[0-9a-f]{64}', value):
+        raise ValueError('Expected a SHA-256 digest')
+    return value
+
+
+def fetch(uri, digest, destination):
+    if not re.fullmatch(r'gs://[a-z0-9._-]+/(?:[a-zA-Z0-9_-]+/)+app\.tar\.gz', uri):
+        raise ValueError('Expected a Cloud Storage app bundle')
+    bucket, key = uri[5:].split('/', 1)
+    url = f'https://storage.googleapis.com/download/storage/v1/b/{bucket}/o/'
+    url += urllib.parse.quote(key, safe='') + '?alt=media'
+    request = urllib.request.Request(
+        'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+        headers={'Metadata-Flavor': 'Google'})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        token = json.load(response)['access_token']
+    download(url, destination, checksum(digest), token)
+
+
+def unpack(bundle, directory):
+    # Bootstrap-only helpers and SQL never become part of an app release.
+    with tarfile.open(bundle, 'r:gz') as archive:
+        total = 0
+        for member in archive:
+            name = member.name
+            total += member.size
+            if not member.isfile() or total > 16 * 1024**2:
+                raise ValueError('Invalid application archive')
+            if re.fullmatch(r'deploy/[a-z_-]+\.(sh|py|conf)|createSearchesTable\.sql', name):
+                continue
+            if not re.fullmatch(r'sdow/[a-z_]+\.py|requirements\.lock|rust_search\.rs', name):
+                raise ValueError('Unexpected application file')
+            target = directory / name
+            target.parent.mkdir(exist_ok=True)
+            with archive.extractfile(member) as source, target.open('xb') as out:
+                shutil.copyfileobj(source, out)
+
+
+def build(directory):
+    def run(*args):
+        subprocess.run(args, cwd=directory, check=True, timeout=300)
+
+    run('python3', '-m', 'venv', 'venv')
+    run('venv/bin/pip', '--disable-pip-version-check', 'install', '--no-cache-dir',
+        '--require-hashes', '--only-binary=:all:', '-r', 'requirements.lock')
+    run('rustc', '--edition=2021', '-O', 'rust_search.rs', '-o', 'rust-search')
+    run('venv/bin/python', '-I', '-c', 'import flask, gunicorn, google.cloud.logging')
+    run('python3', '-I', '-m', 'compileall', '-q', 'sdow')
+
+
+def installed(digest):
+    directory = ROOT / 'releases' / checksum(digest)
+    manifest = json.loads((directory / 'release.json').read_text())
+    if manifest['sha256'] != digest:
+        raise ValueError('Mismatched release')
+    validate(directory)
+    return directory
+
+
+def validate(directory):
+    if (not (directory / 'sdow/server.py').is_file()
+            or not all(os.access(directory / p, os.X_OK) for p in ('venv/bin/gunicorn', 'rust-search'))):
+        raise ValueError('Incomplete application release')
+
+
+def prepare(uri, digest):
+    """Caller holds exclusive() through preparation and any subsequent activation."""
+    directory = ROOT / 'releases' / checksum(digest)
+    marker = directory / 'release.json'
+    if marker.exists():
+        return installed(digest)
+    if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES + 1024**3:
+        raise OSError('Insufficient space for release and reserve')
+    directory.parent.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+        bundle = Path(temp) / 'app.tar.gz'
+        fetch(uri, digest, bundle)
+        # Virtualenv scripts embed absolute paths. Build in place and publish the
+        # completion marker last. Only an interrupted, unpublished build is retried.
+        pending = directory / '.building'
+        if directory.exists():
+            if directory.is_symlink() or not pending.is_file():
+                raise ValueError('Refusing to replace an unknown release directory')
+            shutil.rmtree(directory)
+        directory.mkdir()
+        pending.write_text(json.dumps({'uri': uri, 'sha256': digest}))
+        unpack(bundle, directory)
+        build(directory)
+        if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
+            raise OSError('Release would consume disk reserve')
+        validate(directory)
+        pending.replace(marker)
+    return installed(digest)
