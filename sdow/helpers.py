@@ -30,7 +30,7 @@ def local_pages_info(page_ids, database):
   return pages
 
 
-def fetch_wikipedia_pages_info(page_ids, database):
+def fetch_wikipedia_pages_info(page_ids, database, timings=None):
   """Fetched page information such as title, URL, and image thumbnail URL for the provided page IDs.
 
   Args:
@@ -76,6 +76,8 @@ def fetch_wikipedia_pages_info(page_ids, database):
     try:
       base = getattr(database, 'wikipedia_base', None)
       api_url = base + '/w/api.php' if isinstance(base, str) else WIKIPEDIA_API_URL
+      if timings is not None:
+        timings['wikipedia_batches'] = timings.get('wikipedia_batches', 0) + 1
       req = requests.get(api_url, params=query_params, headers=headers, timeout=(5, 15))
       req.raise_for_status()
       payload = req.json()

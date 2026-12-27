@@ -220,7 +220,7 @@ class Database(object):
         cache.popitem(last=False)
     return titles
 
-  def compute_shortest_paths(self, source_page_id, target_page_id):
+  def compute_shortest_paths(self, source_page_id, target_page_id, timings=None):
     """Returns a list of page IDs indicating the shortest path between the source and target pages.
 
     Note: the provided page IDs must correspond to non-redirect pages, but that check is not made
@@ -240,7 +240,7 @@ class Database(object):
     helpers.validate_page_id(source_page_id)
     helpers.validate_page_id(target_page_id)
 
-    return self.rust_search.search(source_page_id, target_page_id)
+    return self.rust_search.search(source_page_id, target_page_id, timings=timings)
 
   @synchronized_history
   def insert_result(self, search):

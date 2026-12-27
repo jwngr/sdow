@@ -41,6 +41,20 @@ class SupervisorTests(unittest.TestCase):
         self.assertIsNone(worker.poll())
         self.assertEqual(p.processes, {worker})
 
+    def test_records_queue_and_worker_time_on_success_and_timeout(self):
+        self.script('time.sleep(.05);print("[[1,2]]",flush=True)')
+        p = self.pool(timeout=2)
+        timing = {}
+        self.assertEqual(p.search(1, 2, timings=timing), [[1, 2]])
+        self.assertGreaterEqual(timing['worker_queue_ms'], 0)
+        self.assertGreaterEqual(timing['graph_search_ms'], 40)
+        p.timeout = .01
+        failed = {}
+        with self.assertRaises(RustSearchError):
+            p.search(1, 2, timings=failed)
+        self.assertGreaterEqual(failed['worker_queue_ms'], 0)
+        self.assertGreaterEqual(failed['graph_search_ms'], 0)
+
     def test_deadline_and_recovery(self):
         self.script('time.sleep(2)')
         p = self.pool(timeout=2)
