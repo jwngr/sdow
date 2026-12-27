@@ -5,13 +5,13 @@ terraform {
     bucket = "sdow-prod-tfstate-1e99c77d"
     # Keep the promoted deployment's existing prefix. Use init -reconfigure
     # so the previous deployment's state stays separate.
-    prefix = "candidates/sdow-prod-api-20261227-02"
+    prefix = "candidates/sdow-prod-api-20261227-03"
   }
 }
 
 locals {
   project_id    = "sdow-prod"
-  deployment_id = "20261227-02"
+  deployment_id = "20261227-03"
   vm_name       = "sdow-prod-api-${local.deployment_id}"
   vm_account    = "${local.vm_name}@${local.project_id}.iam.gserviceaccount.com"
 }
@@ -64,14 +64,10 @@ module "sdow" {
   service_account_id  = local.vm_name
   instance_names      = [local.vm_name]
   ssh_public_key      = var.ssh_public_key
-  app_sha256          = "161e89c451c81bc03e5b3b08d3050a8466c0f6859ab6ed64c4eb0a6607a07f32"
+  app_sha256          = "58bf29a7ec028427e88d2ce612aab070bbe9e8fe1fe55db087fb5a96959fc11f"
   graph_sha256        = "80676e27c15684d52cdb173654b2c15d8cb29780046f2bb759cc99c7c98cbffd"
   metadata_sha256     = "fa0baff29ebe2cab1d881ce284710d3000ad6169befa9aabc23dee2c9d300cb9"
   public_network_tags = []
-
-  # Preserve the serving VM's bootstrap digest until a candidate with the
-  # matching nginx search limits is promoted. Remove this pin at promotion.
-  gunicorn_threads = 2
 }
 
 # Lower priority numbers win. Only IAP SSH and public web traffic can pass

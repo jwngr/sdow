@@ -81,7 +81,7 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
 
 In a separate PR, point `infra/gcp/production/` at the promoted deployment's existing backend bucket and prefix. Preserve its resource addresses, bootstrap settings, backup bucket and effective firewall rules. Update the [storage inventory](storage.md). Keep private keys, SSH inputs, state and plans outside Git.
 
-Follow the [production plan checks](../infra/gcp/README.md#review-production-configuration) with `init -reconfigure`. Confirm the state lists the serving VM and the plan shows zero changes. Leave the previous deployment's state and disk intact for rollback. No state migration or apply is needed.
+Follow the [production plan checks](../infra/gcp/README.md#review-production-configuration) with `init -reconfigure`. Confirm the state lists the serving VM and the plan shows zero changes. If the plan only updates the saved instance IP to the verified reserved IP, review and apply a refresh-only plan, then rerun the normal plan. Leave the previous deployment's state and disk intact for rollback.
 
 ## Rollback and cleanup
 
