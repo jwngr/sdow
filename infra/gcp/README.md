@@ -26,7 +26,7 @@ For compatible API code changes, follow the [in-place backend release guide](../
 
 ## Search capacity
 
-On new candidates, nginx accepts up to 4 KiB per `POST /paths`, matching Flask. It keeps the per-IP rate of one search per second with a burst of two, and admits at most two simultaneous searches across clients. A browser's `OPTIONS /paths` preflight uses neither limit. Counting it as a search would delay the following JSON POST by about one second.
+The current nginx configuration accepts up to 4 KiB per `POST /paths`, matching Flask. It keeps the per-IP rate of one search per second with a burst of two, and admits at most two simultaneous searches across clients. A browser's `OPTIONS /paths` preflight uses neither limit. Counting it as a search would delay the following JSON POST by about one second.
 
 Rejections return JSON with CORS headers. HTTP 413 means the body was too large, 429 means the client exceeded its rate, and 503 means the search slots are busy. Flask can also return its own 503 for worker limits.
 
@@ -62,7 +62,7 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 
 The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's backup timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
 
-For replacement cutover, use the candidate's private uniform-access backup bucket as the shared transfer bucket. Set `cutover_bucket`, `cutover_acl_mode = "uniform"`, and `cutover_read_access = true` on both VM modules; grants are limited to `cutovers/` objects. The [replacement procedure](../../docs/deploying-a-new-server.md) explains this workflow and the fine-grained bucket alternative. These settings affect temporary IAM grants without changing either VM's backup configuration.
+For replacement cutover, use the candidate's private uniform-access backup bucket as the shared transfer bucket. Set `cutover_bucket`, `cutover_acl_mode = "uniform"`, and `cutover_read_access = true` on both VM modules; temporary object read/create grants are limited to `cutovers/`, while the modules also grant bucket object listing and metadata access. The [replacement procedure](../../docs/deploying-a-new-server.md) explains this workflow and the fine-grained bucket alternative. These settings affect temporary IAM grants without changing either VM's backup configuration.
 
 The health check reports problems with the service, disk space, backup freshness and certificate. It writes fixed failure codes to the `sdow-health` Cloud Logging log; the HTTPS health signal continues to work if logging fails. Python application logs go to Cloud Logging without HTTP request metadata. Gunicorn output is available through `journalctl -u sdow-trial.service` and can include request URLs; keep it private. See the [storage guide](../../docs/storage.md) for application log details.
 
