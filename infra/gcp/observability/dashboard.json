@@ -4,6 +4,132 @@
     "columns": 2,
     "widgets": [
       {
+        "title": "Search stages: p50 (stacked)",
+        "xyChart": {
+          "dataSets": [
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_title_lookup_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_50"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Title lookup \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_worker_queue_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_50"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Worker queue \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_graph_search_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_50"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Graph search \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_50"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Wikipedia details \u00b7 ${resource.labels.instance_id}"
+            }
+          ],
+          "yAxis": {
+            "label": "Milliseconds",
+            "scale": "LINEAR"
+          }
+        }
+      },
+      {
+        "title": "Search stages: p95 (stacked)",
+        "xyChart": {
+          "dataSets": [
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_title_lookup_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_95"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Title lookup \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_worker_queue_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_95"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Worker queue \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_graph_search_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_95"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Graph search \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_95"
+                  }
+                }
+              },
+              "plotType": "STACKED_AREA",
+              "legendTemplate": "Wikipedia details \u00b7 ${resource.labels.instance_id}"
+            }
+          ],
+          "yAxis": {
+            "label": "Milliseconds",
+            "scale": "LINEAR"
+          }
+        }
+      },
+      {
         "title": "Title Lookup (ms)",
         "xyChart": {
           "dataSets": [
@@ -197,7 +323,7 @@
         "title": "How to read this dashboard",
         "text": {
           "format": "MARKDOWN",
-          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total includes response compression and ends before response transmission. Graph includes worker IPC, processing, and any worker startup or cleanup; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits."
+          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total includes response compression and ends before response transmission. Graph includes worker IPC, processing, and any worker startup or cleanup; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits. The stacked charts show each stage\u2019s independently calculated percentile; their sum is not the percentile of total search duration."
         }
       }
     ]
