@@ -11,10 +11,10 @@ import {Logo} from './common/Logo';
 import {Loading} from './Loading';
 import {NavLinks} from './NavLinks';
 import {PageInput} from './PageInput';
-import {Results} from './Results';
 import {SwapInputValuesButton} from './SwapInputValuesButton';
 
 interface ShortestPathsState {
+  readonly Results: typeof import('./Results').Results;
   readonly paths: readonly WikipediaPageId[][];
   readonly pagesById: Record<WikipediaPageId, WikipediaPage>;
   readonly sourcePageTitle: string;
@@ -23,6 +23,12 @@ interface ShortestPathsState {
   readonly isTargetRedirected: boolean;
   readonly durationInSeconds: string;
 }
+
+// Share the module request across searches without loading it before the first search.
+let resultsModule: Promise<typeof import('./Results')> | undefined;
+const loadResults = () => (resultsModule ??= import('./Results'));
+
+class ResultsLoadError extends Error {}
 
 ReactModal.setAppElement('#root');
 
@@ -169,24 +175,35 @@ export const Home: React.FC = () => {
       searchParams.set('target', actualTargetPageTitle);
       navigate({search: searchParams.toString()});
 
-      const response = await fetchShortestPaths({
-        sourcePageTitle: actualSourcePageTitle,
-        targetPageTitle: actualTargetPageTitle,
-      });
+      const [{response, durationInSeconds}, {Results}] = await Promise.all([
+        fetchShortestPaths({
+          sourcePageTitle: actualSourcePageTitle,
+          targetPageTitle: actualTargetPageTitle,
+        }).then((response) => ({
+          response,
+          durationInSeconds: ((Date.now() - startTimeInMilliseconds) / 1000).toFixed(2),
+        })),
+        loadResults().catch(() => {
+          throw new ResultsLoadError();
+        }),
+      ]);
 
       setShortestPathsState({
+        Results,
         paths: response.paths,
         pagesById: response.pagesById,
         sourcePageTitle: response.sourcePageTitle,
         targetPageTitle: response.targetPageTitle,
         isSourceRedirected: response.isSourceRedirected,
         isTargetRedirected: response.isTargetRedirected,
-        durationInSeconds: ((Date.now() - startTimeInMilliseconds) / 1000).toFixed(2),
+        durationInSeconds,
       });
 
       navigate({search: searchParams.toString()});
     } catch (error: unknown) {
-      if ((error as Error).message === 'Network Error') {
+      if (error instanceof ResultsLoadError) {
+        setErrorMessage('Could not load the results. Please reload the page and try again.');
+      } else if ((error as Error).message === 'Network Error') {
         // This can happen when the server is down, the Flask app is not running, or when the
         // FLASK_DEBUG environment variable is set to 1 and there is a 5xx server error (see
         // https://github.com/corydolphin/flask-cors/issues/67 for details).
@@ -299,7 +316,7 @@ export const Home: React.FC = () => {
       ) : isFetchingResults ? (
         <Loading />
       ) : shortestPathsState ? (
-        <Results
+        <shortestPathsState.Results
           paths={shortestPathsState.paths}
           pagesById={shortestPathsState.pagesById}
           sourcePageTitle={shortestPathsState.sourcePageTitle}
