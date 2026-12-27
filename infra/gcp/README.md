@@ -30,7 +30,9 @@ On new candidates, nginx accepts up to 4 KiB per `POST /paths`, matching Flask. 
 
 Rejections return JSON with CORS headers. HTTP 413 means the body was too large, 429 means the client exceeded its rate, and 503 means the search slots are busy. Flask can also return its own 503 for worker limits.
 
-Gunicorn runs one process with three threads so `/ok` and browser preflights can still run under search load. The nginx cap counts requests at the proxy, including body upload and response delivery. It does not cover direct loopback calls or work continuing after a proxy timeout.
+`POST /paths` returns paths, titles and URLs from local data. The browser can request descriptions and thumbnails separately with `POST /details` and up to 50 numeric page IDs. nginx gives details their own 4 KiB body limit, per-IP rate of three requests per second with a burst of two, and one concurrent POST across clients. Both routes exempt preflights. Excess detail requests are rejected immediately.
+
+Gunicorn runs one process with four threads. With two searches and one detail request active, a thread is still available for `/ok` or a preflight. The nginx caps include body upload and response delivery. They apply to the proxy and can release a slot if an upstream request outlasts the proxy timeout.
 
 Roll out the nginx configuration and thread count together using a [new candidate](../../docs/deploying-a-new-server.md) with a newly built bootstrap bundle. An application release alone leaves both host settings unchanged. The production root pins the serving VM's original thread count to preserve its startup script. Remove that pin when reconciling production with the promoted candidate.
 

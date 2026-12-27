@@ -17,8 +17,8 @@ variables {
 run "initial" {
   command = apply
   assert {
-    condition     = strcontains(local.startup, "--workers 1 --worker-class gthread --threads 3 ")
-    error_message = "New candidates need a spare thread beyond the nginx search limit."
+    condition     = strcontains(local.startup, "--workers 1 --worker-class gthread --threads 4 ")
+    error_message = "New candidates need a spare thread for health checks during searches and detail requests."
   }
 }
 

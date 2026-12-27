@@ -14,7 +14,7 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from sdow.database import Database
 from sdow.rust_search import RustSearchError
-from sdow.helpers import InvalidRequest, fetch_wikipedia_pages_info
+from sdow.helpers import InvalidRequest, WIKIPEDIA_BATCH_SIZE, fetch_wikipedia_details, local_pages_info
 from sdow.logging_utils import RemoveRequestMetadata, deployment_versions, safe_error
 
 
@@ -144,7 +144,7 @@ CORS(app)
 Compress(app)
 
 
-def _search_titles():
+def _request_json():
   limit = app.config['MAX_CONTENT_LENGTH']
   if not request.content_length:
     # A capped stream can end at a valid JSON prefix. Read past the boundary
@@ -153,9 +153,13 @@ def _search_titles():
   if len(request.get_data()) > limit:
     raise RequestEntityTooLarge()
   try:
-    body = request.get_json(silent=True)
+    return request.get_json(silent=True)
   except RecursionError:
     raise InvalidRequest('Request JSON is nested too deeply.') from None
+
+
+def _search_titles():
+  body = _request_json()
 
   def title(field):
     value = body.get(field) if isinstance(body, dict) else None
@@ -232,20 +236,12 @@ def shortest_paths_route():
     response['pages'] = []
   # Paths found
   else:
-    # Get a list of all IDs.
-    page_ids_set = set()
-    for path in paths:
-      for page_id in path:
-        page_ids_set.add(str(page_id))
-
-    g.search_timing['page_count'] = len(page_ids_set)
+    page_ids = list(dict.fromkeys(page_id for path in paths for page_id in path))
+    g.search_timing['page_count'] = len(page_ids)
     response['paths'] = paths
-    details_started = time.monotonic()
-    try:
-      response['pages'] = fetch_wikipedia_pages_info(list(page_ids_set), database, timings=g.search_timing)
-    finally:
-      g.search_timing['wikipedia_details_ms'] = round((time.monotonic() - details_started) * 1000, 3)
-
+    titles_started = time.monotonic()
+    response['pages'] = local_pages_info(page_ids, database)
+    g.search_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
 
   try:
     database.insert_result({
@@ -259,3 +255,13 @@ def shortest_paths_route():
     logging.error({'event': 'history_write_failed', **safe_error(e)})
 
   return jsonify(response)
+
+
+@app.post('/details')
+def page_details_route():
+  body = _request_json()
+  ids = body.get('ids') if isinstance(body, dict) else None
+  if (not isinstance(ids, list) or not 1 <= len(ids) <= WIKIPEDIA_BATCH_SIZE
+      or any(type(page_id) is not int or not 0 < page_id < 2**32 for page_id in ids)):
+    raise InvalidRequest(f'Request must contain 1 to {WIKIPEDIA_BATCH_SIZE} positive integer page IDs.')
+  return jsonify({'pages': fetch_wikipedia_details(list(dict.fromkeys(ids)), database)})

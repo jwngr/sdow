@@ -57,12 +57,17 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn('client_max_body_size 4k;', paths)
         self.assertIn('limit_conn sdow_active 2;', paths)
         self.assertIn('limit_conn_status 503;', paths)
+        details = conf.split('location = /details {', 1)[1].split('}', 1)[0]
+        self.assertIn('client_max_body_size 4k;', details)
+        self.assertIn('limit_req zone=sdow_details burst=2 nodelay;', details)
+        self.assertIn('limit_conn sdow_details_active 1;', details)
+        self.assertIn('proxy_ignore_client_abort on;', details)
         self.assertNotIn('limit_req ', health)
         self.assertNotIn('limit_conn ', health)
 
     @unittest.skipUnless(supports_http2_directive() and shutil.which('openssl'), 'nginx 1.25.1+ and openssl are required')
-    def test_nginx_limits_search_requests_but_not_health(self):
-        active = threading.Barrier(3, timeout=5)
+    def test_nginx_limits_search_and_details_but_not_health(self):
+        active = threading.Barrier(4, timeout=5)
         release = threading.Event()
         received = []
 
@@ -93,13 +98,30 @@ class DeploymentTest(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
+        # Model the Gunicorn thread pool with the actual candidate default.
+        variables = (GCP / 'variables.tf').read_text()
+        worker_threads = int(re.search(r'variable "gunicorn_threads" \{.*?default\s*=\s*(\d+)',
+                                       variables, re.S).group(1))
+        workers = concurrent.futures.ThreadPoolExecutor(max_workers=worker_threads)
+        self.addCleanup(workers.shutdown)
+
+        class BoundedServer(http.server.HTTPServer):
+            def process_request(self, request, client_address):
+                workers.submit(self.serve_request, request, client_address)
+
+            def serve_request(self, request, client_address):
+                try:
+                    self.finish_request(request, client_address)
+                finally:
+                    self.shutdown_request(request)
+
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             cert, key = root / 'cert.pem', root / 'key.pem'
             subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
                             '-keyout', str(key), '-out', str(cert), '-days', '1',
                             '-subj', '/CN=localhost'], check=True, capture_output=True)
-            backend = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+            backend = BoundedServer(('127.0.0.1', 0), Handler)
             thread = threading.Thread(target=backend.serve_forever, daemon=True)
             thread.start()
             self.addCleanup(backend.server_close)
@@ -152,9 +174,9 @@ class DeploymentTest(unittest.TestCase):
                     if method == 'OPTIONS':
                         headers['Access-Control-Request-Method'] = 'POST'
                         headers['Access-Control-Request-Headers'] = 'content-type'
-                    elif path == '/paths':
+                    elif path in ('/paths', '/details'):
                         headers['Content-Type'] = 'application/json'
-                    conn.request(method or ('POST' if path == '/paths' else 'GET'), path, body, headers)
+                    conn.request(method or ('GET' if path == '/ok' else 'POST'), path, body, headers)
                     response = conn.getresponse()
                     data = response.read()
                     self.assertEqual(response.getheader('X-Content-Type-Options'), 'nosniff')
@@ -202,18 +224,32 @@ class DeploymentTest(unittest.TestCase):
             search_body = b'{"source":"A","target":"B"}'
             self.assertEqual(request('/paths', search_body, 'browser', expected_limit='PASSED'), 200)
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-                held = [pool.submit(request, '/paths', b'hold', client) for client in ('a', 'b')]
+            detail_body = b'{"ids":[1]}'
+            self.assertEqual(request('/details', b'x' * 4097, 'details-large'), 413)
+            self.assertEqual(request('/details', client='details-browser', method='OPTIONS'), 200)
+            for _ in range(3):
+                self.assertEqual(request('/details', detail_body, 'details-browser', expected_limit='PASSED'), 200)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                held = [
+                    pool.submit(request, path, b'hold', client)
+                    for path, client in [('/paths', 'a'), ('/paths', 'b'), ('/details', 'c')]
+                ]
                 try:
                     active.wait()
-                    self.assertEqual(request('/paths', b'overflow', 'c'), 503)
-                    self.assertNotIn(b'overflow', received)
+                    self.assertEqual(request('/paths', b'extra-search', 'd'), 503)
+                    self.assertEqual(request('/details', b'extra-details', 'e'), 503)
+                    self.assertNotIn(b'extra-search', received)
+                    self.assertNotIn(b'extra-details', received)
                     self.assertEqual(request('/ok'), 200)
-                    self.assertEqual(request('/paths', method='OPTIONS'), 200)
+                    for path in ('/paths', '/details'):
+                        self.assertEqual(request(path, method='OPTIONS'), 200)
+                    self.assertTrue(all(not task.done() for task in held))
                 finally:
                     release.set()
-                self.assertEqual([task.result() for task in held], [200, 200])
+                self.assertEqual([task.result() for task in held], [200, 200, 200])
             self.assertEqual(request('/paths', b'recovered', 'd'), 200)
+            self.assertEqual(request('/details', detail_body, 'e'), 200)
 
             barrier = threading.Barrier(8)
 
@@ -223,6 +259,16 @@ class DeploymentTest(unittest.TestCase):
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 outcomes = list(pool.map(lambda _: search(), range(8)))
+            self.assertIn(429, outcomes)
+            self.assertIn(200, outcomes)
+            detail_barrier = threading.Barrier(8)
+
+            def details():
+                detail_barrier.wait(timeout=5)
+                return request('/details', detail_body, 'details-burst')
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                outcomes = list(pool.map(lambda _: details(), range(8)))
             self.assertIn(429, outcomes)
             self.assertIn(200, outcomes)
             self.assertEqual(request('/ok'), 200)

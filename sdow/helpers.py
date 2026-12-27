@@ -4,27 +4,23 @@ Helper classes and methods.
 
 import logging
 import os
-from time import monotonic
+from threading import Lock
+from time import monotonic, sleep
 from urllib.parse import quote
 
 import requests
-from urllib3.util import Timeout
+from urllib3.exceptions import InvalidHeader
+from urllib3.util import Retry, Timeout
 
 from sdow.logging_utils import safe_error
 
 
-WIKIPEDIA_API_URL = 'https://en.wikipedia.org/w/api.php'
-# Match the MediaWiki page query limit so each request covers a full batch.
 WIKIPEDIA_BATCH_SIZE = 50
-# Size this just above the largest batch counts in successful searches.
-# Fast responses could otherwise let a large result generate excessive traffic.
-MAX_WIKIPEDIA_BATCHES = 40
-# Allow for the slow end of observed enrichment times, but leave room for
-# graph search and response delivery within the proxy timeout.
-WIKIPEDIA_BUDGET_SECONDS = 10
-# Fall back early when we cannot connect so a stalled handshake doesn't
-# consume the time reserved for fetching details.
-WIKIPEDIA_CONNECT_TIMEOUT_SECONDS = 5
+# Gunicorn runs one process. Keep at most one thread busy with Wikipedia and
+# space requests below Wikimedia's limit for identified unauthenticated clients.
+_wikipedia_slot = Lock()
+_wikipedia_next_start = 0
+_wikipedia_paused_until = 0
 
 
 def local_pages_info(page_ids, database):
@@ -43,112 +39,82 @@ def local_pages_info(page_ids, database):
   return pages
 
 
-def fetch_wikipedia_pages_info(page_ids, database, timings=None):
-  """Fetch page details, reusing one connection for sequential batches."""
+def fetch_wikipedia_details(page_ids, database):
+  """Return optional card fields for one batch."""
+  global _wikipedia_next_start, _wikipedia_paused_until
+
   if os.environ.get('SDOW_OFFLINE') == '1':
-    return local_pages_info(page_ids, database)
-
-  # Keep cookies and connection state local to this search. Gunicorn can
-  # run searches for different users and wikis on concurrent threads.
-  with requests.Session() as session:
-    return _fetch_remote_pages(page_ids, database, timings, session)
-
-
-def _fetch_remote_pages(page_ids, database, timings, session):
-  pages_info = {}
-  deadline = monotonic() + WIKIPEDIA_BUDGET_SECONDS
-  for index, batch_start in enumerate(range(0, len(page_ids), WIKIPEDIA_BATCH_SIZE)):
-    remaining = deadline - monotonic()
-    if index >= MAX_WIKIPEDIA_BATCHES or remaining <= 0:
-      if timings is not None:
-        timings['wikipedia_limit'] = 'batch_count' if index >= MAX_WIKIPEDIA_BATCHES else 'time'
-      pages_info.update(local_pages_info(page_ids[batch_start:], database))
-      break
-
-    batch = page_ids[batch_start:batch_start + WIKIPEDIA_BATCH_SIZE]
-    query_params = {
-        'action': 'query',
-        'format': 'json',
-        'pageids': '|'.join(batch),
-        'prop': 'info|pageimages|pageterms',
-        'inprop': 'url|displaytitle',
-        'piprop': 'thumbnail',
-        'pithumbsize': 160,
-        'pilimit': WIKIPEDIA_BATCH_SIZE,
-        'wbptterms': 'description',
-    }
-
-    # Identify this client as per Wikipedia API guidelines.
-    # https://www.mediawiki.org/wiki/API:Main_page#Identifying_your_client
-    headers = {
-        'User-Agent': 'Six Degrees of Wikipedia/1.0 (https://www.sixdegreesofwikipedia.com/; wenger.jacob@gmail.com)',
-    }
-
+    return {}
+  if not _wikipedia_slot.acquire(blocking=False):
+    raise InvalidRequest('Page details are busy.', status_code=503)
+  try:
+    now = monotonic()
+    if now < _wikipedia_paused_until:
+      raise InvalidRequest('Page details are temporarily unavailable.', status_code=503)
+    sleep(max(0, _wikipedia_next_start - now))
+    started = monotonic()
+    _wikipedia_next_start = started + 0.35
     try:
-      base = getattr(database, 'wikipedia_base', None)
-      api_url = base + '/w/api.php' if isinstance(base, str) else WIKIPEDIA_API_URL
-      if timings is not None:
-        timings['wikipedia_batches'] = index + 1
-      # Share the remaining time across connect and read. Socket timeouts
-      # bound inactivity, so check elapsed time again before each batch.
-      timeout = Timeout(total=remaining, connect=WIKIPEDIA_CONNECT_TIMEOUT_SECONDS)
-      req = session.get(api_url, params=query_params, headers=headers, allow_redirects=False, timeout=timeout)
-      req.raise_for_status()
-      payload = req.json()
-      query = payload.get('query') if isinstance(payload, dict) else None
-      pages_result = query.get('pages') if isinstance(query, dict) else None
-      if not isinstance(pages_result, dict):
-        raise ValueError('Empty MediaWiki API response')
-      if any(not isinstance(page, dict) or ('missing' not in page and ('title' not in page or 'fullurl' not in page)) for page in pages_result.values()):
-        raise ValueError('Malformed MediaWiki API response')
+      return _fetch_wikipedia_details(page_ids, database.wikipedia_base)
     except (requests.RequestException, ValueError) as error:
-      reason = ('timeout' if isinstance(error, requests.Timeout) else
-                'connection_failed' if isinstance(error, requests.ConnectionError) else
-                'http_error' if isinstance(error, requests.HTTPError) else
-                'request_failed' if isinstance(error, requests.RequestException) else 'invalid_response')
-      logging.warning({'event': 'wikipedia_details_unavailable', 'reason': reason, **safe_error(error)})
-      pages_info.update(local_pages_info(page_ids[batch_start:], database))
-      return pages_info
+      _wikipedia_paused_until = monotonic() + 5
+      if isinstance(error, requests.HTTPError) and error.response is not None:
+        try:
+          retry_after = Retry().get_retry_after(error.response)
+        except InvalidHeader:
+          retry_after = None
+        if retry_after:
+          _wikipedia_paused_until = max(_wikipedia_paused_until, monotonic() + retry_after)
+      logging.warning({'event': 'wikipedia_details_unavailable', **safe_error(error)})
+      raise InvalidRequest('Page details are temporarily unavailable.', status_code=503) from None
+    finally:
+      finished = monotonic()
+      if finished - started > 1:
+        _wikipedia_paused_until = max(_wikipedia_paused_until, finished + 5)
+  finally:
+    _wikipedia_slot.release()
 
-    requested = {int(value) for value in batch}
-    for page_id, page in pages_result.items():
-      try:
-        page_id = int(page_id)
-      except (TypeError, ValueError):
-        continue
-      if page_id not in requested:
-        continue
 
-      if 'missing' in page:
-        # If the page has been deleted since the current Wikipedia database dump, fetch the page
-        # title from the SDOW database and create the (albeit broken) URL.
-        page_title = database.fetch_page_title(page_id)
-        pages_info[page_id] = {
-            'id': page_id,
-            'title': page_title,
-            'url': (base if isinstance(base, str) else 'https://en.wikipedia.org') + '/wiki/' + quote(page_title.replace(' ', '_'), safe='/():')
-        }
-      else:
-        pages_info[page_id] = {
-            'title': page['title'],
-            'url': page['fullurl']
-        }
+def _fetch_wikipedia_details(page_ids, wikipedia_base):
+  params = {
+      'action': 'query',
+      'format': 'json',
+      'pageids': '|'.join(map(str, page_ids)),
+      'prop': 'pageimages|pageterms',
+      'piprop': 'thumbnail',
+      'pithumbsize': 160,
+      'pilimit': WIKIPEDIA_BATCH_SIZE,
+      'wbptterms': 'description',
+  }
+  headers = {
+      'User-Agent': 'Six Degrees of Wikipedia/1.0 (https://www.sixdegreesofwikipedia.com/; wenger.jacob@gmail.com)',
+  }
+  response = requests.get(wikipedia_base + '/w/api.php', params=params, headers=headers,
+                          allow_redirects=False, timeout=Timeout(total=10, connect=5))
+  response.raise_for_status()
+  payload = response.json()
+  query = payload.get('query') if isinstance(payload, dict) else None
+  pages = query.get('pages') if isinstance(query, dict) else None
+  if not isinstance(pages, dict):
+    raise ValueError('Invalid MediaWiki response')
 
-        thumbnail = page.get('thumbnail')
-        thumbnail_url = thumbnail.get('source') if isinstance(thumbnail, dict) else None
-        if thumbnail_url:
-          pages_info[page_id]['thumbnailUrl'] = thumbnail_url
-
-        terms = page.get('terms')
-        description = terms.get('description', []) if isinstance(terms, dict) else []
-        if isinstance(description, list) and description and isinstance(description[0], str) and description[0]:
-          pages_info[page_id]['description'] = description[0][0].upper() + description[0][1:]
-
-    missing = [page_id for page_id in batch if int(page_id) not in pages_info]
-    if missing:
-      pages_info.update(local_pages_info(missing, database))
-
-  return pages_info
+  details = {}
+  for page_id in page_ids:
+    page = pages.get(str(page_id))
+    if not isinstance(page, dict) or 'missing' in page:
+      continue
+    fields = {}
+    thumbnail = page.get('thumbnail')
+    thumbnail_url = thumbnail.get('source') if isinstance(thumbnail, dict) else None
+    if isinstance(thumbnail_url, str) and thumbnail_url.startswith(
+        ('https://upload.wikimedia.org/', 'https://thumb.wikimedia.org/')):
+      fields['thumbnailUrl'] = thumbnail_url
+    terms = page.get('terms')
+    description = terms.get('description') if isinstance(terms, dict) else None
+    if isinstance(description, list) and description and isinstance(description[0], str) and description[0]:
+      fields['description'] = description[0][0].upper() + description[0][1:]
+    details[page_id] = fields
+  return details
 
 
 def is_str(val):
