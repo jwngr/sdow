@@ -5,3 +5,4 @@ google-cloud-logging == 3.17.3
 gunicorn == 27.0.1
 protobuf == 7.37.1
 requests == 2.34.2
+urllib3 == 2.8.1

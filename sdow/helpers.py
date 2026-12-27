@@ -4,14 +4,27 @@ Helper classes and methods.
 
 import logging
 import os
+from time import monotonic
 from urllib.parse import quote
 
 import requests
+from urllib3.util import Timeout
 
 from sdow.logging_utils import safe_error
 
 
 WIKIPEDIA_API_URL = 'https://en.wikipedia.org/w/api.php'
+# Match the MediaWiki page query limit so each request covers a full batch.
+WIKIPEDIA_BATCH_SIZE = 50
+# Size this just above the largest batch counts in successful searches.
+# Fast responses could otherwise let a large result generate excessive traffic.
+MAX_WIKIPEDIA_BATCHES = 40
+# Allow for the slow end of observed enrichment times, but leave room for
+# graph search and response delivery within the proxy timeout.
+WIKIPEDIA_BUDGET_SECONDS = 10
+# Fall back early when we cannot connect so a stalled handshake doesn't
+# consume the time reserved for fetching details.
+WIKIPEDIA_CONNECT_TIMEOUT_SECONDS = 5
 
 
 def local_pages_info(page_ids, database):
@@ -43,25 +56,27 @@ def fetch_wikipedia_pages_info(page_ids, database, timings=None):
 
 def _fetch_remote_pages(page_ids, database, timings, session):
   pages_info = {}
-  current_page_ids_index = 0
-  while current_page_ids_index < len(page_ids):
-    # Query at most 50 pages per request (given WikiMedia API limits)
-    batch_start = current_page_ids_index
-    end_page_ids_index = min(current_page_ids_index + 50, len(page_ids))
+  deadline = monotonic() + WIKIPEDIA_BUDGET_SECONDS
+  for index, batch_start in enumerate(range(0, len(page_ids), WIKIPEDIA_BATCH_SIZE)):
+    remaining = deadline - monotonic()
+    if index >= MAX_WIKIPEDIA_BATCHES or remaining <= 0:
+      if timings is not None:
+        timings['wikipedia_limit'] = 'batch_count' if index >= MAX_WIKIPEDIA_BATCHES else 'time'
+      pages_info.update(local_pages_info(page_ids[batch_start:], database))
+      break
 
+    batch = page_ids[batch_start:batch_start + WIKIPEDIA_BATCH_SIZE]
     query_params = {
         'action': 'query',
         'format': 'json',
-        'pageids': '|'.join(page_ids[current_page_ids_index:end_page_ids_index]),
+        'pageids': '|'.join(batch),
         'prop': 'info|pageimages|pageterms',
         'inprop': 'url|displaytitle',
         'piprop': 'thumbnail',
         'pithumbsize': 160,
-        'pilimit': 50,
+        'pilimit': WIKIPEDIA_BATCH_SIZE,
         'wbptterms': 'description',
     }
-
-    current_page_ids_index = end_page_ids_index
 
     # Identify this client as per Wikipedia API guidelines.
     # https://www.mediawiki.org/wiki/API:Main_page#Identifying_your_client
@@ -73,8 +88,11 @@ def _fetch_remote_pages(page_ids, database, timings, session):
       base = getattr(database, 'wikipedia_base', None)
       api_url = base + '/w/api.php' if isinstance(base, str) else WIKIPEDIA_API_URL
       if timings is not None:
-        timings['wikipedia_batches'] = timings.get('wikipedia_batches', 0) + 1
-      req = session.get(api_url, params=query_params, headers=headers, timeout=(5, 15))
+        timings['wikipedia_batches'] = index + 1
+      # Share the remaining time across connect and read. Socket timeouts
+      # bound inactivity, so check elapsed time again before each batch.
+      timeout = Timeout(total=remaining, connect=WIKIPEDIA_CONNECT_TIMEOUT_SECONDS)
+      req = session.get(api_url, params=query_params, headers=headers, allow_redirects=False, timeout=timeout)
       req.raise_for_status()
       payload = req.json()
       query = payload.get('query') if isinstance(payload, dict) else None
@@ -92,7 +110,7 @@ def _fetch_remote_pages(page_ids, database, timings, session):
       pages_info.update(local_pages_info(page_ids[batch_start:], database))
       return pages_info
 
-    requested = {int(value) for value in page_ids[batch_start:end_page_ids_index]}
+    requested = {int(value) for value in batch}
     for page_id, page in pages_result.items():
       try:
         page_id = int(page_id)
@@ -126,7 +144,7 @@ def _fetch_remote_pages(page_ids, database, timings, session):
         if isinstance(description, list) and description and isinstance(description[0], str) and description[0]:
           pages_info[page_id]['description'] = description[0][0].upper() + description[0][1:]
 
-    missing = [page_id for page_id in page_ids[batch_start:end_page_ids_index] if int(page_id) not in pages_info]
+    missing = [page_id for page_id in batch if int(page_id) not in pages_info]
     if missing:
       pages_info.update(local_pages_info(missing, database))
 

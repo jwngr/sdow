@@ -10,7 +10,7 @@ import google.cloud.logging
 from flask_cors import CORS
 from flask_compress import Compress
 from flask import Flask, request, jsonify, g
-from werkzeug.exceptions import HTTPException
+from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 
 from sdow.database import Database
 from sdow.rust_search import RustSearchError
@@ -30,6 +30,13 @@ database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path)
 
 # Initialize the Flask app.
 app = Flask(__name__)
+
+# Leave room for fully escaped titles and JSON formatting while bounding the
+# data buffered and decoded before a search can be validated.
+app.config['MAX_CONTENT_LENGTH'] = 4 * 1024
+# Match MediaWiki's byte limit for article titles in the dump. A character
+# count would allow longer lookup keys for titles containing multibyte text.
+MAX_TITLE_BYTES = 255
 
 app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
 app.json.sort_keys = False
@@ -137,6 +144,35 @@ CORS(app)
 Compress(app)
 
 
+def _search_titles():
+  limit = app.config['MAX_CONTENT_LENGTH']
+  if not request.content_length:
+    # A capped stream can end at a valid JSON prefix. Read past the boundary
+    # to distinguish an exact fit from a truncated body.
+    request.max_content_length = limit + 1
+  if len(request.get_data()) > limit:
+    raise RequestEntityTooLarge()
+  try:
+    body = request.get_json(silent=True)
+  except RecursionError:
+    raise InvalidRequest('Request JSON is nested too deeply.') from None
+
+  def title(field):
+    value = body.get(field) if isinstance(body, dict) else None
+    value = value.strip() if isinstance(value, str) else ''
+    if not value:
+      raise InvalidRequest('Request must contain source and target page titles.')
+    try:
+      size = len(value.encode('utf-8'))
+    except UnicodeEncodeError:
+      raise InvalidRequest(f'Invalid Unicode in {field} title.') from None
+    if size > MAX_TITLE_BYTES:
+      raise InvalidRequest(f'The {field} title exceeds {MAX_TITLE_BYTES} UTF-8 bytes.')
+    return value
+
+  return title('source'), title('target')
+
+
 @app.route('/paths', methods=['POST'])
 def shortest_paths_route():
   """Endpoint which returns a list of shortest paths between two Wikipedia pages.
@@ -153,26 +189,24 @@ def shortest_paths_route():
       InvalidRequest: If either of the provided titles correspond to pages which do not exist.
   """
   start_time = time.time()
-  body = request.get_json(silent=True)
-  if not isinstance(body, dict) or not isinstance(body.get('source'), str) or not isinstance(body.get('target'), str):
-    raise InvalidRequest('Request must contain source and target page titles.')
+  source, target = _search_titles()
 
   # Look up the IDs for each page, including time spent on failed lookups.
   title_started = time.monotonic()
   try:
     try:
       (source_page_id, source_page_title,
-       is_source_redirected) = database.fetch_page(body['source'])
+       is_source_redirected) = database.fetch_page(source)
     except ValueError:
       raise InvalidRequest(
-          'Start page "{0}" does not exist. Please try another search.'.format(body['source']))
+          'Start page "{0}" does not exist. Please try another search.'.format(source))
 
     try:
       (target_page_id, target_page_title,
-       is_target_redirected) = database.fetch_page(body['target'])
+       is_target_redirected) = database.fetch_page(target)
     except ValueError:
       raise InvalidRequest(
-          'End page "{0}" does not exist. Please try another search.'.format(body['target']))
+          'End page "{0}" does not exist. Please try another search.'.format(target))
   finally:
     g.search_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
 
