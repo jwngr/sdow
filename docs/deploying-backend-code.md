@@ -4,7 +4,7 @@ Use this manual procedure only for reviewed, backward-compatible Python, locked 
 
 ## Prepare
 
-Use a trusted checkout of the deployment tooling, Python 3.11+, Git and an authenticated Google Cloud CLI. The operator needs existing IAP SSH access with passwordless sudo and permission to create objects in the private deployment bucket. The VM uses its existing bucket reader. Do not change Terraform inputs or project-wide SSH metadata.
+Use a trusted checkout of the deployment tooling, Python 3.11+, Git and an authenticated Google Cloud CLI. Install the storage client with `python3 -m pip install -r scripts/requirements-datasets.txt`. The operator needs existing IAP SSH access with passwordless sudo, read and create access to the private deployment bucket, and permission to replace and delete objects under `releases/`. Use one bucket per service, shared by its active and candidate VMs. The VM uses its existing bucket reader. Do not change Terraform inputs or project-wide SSH metadata.
 
 Keep a private JSON file outside the checkout. Substitute the reviewed project, zone, VM name, numeric instance ID (as a string), artifact bucket, SSH user, absolute paths to an existing private key and verified known-hosts file, and three lowercase SHA-256 values from the bootstrap configuration. Verify the SSH host key independently before pinning it. Use a small, known successful public search on this dataset. The example path contains synthetic page IDs. Probes intentionally insert history rows before and after activation. Never copy a user's query into this file.
 
@@ -21,6 +21,16 @@ Keep a private JSON file outside the checkout. Substitute the reviewed project, 
 
 Before changing a serving VM, verify that no cutover, bootstrap or other release is in progress. Check memory and free space. Run `sudo systemctl start sdow-backup.service` on the active history writer, then independently restore and check that backup. The deploy command checks for a successful upload marker within 24 hours. It cannot prove restorability. A disposable candidate must use its own isolated backup destination.
 
+## Record the serving release once
+
+Run `status` first. If `intended` is null, check the VM identity, running release and retained artifact against deployment records. Confirm this VM holds the reserved IP and has the matching promotion marker. Then run the following command on the operator machine.
+
+```sh
+python3 scripts/deploy_gcp_app.py publish --target /private/target.json
+```
+
+This verifies a search, history write, IP ownership and bundle checksum. It initializes private `releases/current.json` with the serving bundle URI and SHA-256. Initial publication has no previous entry. Keep older recovery artifacts separately. Only use `publish` again to reconcile a known, healthy installation after an interrupted operation.
+
 ## Release
 
 ```sh
@@ -32,9 +42,20 @@ python3 scripts/deploy_gcp_app.py deploy --target "$target" --revision HEAD
 
 Dry run resolves the local revision without contacting the cloud. Review the resolved commit before releasing. The command reads tracked bundle inputs from Git, checks the VM and uploads an immutable bundle and revision record under `apps/SHA256/`. It prepares the new environment while the old API serves. Allow for CPU and page-cache pressure on small machines. Activation restarts the service and briefly interrupts searches. Check HTTPS, expected release, search history, resource use and the health service afterward.
 
-For first adoption, deploy the original application unchanged using `--artifact 'gs://BUCKET/PREFIX/app.tar.gz#SHA256'` instead of `--revision`. Here the suffix is the expected application checksum. This is also how to reuse a retained bundle. Older bundles may still log the bootstrap checksum. Compare the running directory in `status` with the recorded active release.
+To reuse a retained bundle, use `--artifact 'gs://BUCKET/PREFIX/app.tar.gz#SHA256'` instead of `--revision`. Here the suffix is the expected application checksum. Older bundles may still log the bootstrap checksum. Compare the running directory in `status` with the recorded active release.
 
-Keep the adjacent `.active` receipt and original artifact URIs in private durable operator storage. Update the record after every change. A lost connection or local receipt failure can occur after activation. Check VM status before retrying. Retain the bootstrap, active and previous bundles and their revision records. A clean replacement starts with the Terraform bootstrap version. Reapply the intended compatible artifact and verify it before promotion.
+A successful deploy, rollback or return to bootstrap updates the shared record. It keeps the former active bundle as `previous` when the digest changes. Keep both referenced objects, their revision records and every required bootstrap set. The adjacent `.active` receipt describes only one VM. In `status`, compare `running` and `active` with `intended.active.sha256`. For `bootstrap`, use the target's `digests.app`. A replacement disk can have a different local `previous`.
+
+## Restore a candidate
+
+After bootstrap, check its dataset, TLS, backup and probe. Use the candidate's own target file and leave its promotion marker absent.
+
+```sh
+python3 scripts/deploy_gcp_app.py restore --target /private/candidate.json
+python3 scripts/deploy_gcp_app.py status --target /private/candidate.json
+```
+
+The tool selects the recorded bundle, installs it on the candidate, verifies search and history, and leaves the shared record unchanged. Reboot and verify again before pausing writers. Repeat if a deployment changes the record during preparation. Stop if the selected application is incompatible with the new dataset or host. Plan a coordinated migration for that case.
 
 ## Reclaim disk space manually
 
@@ -54,8 +75,20 @@ python3 scripts/deploy_gcp_app.py rollback --target "$target"
 python3 scripts/deploy_gcp_app.py bootstrap --target "$target"
 ```
 
-Choose one recovery operation based on status. A failed switch attempts to restore and verify the prior release automatically. Use `recover` for pending work after interruption or unverified rollback, `rollback` for the previous successful release, or `bootstrap` for the original installation. Preserve pending state until recovery succeeds. Never bypass a cutover pause.
+Check `status` before retrying. A failed activation normally restores and verifies the prior release automatically. Never bypass a cutover pause.
 
-If the tooling is unavailable, confirm that history is safe, no switch is running and no pause is in effect. Move only `/etc/systemd/system/sdow-trial.service.d/sdow-release.conf` to a private recovery directory. Run `sudo systemctl daemon-reload`, `sudo systemctl reset-failed sdow-trial.service` and `sudo systemctl restart sdow-trial.service`. Verify bootstrap health and a search. Preserve the override for investigation. If an activation is pending, leave the control record in place and investigate before proceeding. Otherwise, after verifying bootstrap, archive `/var/lib/sdow-control/application.json` alongside the override if present. Confirm `status` reports bootstrap as both active and running before resuming deployments. Never alter `/opt/sdow/.ready`, the dataset or history during recovery.
+| Situation | Action |
+| --- | --- |
+| Activation pending or automatic recovery failed | Run `recover`. Preserve pending state until it succeeds. |
+| The VM changed but publication failed | Run `reconcile` to reinstall the recorded active bundle, even if the unrecorded release is unhealthy. To keep a known healthy change, verify it and run `publish` on the serving VM. |
+| The unrecorded bundle is missing from storage | Restore the exact verified object at its original URI before publishing, or reconcile first and redeploy from a verified copy. |
+| Undo a recorded change | Run `rollback`. This selects the shared previous release, which a fresh disk may need to download and build. |
+| Return to the VM's original installation | Run `bootstrap` and verify the updated shared record. |
+
+Use the same `--target "$target"` argument for each command. Never publish from a candidate.
+
+Release and cutover operations share a generation-protected `releases/operation.lock`. It has no timeout. If interrupted, check both operator processes and remote work, including the VM bootstrap locks, and inspect the IP, pause markers and release state. Only after confirming the operation has ended, remove the exact observed lock generation with `gcloud storage rm --if-generation-match=GENERATION gs://BUCKET/releases/operation.lock`. Recheck status. Never delete the release record to clear a lock.
+
+If the tooling is unavailable, confirm that history is safe, no switch is running and no pause is in effect. Move only `/etc/systemd/system/sdow-trial.service.d/sdow-release.conf` to a private recovery directory. Run `sudo systemctl daemon-reload`, `sudo systemctl reset-failed sdow-trial.service` and `sudo systemctl restart sdow-trial.service`. Verify bootstrap health and a search. Preserve the override for investigation. If an activation is pending, leave the control record in place and investigate before proceeding. Otherwise, after verifying bootstrap, archive `/var/lib/sdow-control/application.json` alongside the override if present. Confirm `status` reports bootstrap as both active and running and reconcile the shared record before resuming deployments. Never alter `/opt/sdow/.ready`, the dataset or history during recovery.
 
 Before first adoption, run the [disposable VM rehearsal](rehearsing-backend-releases.md).

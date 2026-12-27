@@ -60,3 +60,42 @@ class CommandTest(unittest.TestCase):
         marker.write_text(json.dumps(dict(timestamp=1, generation='123')))
         with self.assertRaises(RuntimeError):
             command.check_backup()
+
+    def test_stale_marker_is_insufficient_to_publish(self):
+        self.metadata.side_effect = None
+        self.metadata.return_value = '192.0.2.2'
+        with mock.patch.object(command, 'SERVICE_IP') as marker:
+            marker.read_text.return_value = '192.0.2.1'
+            with self.assertRaisesRegex(ValueError, 'active service IP'):
+                command.serving_ip(None)
+            marker.read_text.return_value = '192.0.2.2'
+            with self.assertRaisesRegex(ValueError, 'active service IP'):
+                command.serving_ip('192.0.2.1')
+
+    def test_reconcile_unhealthy_unpublished_release_uses_rollback_path(self):
+        sha = 'b'*64
+        request = dict(action='reconcile', target=self.target, expected=sha, digest=sha,
+                       ip='192.0.2.1', uri='gs://example-apps/apps/release/app.tar.gz')
+        with mock.patch.object(command, 'inspect', return_value=dict(active='a'*64)), \
+                mock.patch.object(command, 'serving_ip') as serving, \
+                mock.patch.object(command.api, 'check_current'), \
+                mock.patch.object(command.app, 'prepare'), \
+                mock.patch.object(command.api, 'activate') as activate, \
+                mock.patch.object(command.api, 'state', return_value=dict(active=sha)):
+            command.run(request)
+        serving.assert_called_once_with(request['ip'])
+        activate.assert_called_once_with(sha, self.target['probe'], rollback=True)
+
+    def test_paused_cutover_requires_loaded_unit_and_recorded_override(self):
+        with mock.patch.object(command.api, 'CONTROL', self.config.parent), \
+                mock.patch.object(command.api, 'OVERRIDE', self.config.parent / 'override'), \
+                mock.patch.object(command.subprocess, 'check_output') as show:
+            (command.api.CONTROL / 'cutover-paused').touch()
+            current = dict(active='bootstrap')
+            show.return_value = f'WorkingDirectory={command.app.ROOT}\nNeedDaemonReload=no\nActiveState=inactive'
+            command.verify_cutover(current, True)
+            with self.assertRaisesRegex(RuntimeError, 'Interrupted'):
+                command.verify_cutover(dict(current, pending={}), True)
+            show.return_value = show.return_value.replace('=no', '=yes')
+            with self.assertRaisesRegex(RuntimeError, 'Loaded service'):
+                command.verify_cutover(current, True)

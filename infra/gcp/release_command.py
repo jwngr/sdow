@@ -1,5 +1,7 @@
 """Remote entry point. Runs from a temporary operator-supplied zip over IAP."""
+import ipaddress
 import json
+import re
 import subprocess
 import sys
 import time
@@ -43,33 +45,107 @@ def check_backup():
         raise RuntimeError('Verify a fresh history backup before deploying')
 
 
+SERVICE_IP = Path('/etc/sdow/active-backup-ip')
+
+
+def serving_ip(expected):
+    # The promotion marker survives a cutover on the old disk. Check live
+    # ownership as well before allowing this VM to select a release.
+    ip = str(ipaddress.IPv4Address(SERVICE_IP.read_text().strip()))
+    if ip != metadata('instance/network-interfaces/0/access-configs/0/external-ip') or (
+            expected is not None and ip != expected):
+        raise ValueError('Target is not the active service IP holder')
+    return ip
+
+
+def digest(current, target):
+    if current['active'] == api.BOOTSTRAP:
+        return target['digests']['app']
+    return app.checksum(current['active'])
+
+
+def artifact(current, target):
+    sha = digest(current, target)
+    if current['active'] == api.BOOTSTRAP:
+        startup = metadata('instance/attributes/startup-script')
+        prefix, = re.findall(r"^export SDOW_ARTIFACT_PREFIX='([a-zA-Z0-9_/-]*)'$", startup, re.M)
+        uri = f"gs://{target['bucket']}/" + (prefix + '/' if prefix else '') + 'app.tar.gz'
+    else:
+        uri = json.loads((app.installed(sha) / 'release.json').read_text())['uri']
+    return dict(uri=uri, sha256=sha)
+
+
+def running_release():
+    pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', api.SERVICE],
+                                  text=True, timeout=10).strip()
+    running = Path(f'/proc/{pid}/cwd').resolve()
+    return (api.BOOTSTRAP if running == app.ROOT else
+            running.name if running.parent == app.ROOT / 'releases' else None)
+
+
+def verify_cutover(current, paused):
+    # Never start a paused service or insert a probe into transferred history.
+    api.check_configuration(current)
+    properties = subprocess.check_output(
+        ['systemctl', 'show', api.SERVICE, '-p', 'WorkingDirectory', '-p', 'NeedDaemonReload',
+         '-p', 'ActiveState'], text=True, timeout=10)
+    unit = dict(line.split('=', 1) for line in properties.splitlines())
+    if (unit['NeedDaemonReload'] != 'no'
+            or unit['WorkingDirectory'] != str(api.directory(current['active']))):
+        raise RuntimeError('Loaded service does not match the selected release')
+    if paused:
+        if unit['ActiveState'] != 'inactive' or not (api.CONTROL / 'cutover-paused').exists():
+            raise RuntimeError('Expected paused service')
+    elif unit['ActiveState'] != 'active' or running_release() != current['active']:
+        raise RuntimeError('Unexpected running release')
+
+
 def run(request):
     target = request['target']
     action = request['action']
     current = inspect(target)
     if action == 'status':
-        pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', api.SERVICE],
-                                      text=True, timeout=10).strip()
-        running = Path(f'/proc/{pid}/cwd').resolve()
-        current['running'] = (api.BOOTSTRAP if running == app.ROOT else
-                              running.name if running.parent == app.ROOT / 'releases' else None)
-        return current
+        return dict(current, running=running_release())
+    if action == 'check-cutover':
+        verify_cutover(current, request['paused'])
+        return dict(sha256=digest(current, target))
     if action == 'recover':
         api.recover()
-    elif action in ('rollback', 'bootstrap'):
-        release = current['previous'] if action == 'rollback' else api.BOOTSTRAP
-        if not release:
-            raise ValueError('No previous release')
-        api.activate(release, target['probe'], rollback=True)
-    elif action == 'deploy':
-        api.check_current(current)
-        check_backup()
-        digest = app.checksum(request['digest'])
-        app.prepare(request['uri'], digest)
-        api.activate(digest, target['probe'])
+        return api.state()
+
+    api.check_current(current)
+    if action == 'restore':
+        if SERVICE_IP.exists() or metadata('instance/network-interfaces/0/access-configs/0/external-ip') == request['ip']:
+            raise ValueError('Restore requires an unpromoted candidate')
+    else:
+        serving_ip(request['ip'])
+        if action == 'reconcile':
+            if digest(current, target) == request['expected']:
+                raise RuntimeError('Already on the recorded release')
+        elif action != 'publish' and digest(current, target) != request['expected']:
+            raise RuntimeError('Release record differs from host. Check status and reconcile first.')
+
+    if action == 'publish':
+        api.verify(current['active'], target['probe'])
+    elif action == 'bootstrap':
+        api.activate(api.BOOTSTRAP, target['probe'], rollback=True)
+    elif action in ('deploy', 'restore', 'rollback', 'reconcile'):
+        # Reconciliation can be needed precisely because the unrecorded
+        # release has stopped working. Verify the destination, not the source.
+        rollback = action in ('rollback', 'reconcile')
+        if not rollback:
+            check_backup()
+        sha = app.checksum(request['digest'])
+        app.prepare(request['uri'], sha)
+        api.activate(sha, target['probe'], rollback=rollback)
     else:
         raise ValueError('Unknown action')
-    return api.state()
+    result = api.state()
+    api.check_current(result)
+    if action not in ('restore', 'reconcile'):
+        result['ip'] = serving_ip(request['ip'])
+        result['artifact'] = artifact(result, target)
+    return result
 
 
 if __name__ == '__main__':

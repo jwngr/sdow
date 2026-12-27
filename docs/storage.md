@@ -26,7 +26,7 @@ Search backups and cutover transfer files become eligible for deletion at 30 day
 
 ## Deployment artifacts
 
-Keep the active and rollback application bundles and revision records under `apps/SHA256/` alongside all required bootstrap sets. Check the [release record](deploying-backend-code.md) before retiring any prefix.
+The private `releases/current.json` selects the active and previous bundles. Either may point into a bootstrap prefix. Preserve those objects during cleanup. Only the operator writes the record and its temporary `releases/operation.lock`. Keep the active and rollback application bundles and revision records under `apps/SHA256/` alongside all required bootstrap sets. Check the [release record](deploying-backend-code.md) before retiring any prefix.
 
 Each deployment has an immutable set in `sdow-prod-deployments` containing its application bundle, graph, and metadata. Its path includes the dataset date and a unique deployment identifier. Record the expected hashes and prevent overwrites.
 

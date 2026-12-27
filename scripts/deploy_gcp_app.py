@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GCP = ROOT / 'infra/gcp'
 sys.path.insert(0, str(ROOT))
 from infra.gcp import build_bundle
+from scripts import release_record as releases
 
 
 def validate(target):
@@ -48,17 +49,21 @@ python3 -I "$file" "$1" """
     config = {key: target[key] for key in ('project', 'zone', 'instance', 'id', 'bucket', 'digests', 'probe')}
     payload = json.dumps(dict(target=config, action=action, **kwargs))
     command = shlex.join(['sudo', '-n', 'sh', '-c', runner, 'release', payload])
-    args = ['gcloud', 'compute', 'ssh', target['user'] + '@' + target['instance'],
-            '--plain', '--tunnel-through-iap', '--project=' + target['project'], '--zone=' + target['zone'],
-            '--ssh-flag=-i' + str(Path(target['key']).expanduser()), '--ssh-flag=-T',
-            '--ssh-flag=-oBatchMode=yes', '--ssh-flag=-oStrictHostKeyChecking=yes',
-            '--ssh-flag=-oUserKnownHostsFile=' + str(Path(target['hosts']).expanduser()),
-            '--command=' + command]
+    args = ssh_command(target, command)
     result = subprocess.run(args, input=stream.getvalue(), stdout=subprocess.PIPE, check=True)
     line = result.stdout.decode().splitlines()[-1]
     if not line.startswith('SDOW_RELEASE '):
         raise RuntimeError('Unknown result. Check status before retrying.')
     return json.loads(line.removeprefix('SDOW_RELEASE '))
+
+
+def ssh_command(target, command):
+    return ['gcloud', 'compute', 'ssh', target['user'] + '@' + target['instance'],
+            '--plain', '--tunnel-through-iap', '--project=' + target['project'], '--zone=' + target['zone'],
+            '--ssh-flag=-i' + str(Path(target['key']).expanduser()), '--ssh-flag=-T',
+            '--ssh-flag=-oBatchMode=yes', '--ssh-flag=-oStrictHostKeyChecking=yes',
+            '--ssh-flag=-oUserKnownHostsFile=' + str(Path(target['hosts']).expanduser()),
+            '--command=' + command]
 
 
 def bundle(revision, temp):
@@ -77,9 +82,42 @@ def upload(target, path, uri):
                     '--if-generation-match=0', str(path), uri], check=True)
 
 
+def change(target, action, bucket, selected, generation, new=None):
+    if action == 'recover':
+        return remote(target, action)
+    args = {'ip': selected['ip'] if selected else None}
+    if action != 'publish':
+        args['expected'] = selected['active']['sha256']
+    if action == 'deploy' and new['sha256'] != args['expected']:
+        # Don't retire our only working installation without a rollback source.
+        releases.verify_object(bucket, selected['active'])
+    if action in ('restore', 'reconcile'):
+        new = selected['active']
+    elif action == 'rollback':
+        new = selected['previous']
+        if not new:
+            raise ValueError('No previous verified release')
+    if action in ('deploy', 'restore'):
+        # A warm VM can reuse an installation even if storage has lost it.
+        # Keep emergency rollback/reconciliation usable from a local cache.
+        releases.verify_object(bucket, new)
+    if new:
+        args.update(uri=new['uri'], digest=new['sha256'])
+    result = remote(target, action, **args)
+    if action not in ('restore', 'reconcile'):
+        # Only a verified switch on the service IP holder can advance intent.
+        # A lost SSH response must never be interpreted as success.
+        try:
+            releases.publish(bucket, target['project'], result.pop('ip'),
+                             result.pop('artifact'), selected, generation)
+        except Exception as error:
+            raise RuntimeError('VM verified but publication uncertain. Check status before retrying.') from error
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['status', 'deploy', 'rollback', 'bootstrap', 'recover'])
+    parser.add_argument('action', choices=['status', 'publish', 'deploy', 'restore', 'rollback', 'bootstrap', 'recover', 'reconcile'])
     parser.add_argument('--target', required=True, type=Path)
     parser.add_argument('--dry-run', action='store_true')
     source = parser.add_mutually_exclusive_group()
@@ -96,33 +134,44 @@ def main():
                                             args.revision + '^{commit}'], cwd=ROOT, text=True).strip()
     if args.artifact:
         uri, digest = args.artifact.rsplit('#', 1)
-        if not uri.startswith('gs://' + target['bucket'] + '/') or not re.fullmatch('[a-f0-9]{64}', digest):
-            parser.error('Expected a pinned artifact from the target bucket')
+        releases.artifact(target['bucket'], uri, digest)
     print(args.action, target['project'], target['zone'], target['instance'], target['id'],
           revision or args.artifact or '', flush=True)
     if args.dry_run:
         return
-    kwargs = {}
-    if args.action == 'deploy':
-        remote(target, 'status')
-        if revision:
-            with tempfile.TemporaryDirectory() as tmp:
-                temp = Path(tmp)
-                digest = bundle(revision, temp)
-                uri = f"gs://{target['bucket']}/apps/{digest}/app.tar.gz"
-                upload(target, temp / 'app.tar.gz', uri)
-                record = temp / 'revision.json'
-                record.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
-                upload(target, record, uri.replace('app.tar.gz', 'revision.json'))
-        print('Artifact', uri + '#' + digest, flush=True)
-        kwargs = dict(uri=uri, digest=digest)
-    result = remote(target, args.action, **kwargs)
+    status = remote(target, 'status')
+    bucket = releases.open_bucket(target['bucket'], target['project'])
+    if args.action == 'status':
+        record, _ = releases.read(bucket, target['project'], allow_missing=True)
+        print(json.dumps(dict(status, intended=record), sort_keys=True))
+        return
+
+    with releases.exclusive(bucket):
+        # Local pending state contains everything needed to undo an interrupted
+        # activation, even if the release record is absent or unreadable.
+        record, generation = None, 0
+        if args.action != 'recover':
+            record, generation = releases.read(bucket, target['project'],
+                                               allow_missing=args.action == 'publish')
+        new = None
+        if args.action == 'deploy':
+            if revision:
+                with tempfile.TemporaryDirectory() as tmp:
+                    temp = Path(tmp)
+                    digest = bundle(revision, temp)
+                    uri = f"gs://{target['bucket']}/apps/{digest}/app.tar.gz"
+                    upload(target, temp / 'app.tar.gz', uri)
+                    revision_file = temp / 'revision.json'
+                    revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
+                    upload(target, revision_file, uri.replace('app.tar.gz', 'revision.json'))
+            print('Artifact', uri + '#' + digest, flush=True)
+            new = releases.artifact(target['bucket'], uri, digest)
+        result = change(target, args.action, bucket, record, generation, new)
     print(json.dumps(result, sort_keys=True))
-    if args.action != 'status':
-        receipt = args.target.with_name(args.target.name + '.active')
-        with tempfile.NamedTemporaryFile(dir=receipt.parent, delete=False, mode='w') as out:
-            json.dump(dict(instance=target['id'], state=result), out)
-        os.replace(out.name, receipt)
+    receipt = args.target.with_name(args.target.name + '.active')
+    with tempfile.NamedTemporaryFile(dir=receipt.parent, delete=False, mode='w') as out:
+        json.dump(dict(instance=target['id'], state=result), out)
+    os.replace(out.name, receipt)
 
 
 if __name__ == '__main__':

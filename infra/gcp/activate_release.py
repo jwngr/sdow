@@ -69,6 +69,11 @@ def check_pause():
 
 def check_current(current):
     check_pause()
+    check_configuration(current)
+
+
+def check_configuration(current):
+    # A cutover must also check the installed override while writes are paused.
     if 'pending' in current:
         raise RuntimeError('Interrupted deployment. Run recover first.')
     actual = OVERRIDE.read_text() if OVERRIDE.exists() else None

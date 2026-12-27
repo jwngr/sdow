@@ -40,7 +40,7 @@ def checksum(value):
 
 
 def fetch(uri, digest, destination):
-    if not re.fullmatch(r'gs://[a-z0-9._-]+/(?:[a-zA-Z0-9_-]+/)+app\.tar\.gz', uri):
+    if not re.fullmatch(r'gs://[a-z0-9._-]+/(?:[a-zA-Z0-9_-]+/)*app\.tar\.gz', uri):
         raise ValueError('Expected a Cloud Storage app bundle')
     bucket, key = uri[5:].split('/', 1)
     url = f'https://storage.googleapis.com/download/storage/v1/b/{bucket}/o/'
@@ -104,7 +104,15 @@ def prepare(uri, digest):
     directory = ROOT / 'releases' / checksum(digest)
     marker = directory / 'release.json'
     if marker.exists():
-        return installed(digest)
+        directory = installed(digest)
+        if json.loads(marker.read_text())['uri'] != uri:
+            # Repair the recovery location only after verifying the new object.
+            with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
+                fetch(uri, digest, Path(temp) / 'app.tar.gz')
+                replacement = Path(temp) / 'release.json'
+                replacement.write_text(json.dumps(dict(uri=uri, sha256=digest)))
+                replacement.replace(marker)
+        return directory
     if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES + 1024**3:
         raise OSError('Insufficient space for release and reserve')
     directory.parent.mkdir(exist_ok=True)

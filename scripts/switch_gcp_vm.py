@@ -9,9 +9,13 @@ deletes a VM or disk.
 import argparse
 import ipaddress
 import json
+from pathlib import Path
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from scripts import deploy_gcp_app as deploy, release_record as releases
 
 
 def call(args):
@@ -55,20 +59,24 @@ command -v fuser >/dev/null
 if fuser -s /var/lib/sdow/searches.sqlite; then exit 1; else result=$?; test "$result" -eq 1; fi' '''
 
 
-def verify_pause(project, zone, instance_name, ssh_user, ssh_key_file):
-    if not re.fullmatch(r'[a-z_][a-z0-9_-]*', ssh_user):
-        raise ValueError('Invalid SSH user')
-    command = ['gcloud', 'compute', 'ssh', ssh_user + '@' + instance_name,
-               '--project=' + project, '--zone=' + zone, '--tunnel-through-iap', '--quiet']
-    if ssh_key_file:
-        command.append('--ssh-key-file=' + ssh_key_file)
-    command.extend(['--command', PAUSE_CHECK])
+def verify_pause(target):
+    command = deploy.ssh_command(target, PAUSE_CHECK)
     result = subprocess.run(command, capture_output=True, text=True, timeout=90)
     if result.returncode:
-        raise ValueError('Could not verify the persistent history pause on the old VM')
+        raise ValueError('Could not verify the persistent history pause on ' + target['instance'])
 
 
-def switch(project, zone, old_name, new_name, address_name, expected_ip, pause_verifier=None):
+def verify_release(target, vm, digest, paused):
+    if target['id'] != vm['id']:
+        raise ValueError('Unexpected VM identity')
+    if paused:
+        verify_pause(target)
+    release = deploy.remote(target, 'check-cutover', paused=paused)
+    if release['sha256'] != digest:
+        raise ValueError('Release mismatch on ' + target['instance'] + '. Refusing cutover.')
+
+
+def switch(project, zone, old_name, new_name, address_name, expected_ip, *, verify):
     for value in (project, old_name, new_name, address_name):
         if not re.fullmatch(r'[a-z][a-z0-9-]{0,61}[a-z0-9]', value):
             raise ValueError('Invalid project or resource name')
@@ -93,6 +101,7 @@ def switch(project, zone, old_name, new_name, address_name, expected_ip, pause_v
     if new_ip == expected_ip:
         if old.get('status') != 'TERMINATED' or old_ip == expected_ip:
             raise ValueError('Unexpected VM state; inspect before proceeding')
+        verify(old, new)
         return 'already switched'
     if old.get('status') not in ('RUNNING', 'TERMINATED'):
         raise ValueError('Old VM is in a transitional state; wait and rerun')
@@ -102,27 +111,32 @@ def switch(project, zone, old_name, new_name, address_name, expected_ip, pause_v
         raise ValueError('Old VM has an unexpected external address')
     if users and old_ip != expected_ip:
         raise ValueError('Address ownership and VM state disagree; wait and rerun')
-    if pause_verifier and old.get('status') == 'TERMINATED':
-        raise ValueError('Old VM is stopped; inspect the pause and switch state before manual recovery')
+    if old.get('status') == 'TERMINATED':
+        # A lost publication response may have left a newer release on disk.
+        # An accepted history gap does not authorize discarding that release.
+        raise ValueError('Old VM is stopped; inspect release and switch state before manual recovery')
 
+    # Both checks precede even the first disruptive operation. The operator
+    # holds the same bucket lock used by deploy, restore and rollback.
+    verify(old, new)
     common = ['--project=' + project, '--zone=' + zone]
-    if old.get('status') == 'RUNNING':
-        if pause_verifier:
-            pause_verifier(project, zone, old_name)
-        print('Stopping old VM; requests may fail during the switch.', flush=True)
-        call(['instances', 'stop', old_name, *common])
-        old = instance(project, zone, old_name)
-        if old.get('status') != 'TERMINATED':
-            raise RuntimeError('Old VM has not stopped; wait and rerun')
-        old_ip = external_config(old)
-        if old_ip not in (None, expected_ip):
-            raise RuntimeError('Old VM address changed while stopping; inspect and rerun')
+    print('Stopping old VM; requests may fail during the switch.', flush=True)
+    call(['instances', 'stop', old_name, *common])
+    old = instance(project, zone, old_name)
+    if old.get('status') != 'TERMINATED':
+        raise RuntimeError('Old VM has not stopped; wait and rerun')
+    old_ip = external_config(old)
+    if old_ip not in (None, expected_ip):
+        raise RuntimeError('Old VM address changed while stopping; inspect and rerun')
     if old_ip == expected_ip:
         old_config = old['networkInterfaces'][0]['accessConfigs'][0]['name']
         call(['instances', 'delete-access-config', old_name, '--access-config-name=' + old_config, *common])
         if external_config(instance(project, zone, old_name)) is not None:
             raise RuntimeError('Old address is still attached; wait and rerun')
+    candidate_id = new['id']
     new = instance(project, zone, new_name)
+    if new['id'] != candidate_id or new['status'] != 'RUNNING':
+        raise RuntimeError('Candidate changed during cutover')
     new_ip = external_config(new)
     if new_ip == expected_ip:
         return 'switched'
@@ -140,6 +154,37 @@ def switch(project, zone, old_name, new_name, address_name, expected_ip, pause_v
     return 'switched'
 
 
+def guarded_switch(args):
+    old = json.loads(args.old_target.read_text())
+    new = json.loads(args.new_target.read_text())
+    for target, name in [(old, args.old), (new, args.new)]:
+        deploy.validate(target)
+        if (target['project'], target['zone'], target['instance'], target['bucket']) != (
+                args.project, args.zone, name, old['bucket']):
+            raise ValueError('Release targets must match the switch and share a deployment bucket')
+
+    bucket = releases.open_bucket(old['bucket'], args.project)
+    with releases.exclusive(bucket):
+        record, _ = releases.read(bucket, args.project)
+        if record['ip'] != args.expected_ip:
+            raise ValueError('Release record belongs to another service IP')
+
+        # Preparation may have happened days ago. Confirm that the next
+        # replacement and rollback still have their off-disk recovery sources.
+        releases.verify_object(bucket, record['active'])
+        if record['previous']:
+            releases.verify_object(bucket, record['previous'])
+
+        def verify(source, candidate):
+            digest = record['active']['sha256']
+            verify_release(new, candidate, digest, args.writes_paused)
+            if source['status'] == 'RUNNING':
+                verify_release(old, source, digest, args.writes_paused)
+
+        return switch(args.project, args.zone, args.old, args.new, args.address,
+                      args.expected_ip, verify=verify)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--project', required=True)
@@ -154,13 +199,12 @@ def main():
     history.add_argument('--accept-history-gap', action='store_true',
                          help='accept loss of searches written after the snapshot')
     history.add_argument('--writes-paused', action='store_true',
-                         help='verify the persistent pause on the old VM before moving the IP')
-    p.add_argument('--ssh-user', default='sdowadmin', help='administrator used to verify the history pause')
-    p.add_argument('--ssh-key-file', default='', help='private SSH key for IAP access, if not using the gcloud default')
+                         help='verify the persistent pause on both VMs before moving the IP')
+    p.add_argument('--old-target', required=True, type=Path, help='Private release target for the old VM')
+    p.add_argument('--new-target', required=True, type=Path, help='Private release target for the candidate')
     args = p.parse_args()
     try:
-        verifier = (lambda project, zone, name: verify_pause(project, zone, name, args.ssh_user, args.ssh_key_file)) if args.writes_paused else None
-        print(switch(args.project, args.zone, args.old, args.new, args.address, args.expected_ip, verifier))
+        print(guarded_switch(args))
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print('VM switch: ' + str(exc), file=sys.stderr)
         return 1
