@@ -1,8 +1,7 @@
 import debounce from 'lodash/debounce';
-import filter from 'lodash/filter';
 import forEach from 'lodash/forEach';
 import get from 'lodash/get';
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Autosuggest from 'react-autosuggest';
 import styled from 'styled-components';
 
@@ -11,7 +10,9 @@ import {WikipediaPage} from '../types';
 import {getRandomPageTitle} from '../utils';
 import {PageInputSuggestion} from './PageInputSuggestion';
 
-type PageSuggestion = Required<Omit<WikipediaPage, 'url'>>;
+type PageSuggestion = Pick<WikipediaPage, 'title' | 'thumbnailUrl'> & {
+  readonly description: string;
+};
 
 const AutosuggestWrapper = styled.div`
   width: 500px;
@@ -105,6 +106,9 @@ export const PageInput: React.FC<{
   readonly setPlaceholderText: (placeholderText: string) => void;
 }> = ({title, setTitle, placeholderText, setPlaceholderText}) => {
   const [suggestions, setSuggestions] = useState<readonly PageSuggestion[]>([]);
+  const requestController = useRef<AbortController | null>(null);
+  const renderedTitle = useRef(title);
+  const titleChangedByInput = useRef<string | null>(null);
 
   // Update placeholder text every 5 seconds when the title is empty.
   useEffect(() => {
@@ -117,7 +121,8 @@ export const PageInput: React.FC<{
     return () => clearInterval(intervalId);
   }, [setPlaceholderText, title]);
 
-  const loadSuggestions = useCallback(async (query: string) => {
+  const loadSuggestions = useCallback(async (query: string, signal: AbortSignal) => {
+    if (signal.aborted) return;
     const url = new URL(WIKIPEDIA_API_URL);
     url.search = new URLSearchParams({
       action: 'query',
@@ -140,39 +145,99 @@ export const PageInput: React.FC<{
       const response = await fetch(url, {
         method: 'GET',
         headers: {'Api-User-Agent': SDOW_USER_AGENT},
+        signal,
       });
+      if (!response.ok || signal.aborted) return;
 
       const data = await response.json();
+      if (signal.aborted) return;
 
       const pageResults = get(data, 'query.pages', {});
+      if (pageResults === null || typeof pageResults !== 'object') {
+        setSuggestions([]);
+        return;
+      }
       const newSuggestions: PageSuggestion[] = [];
       forEach(pageResults, (all) => {
+        if (!all || typeof all !== 'object') return;
         const {ns, title, terms, thumbnail} = all;
-        if (ns === 0) {
-          let description = get(terms, 'description.0', '');
-          description = description.charAt(0).toUpperCase() + description.slice(1);
-          newSuggestions.push({title, description, thumbnailUrl: get(thumbnail, 'source')});
+        if (ns === 0 && typeof title === 'string') {
+          const description = get(terms, 'description.0');
+          const thumbnailUrl = get(thumbnail, 'source');
+          newSuggestions.push({
+            title,
+            description:
+              typeof description === 'string'
+                ? description.charAt(0).toUpperCase() + description.slice(1)
+                : '',
+            thumbnailUrl: typeof thumbnailUrl === 'string' ? thumbnailUrl : undefined,
+          });
         }
       });
-      setSuggestions(filter(newSuggestions));
-    } catch (error) {
-      const defaultErrorMessage = 'Failed to fetch page suggestions from Wikipedia API.';
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (window as any).ga('send', 'exception', {
-        exDescription: get(error, 'response.data.error', defaultErrorMessage),
-        exFatal: false,
-      });
+      setSuggestions(newSuggestions);
+    } catch {
+      // Network errors and invalid JSON should leave the input usable and quiet.
     }
   }, []);
 
   const debouncedLoadSuggestions = useMemo(() => debounce(loadSuggestions, 300), [loadSuggestions]);
+  const cancelSuggestions = useCallback(() => {
+    debouncedLoadSuggestions.cancel();
+    requestController.current?.abort();
+    requestController.current = null;
+  }, [debouncedLoadSuggestions]);
+  const clearSuggestions = useCallback(() => {
+    cancelSuggestions();
+    setSuggestions([]);
+  }, [cancelSuggestions]);
+
+  useEffect(() => {
+    if (renderedTitle.current !== title) {
+      renderedTitle.current = title;
+      if (titleChangedByInput.current === title) {
+        titleChangedByInput.current = null;
+      } else {
+        clearSuggestions();
+      }
+    }
+  }, [clearSuggestions, title]);
+
+  useEffect(
+    () => () => {
+      cancelSuggestions();
+    },
+    [cancelSuggestions]
+  );
+
+  const handleInputChange = useCallback(
+    (_: React.FormEvent<HTMLElement>, {newValue}: {newValue: string}) => {
+      titleChangedByInput.current = newValue;
+      setTitle(newValue);
+    },
+    [setTitle]
+  );
+
+  const handleSuggestionsFetchRequested = useCallback(
+    ({value, reason}: {value: string; reason: string}) => {
+      if (value.trim() === '') {
+        clearSuggestions();
+        return;
+      }
+      if (reason === 'input-changed') clearSuggestions();
+      else cancelSuggestions();
+      const controller = new AbortController();
+      requestController.current = controller;
+      debouncedLoadSuggestions(value, controller.signal);
+    },
+    [cancelSuggestions, clearSuggestions, debouncedLoadSuggestions]
+  );
 
   return (
     <AutosuggestWrapper>
       <Autosuggest
         suggestions={suggestions}
-        onSuggestionsFetchRequested={({value}) => debouncedLoadSuggestions(value)}
-        onSuggestionsClearRequested={() => setSuggestions([])}
+        onSuggestionsFetchRequested={handleSuggestionsFetchRequested}
+        onSuggestionsClearRequested={clearSuggestions}
         getSuggestionValue={(suggestion) => suggestion.title}
         renderSuggestion={(suggestion) => (
           <PageInputSuggestion
@@ -183,7 +248,8 @@ export const PageInput: React.FC<{
         )}
         inputProps={{
           placeholder: placeholderText,
-          onChange: (_, {newValue}) => setTitle(newValue),
+          onChange: handleInputChange,
+          onBlur: clearSuggestions,
           value: title,
         }}
       />
