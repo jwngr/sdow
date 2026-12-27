@@ -57,9 +57,11 @@
          reports pathname changes itself and deliberately excludes search query parameters. -->
     <script>
       if (['sixdegreesofwikipedia.com', 'www.sixdegreesofwikipedia.com'].includes(location.hostname)) {
+        // Keep in sync with GOOGLE_ANALYTICS_MEASUREMENT_ID in src/analytics.ts.
+        const measurementId = 'G-6X26V4Z2LL';
         const script = document.createElement('script');
         script.async = true;
-        script.src = 'https://www.googletagmanager.com/gtag/js?id=G-6X26V4Z2LL';
+        script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
         document.head.appendChild(script);
 
         window.dataLayer = window.dataLayer || [];
@@ -67,7 +69,7 @@
           window.dataLayer.push(arguments);
         };
         window.gtag('js', new Date());
-        window.gtag('config', 'G-6X26V4Z2LL', {
+        window.gtag('config', measurementId, {
           page_location: location.origin + location.pathname,
         });
       }

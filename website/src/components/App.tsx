@@ -2,6 +2,7 @@ import React, {lazy, Suspense, useEffect, useRef} from 'react';
 import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom';
 import {ThemeProvider} from 'styled-components';
 
+import {GOOGLE_ANALYTICS_MEASUREMENT_ID} from '../analytics';
 import theme from '../resources/theme.json';
 import {Home} from './Home';
 
@@ -28,7 +29,7 @@ const AnalyticsPageViews: React.FC = () => {
     previousPathname.current = pathname;
 
     // Update the tag's current page for subsequent events without sending an extra page view.
-    window.gtag?.('config', 'G-6X26V4Z2LL', {
+    window.gtag?.('config', GOOGLE_ANALYTICS_MEASUREMENT_ID, {
       update: true,
       page_location: pageLocation,
       page_referrer: pageReferrer,
