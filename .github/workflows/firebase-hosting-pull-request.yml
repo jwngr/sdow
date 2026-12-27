@@ -2,6 +2,7 @@ name: Deploy frontend preview on PR
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'website/**'
       - 'firebase.json'
@@ -38,6 +39,7 @@ jobs:
 
   # Deploy through the pinned staging workflow after the unprivileged build.
   preview:
+    if: ${{ !github.event.pull_request.draft }}
     needs: build
     permissions:
       contents: read

@@ -147,11 +147,11 @@ export const PageInput: React.FC<{
       const pageResults = get(data, 'query.pages', {});
       const newSuggestions: PageSuggestion[] = [];
       forEach(pageResults, (all) => {
-        const {ns, id, title, terms, thumbnail} = all;
+        const {ns, title, terms, thumbnail} = all;
         if (ns === 0) {
           let description = get(terms, 'description.0', '');
           description = description.charAt(0).toUpperCase() + description.slice(1);
-          newSuggestions.push({id, title, description, thumbnailUrl: get(thumbnail, 'source')});
+          newSuggestions.push({title, description, thumbnailUrl: get(thumbnail, 'source')});
         }
       });
       setSuggestions(filter(newSuggestions));

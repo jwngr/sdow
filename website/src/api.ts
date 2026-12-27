@@ -3,6 +3,7 @@ import {
   ShortestPathsApiResponse,
   ShortestPathsErrorResponse,
   WikipediaPage,
+  WikipediaPageDetails,
   WikipediaPageId,
 } from './types';
 
@@ -43,4 +44,36 @@ export async function fetchShortestPaths({
     isSourceRedirected: data.isSourceRedirected,
     isTargetRedirected: data.isTargetRedirected,
   };
+}
+
+export async function fetchPageDetails(ids: readonly WikipediaPageId[], signal: AbortSignal) {
+  const request = () =>
+    fetch(`${SDOW_API_URL}/details`, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ids: ids.map(Number)}),
+      signal,
+    });
+
+  let response = await request();
+  if (response.status === 503) {
+    const error = (await response.json()) as {retryAfterMs?: unknown} | null;
+    const retryAfterMs = error?.retryAfterMs;
+    // Retry one short cooldown announced by the backend. Longer upstream pauses
+    // and ordinary errors can use the list's retry button.
+    if (
+      typeof retryAfterMs === 'number' &&
+      Number.isInteger(retryAfterMs) &&
+      retryAfterMs > 0 &&
+      retryAfterMs <= 5000
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, retryAfterMs));
+      signal.throwIfAborted();
+      response = await request();
+    }
+  }
+
+  if (!response.ok) throw new Error('Page details are unavailable.');
+  const data: {pages: Record<WikipediaPageId, WikipediaPageDetails>} = await response.json();
+  return data.pages;
 }
