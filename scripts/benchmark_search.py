@@ -30,6 +30,8 @@ PAIRS = (
 
 
 def counters(pid):
+    # The worker counters use Linux /proc fields. Other hosts still report
+    # timings and path hashes so the same workload can check correctness.
     if not sys.platform.startswith('linux'):
         return {}
     proc = Path('/proc') / str(pid)

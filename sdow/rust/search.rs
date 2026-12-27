@@ -9,6 +9,9 @@ use std::{
 };
 unsafe extern "C" {
     fn mmap(a: *mut c_void, n: usize, p: i32, f: i32, fd: i32, o: i64) -> *mut c_void;
+    // The advice constants below are Linux-specific. madvise takes a native
+    // pointer and size_t, while our posix_fadvise binding assumes 64-bit off_t
+    // for both the file offset and length.
     #[cfg(target_os = "linux")]
     fn madvise(addr: *mut c_void, length: usize, advice: i32) -> i32;
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
@@ -16,6 +19,7 @@ unsafe extern "C" {
     fn munmap(a: *mut c_void, n: usize) -> i32;
 }
 struct Mapping {
+    // mmap survives closing the file, but posix_fadvise needs its descriptor.
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     file: File,
     ptr: *mut c_void,
@@ -32,12 +36,12 @@ impl Mapping {
         if ptr as isize == -1 {
             return Err(io::Error::last_os_error());
         }
-        // A frontier visits scattered offset and adjacency pages. Sequential
-        // read-ahead displaces useful graph pages on machines with little RAM.
+        // Frontier vertices are scattered across the graph. On small VMs,
+        // automatic read-ahead can evict useful pages. Ask Linux to skip it
+        // and let prefetch() target the next batch instead.
         #[cfg(target_os = "linux")]
         unsafe {
             const MADV_RANDOM: i32 = 1;
-            // Best effort. This hint changes neither the mapping nor its contents.
             madvise(ptr, len, MADV_RANDOM);
         }
         Ok(Self {
@@ -47,16 +51,18 @@ impl Mapping {
             len,
         })
     }
+    // Without the Linux file advice binding, mmap loads pages on demand.
     #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
     fn prefetch(&self, _offset: usize, _len: usize) {}
 
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     fn prefetch(&self, offset: usize, len: usize) {
+        // A zero length means "through EOF" to posix_fadvise. Skip empty lists.
         if len == 0 {
             return;
         }
-        // Queue a file read without waiting. Ignore unsupported hints or
-        // resource pressure: the mapping still services every actual read.
+        // Ask Linux to start these reads before the batch touches the mapping.
+        // Both hints are optional. If either fails, mmap still serves every read.
         unsafe {
             const POSIX_FADV_WILLNEED: i32 = 3;
             posix_fadvise(
@@ -114,6 +120,8 @@ impl Graph {
     fn edge_count(&self, dir: usize, front: &[u32], limit: usize) -> usize {
         let mut count = 0;
         for batch in front.chunks(BATCH) {
+            // Two adjacent u64 offsets give each vertex's degree. Defer reading
+            // the actual links until we know which frontier to expand.
             if batch.len() > 1 {
                 for &v in batch {
                     self.map.prefetch(self.block(dir) + 8 * v as usize, 16);
