@@ -15,3 +15,19 @@ run "private_storage_retention" {
     error_message = "Backups and cutover files must both expire after 30 days."
   }
 }
+
+run "only_archive_moves_to_coldline" {
+  command = plan
+  assert {
+    condition = (
+      google_storage_bucket.datasets.requester_pays &&
+      google_storage_bucket.datasets.uniform_bucket_level_access &&
+      google_storage_bucket.datasets.storage_class == "STANDARD" &&
+      one(one(google_storage_bucket.datasets.lifecycle_rule).action).type == "SetStorageClass" &&
+      one(one(google_storage_bucket.datasets.lifecycle_rule).action).storage_class == "COLDLINE" &&
+      toset(one(one(google_storage_bucket.datasets.lifecycle_rule).condition).matches_prefix) == toset(["archive/"]) &&
+      toset(one(one(google_storage_bucket.datasets.lifecycle_rule).condition).matches_storage_class) == toset(["STANDARD"])
+    )
+    error_message = "Keep the default Standard and transition only archived Standard objects to Coldline."
+  }
+}
