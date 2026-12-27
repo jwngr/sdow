@@ -19,6 +19,7 @@ locals {
   project_number = "897093656770"
   repository_id  = "27011227"
   owner_id       = "4149793"
+  # Keep the previous ref until the caller is merged, then remove it.
   workflow_refs = [
     "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@20a36ed3cd98f5ce8d4763ec971993791b165e71",
     "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@d5ca596b8a1e374974fabd64b1430e5937ead8ea",
