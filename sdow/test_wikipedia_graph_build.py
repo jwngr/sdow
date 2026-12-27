@@ -74,6 +74,29 @@ class PipelineTest(unittest.TestCase):
                 pack_binary(binary_work)
             self.assertEqual((binary_work/'graph.bin').read_bytes(), (text_work/'graph.bin').read_bytes())
 
+    def test_remote_batches_share_a_session_only_within_one_search(self):
+        from sdow.helpers import fetch_wikipedia_pages_info
+        database = mock.Mock(wikipedia_base='https://simple.wikipedia.org')
+        ids = [str(i) for i in range(1, 52)]
+        timings = {}
+        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('requests.Session') as factory:
+            session = factory.return_value.__enter__.return_value
+            response = session.get.return_value
+            response.json.side_effect = [
+                {'query': {'pages': {i: {'title': i, 'fullurl': '/' + i} for i in batch}}}
+                for batch in (ids[:50], ids[50:], ids[:1])
+            ]
+            pages = fetch_wikipedia_pages_info(ids, database, timings)
+            self.assertEqual(len(pages), 51)
+            self.assertEqual(timings['wikipedia_batches'], 2)
+            factory.assert_called_once_with()
+            factory.return_value.__exit__.assert_called_once()
+            self.assertEqual(session.get.call_count, 2)
+            self.assertEqual(session.get.call_args.args[0], 'https://simple.wikipedia.org/w/api.php')
+            self.assertEqual(session.get.call_args.kwargs['params']['pageids'], '51')
+            fetch_wikipedia_pages_info(ids[:1], database)
+            self.assertEqual(factory.call_count, 2)
+
     def test_remote_details_failure_falls_back_for_remaining_batches(self):
         sys.path.insert(0, str(ROOT))
         from sdow.helpers import fetch_wikipedia_pages_info
@@ -82,7 +105,7 @@ class PipelineTest(unittest.TestCase):
         database.fetch_page_titles.side_effect = lambda values: {value: f'Local {value}' for value in values}
         response = mock.Mock()
         response.json.return_value = {'query': {'pages': {str(i): {'title': f'Remote {i}', 'fullurl': f'https://example.org/{i}'} for i in range(1, 51)}}}
-        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('sdow.helpers.requests.get', side_effect=[response, requests.Timeout('private-request-url')]), mock.patch('sdow.helpers.logging.warning') as warning:
+        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('sdow.helpers.requests.Session.get', side_effect=[response, requests.Timeout('private-request-url')]), mock.patch('sdow.helpers.logging.warning') as warning:
             pages = fetch_wikipedia_pages_info([str(i) for i in range(1, 53)], database)
         self.assertEqual(warning.call_args.args[0]['reason'], 'timeout')
         self.assertNotIn('private-request-url', str(warning.call_args))
@@ -339,14 +362,14 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(response.json['paths'], [[1, 2, 5]])
                     self.assertEqual(server.app.test_client().post('/paths', json={'source': 'A'}).status_code, 400)
                     self.assertTrue(all(r.status_code == 200 and r.json['paths'] == [[1, 2, 5]] for r in responses))
-                    with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '1'}), mock.patch('requests.get', side_effect=AssertionError('network used')):
+                    with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '1'}), mock.patch('requests.Session', side_effect=AssertionError('network used')):
                         offline = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                     self.assertEqual(offline.status_code, 200)
                     self.assertEqual(offline.json['paths'], [[1, 2, 5]])
                     self.assertEqual(offline.json['pages']['5']['title'], "O'Brien")
                     self.assertIn('%27', offline.json['pages']['5']['url'])
                     import requests
-                    with mock.patch('requests.get', side_effect=requests.ConnectionError('offline')):
+                    with mock.patch('requests.Session.get', side_effect=requests.ConnectionError('offline')):
                         fallback = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                     self.assertEqual(fallback.status_code, 200)
                     self.assertEqual(fallback.json['pages']['5']['title'], "O'Brien")
