@@ -4,12 +4,42 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
 
 CONTROL = Path('/var/lib/sdow-control')
 HISTORY = Path('/var/lib/sdow')
+
+# Only these fixed codes may leave the VM; never forward journal lines or errors.
+FAILURE_CODES = frozenset({
+    'nginx_inactive', 'sdow-trial.service_inactive', 'backend_unhealthy',
+    'backend_unreachable', 'disk_below_2gib', 'backup_stale', 'backup_unverified',
+    'backup_failed', 'scheduled_backup_failed', 'tls_invalid_or_expiring',
+    'health_check_error',
+})
+
+
+def write_cloud_failure(problems):
+    # The report process receives only allowlisted codes, even if invoked directly.
+    if not problems or any(code not in FAILURE_CODES for code in problems):
+        return 1
+    from google.cloud import logging as cloud_logging
+    client = cloud_logging.Client()
+    client.logger('sdow-health').log_struct(
+        {'event': 'health_failure', 'codes': problems}, severity='ERROR')
+    return 0
+
+
+def report_failure(problems):
+    try:
+        result = subprocess.run([sys.executable, __file__, '--report', *problems],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        if result.returncode:
+            print('SDOW_HEALTH_LOG_FAILED', flush=True)
+    except (OSError, subprocess.SubprocessError):
+        print('SDOW_HEALTH_LOG_FAILED', flush=True)
 
 
 def collect_problems():
@@ -60,10 +90,13 @@ def main():
         temporary.write_text(','.join(problems) + '\n')
         os.replace(temporary, target)
         print('SDOW_HEALTH_FAIL ' + ','.join(problems), flush=True)
+        report_failure(problems)
         raise SystemExit(1)
     target.unlink(missing_ok=True)
     print('SDOW_HEALTH_OK', flush=True)
 
 
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == '--report':
+        raise SystemExit(write_cloud_failure(sys.argv[2:]))
     main()
