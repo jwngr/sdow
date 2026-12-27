@@ -34,48 +34,115 @@ class PublishDatasetTest(unittest.TestCase):
 
     def test_uploads_only_dataset_files_with_checksum_marker_last(self):
         contents = {}
-        def capture(command, **kwargs):
-            path = Path(command[-2])
-            contents[path.name] = path.read_bytes()
-        with mock.patch.object(publisher.subprocess, 'run', side_effect=capture) as run:
-            dest = publisher.publish(self.root, 'example', 'billing', acl_mode='private')
-        self.assertEqual(dest, 'gs://example/dumps/20261201/')
-        calls = [call.args[0] for call in run.call_args_list]
-        self.assertEqual([Path(call[-2]).name for call in calls],
-                         ['graph.bin.gz', 'metadata.sqlite.gz', 'manifest.json', 'SHA256SUMS'])
-        self.assertTrue(all('--if-generation-match=0' in call and '--predefined-acl=publicRead' in call for call in calls))
-        self.assertEqual(gzip.decompress(contents['graph.bin.gz']), (self.root / 'graph.bin').read_bytes())
-        self.assertEqual(gzip.decompress(contents['metadata.sqlite.gz']), (self.root / 'metadata.sqlite').read_bytes())
-        self.assertIn(b'graph.bin\n', contents['SHA256SUMS'])
-        self.assertIn(b'metadata.sqlite\n', contents['SHA256SUMS'])
+        bucket = mock.Mock()
+        bucket.list_blobs.return_value = []
+        uploaded = {}
+
+        def blob(key):
+            obj = mock.Mock()
+            obj.name = key
+
+            def upload(filename, if_generation_match, checksum):
+                self.assertEqual(if_generation_match, 0)
+                self.assertEqual(checksum, 'crc32c')
+                path = Path(filename)
+                contents[key] = path.read_bytes()
+                info = publisher.fingerprint(path)
+                obj.size, obj.crc32c = info['size'], info['crc32c']
+                uploaded[key] = obj
+
+            obj.upload_from_filename = upload
+            return obj
+
+        bucket.blob.side_effect = blob
+        bucket.get_blob.side_effect = uploaded.get
+        with mock.patch.object(publisher, 'open_bucket', return_value=bucket):
+            dest = publisher.publish(self.root, 'example', 'billing')
+            self.assertEqual(dest, 'gs://example/latest/')
+            self.assertEqual(list(contents), ['latest/graph.bin.gz', 'latest/metadata.sqlite.gz',
+                                              'latest/manifest.json', 'latest/SHA256SUMS'])
+            self.assertEqual(gzip.decompress(contents['latest/graph.bin.gz']), (self.root / 'graph.bin').read_bytes())
+            self.assertEqual(gzip.decompress(contents['latest/metadata.sqlite.gz']), (self.root / 'metadata.sqlite').read_bytes())
+            manifest_hash = hashlib.sha256(contents['latest/manifest.json']).hexdigest()
+            self.assertIn(f'{manifest_hash}  manifest.json\n'.encode(), contents['latest/SHA256SUMS'])
+            del uploaded['latest/SHA256SUMS']
+            bucket.list_blobs.side_effect = lambda prefix: list(uploaded.values()) if prefix == 'latest/' else []
+            contents.clear()
+            publisher.publish(self.root, 'example', 'billing')
+            self.assertEqual(list(contents), ['latest/SHA256SUMS'])
+
+    def test_refuses_legacy_layout_and_fine_grained_access(self):
+        bucket = mock.Mock()
+        bucket.iam_configuration.uniform_bucket_level_access_enabled = False
+        with self.assertRaisesRegex(ValueError, 'uniform'):
+            publisher.rotate(bucket, '20261201', {})
+        bucket.iam_configuration.uniform_bucket_level_access_enabled = True
+        bucket.list_blobs.return_value = [mock.Mock()]
+        with self.assertRaisesRegex(ValueError, 'migration'):
+            publisher.rotate(bucket, '20261201', {})
+        bucket.delete_blob.assert_not_called()
+
+    def test_archive_before_removing_marker(self):
+        bucket = mock.Mock()
+        current = {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(generation=123)
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        bucket.list_blobs.side_effect = lambda prefix: current.values() if prefix == 'latest/' else []
+        current['latest/manifest.json'].download_as_bytes.return_value = (self.root / 'manifest.json').read_bytes()
+        with mock.patch.object(publisher, 'copy_once') as copy:
+            with self.assertRaisesRegex(ValueError, 'newer'):
+                publisher.rotate(bucket, '20261201', {})
+            copy.assert_not_called()
+            copy.side_effect = ValueError('conflict')
+            with self.assertRaisesRegex(ValueError, 'conflict'):
+                publisher.rotate(bucket, '20270101', {})
+            bucket.delete_blob.assert_not_called()
+            copy.reset_mock(side_effect=True)
+            publisher.rotate(bucket, '20270101', {})
+            self.assertEqual(copy.call_args_list, [
+                mock.call(bucket, current['latest/' + name], 'archive/20261201/' + name, 'COLDLINE')
+                for name in publisher.PACKED])
+            bucket.delete_blob.assert_called_once_with('latest/SHA256SUMS', if_generation_match=123)
+
+    def test_refuses_unknown_partial_upload(self):
+        bucket = mock.Mock()
+        obj = mock.Mock()
+        obj.name = 'latest/graph.bin.gz'
+        bucket.list_blobs.side_effect = lambda prefix: [obj] if prefix == 'latest/' else []
+        with mock.patch.object(publisher, 'open_bucket', return_value=bucket):
+            with self.assertRaisesRegex(ValueError, 'conflicting'):
+                publisher.publish(self.root, 'example', 'billing')
+        bucket.blob.assert_not_called()
+
+    def test_refuses_unexpected_manifest_data(self):
+        path = self.root / 'manifest.json'
+        original = json.loads(path.read_bytes())
+        for field in ('extra', 'format', 'sampled_edges_verified'):
+            path.write_text(json.dumps({**original, field: {'private': 'value'}}))
+            with self.assertRaises(ValueError):
+                publisher.validate(self.root)
 
     def test_refuses_changed_dataset_and_uploads_nothing(self):
-        date, _, metadata_hash = publisher.validate(self.root)
-        with mock.patch.object(publisher, 'validate', return_value=(date, '0' * 64, metadata_hash)), \
-             mock.patch.object(publisher.subprocess, 'run') as run:
+        date, _, metadata_hash, manifest = publisher.validate(self.root)
+        with mock.patch.object(publisher, 'validate', return_value=(date, '0' * 64, metadata_hash, manifest)), \
+             mock.patch.object(publisher, 'open_bucket') as run:
             with self.assertRaisesRegex(ValueError, 'changed while compressing'):
                 publisher.publish(self.root, 'example', 'billing')
         run.assert_not_called()
 
-    def test_uniform_bucket_uses_iam_without_object_acl(self):
-        with mock.patch.object(publisher.subprocess, 'run') as run:
-            publisher.publish(self.root, 'example', 'billing')
-        calls = [call.args[0] for call in run.call_args_list]
-        self.assertEqual(len(calls), 4)
-        self.assertTrue(all('--if-generation-match=0' in call for call in calls))
-        self.assertTrue(all(not any(flag.startswith('--predefined-acl') for flag in call) for call in calls))
-
     def test_stops_before_upload_if_disk_reserve_is_missing(self):
         with mock.patch.object(publisher.shutil, 'disk_usage', return_value=mock.Mock(free=0)), \
-             mock.patch.object(publisher.subprocess, 'run') as run:
+             mock.patch.object(publisher, 'open_bucket') as run:
             with self.assertRaisesRegex(OSError, 'Insufficient free disk'):
                 publisher.publish(self.root, 'example', 'billing')
         run.assert_not_called()
 
     def test_refuses_metadata_containing_history(self):
         with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
-            db.execute('CREATE TABLE searches(value TEXT)')
-        with mock.patch.object(publisher.subprocess, 'run') as run:
+            db.execute('CREATE TABLE sqliteSearches(value TEXT)')
+        with mock.patch.object(publisher, 'open_bucket') as run:
             with self.assertRaisesRegex(ValueError, 'unexpected tables'):
                 publisher.publish(self.root, 'example', 'billing')
         run.assert_not_called()
@@ -83,7 +150,7 @@ class PublishDatasetTest(unittest.TestCase):
     def test_refuses_mismatched_graph_before_upload(self):
         with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
             db.execute("UPDATE packed_graph_info SET sha256='wrong'")
-        with mock.patch.object(publisher.subprocess, 'run') as run:
+        with mock.patch.object(publisher, 'open_bucket') as run:
             with self.assertRaisesRegex(ValueError, 'do not match'):
                 publisher.publish(self.root, 'example', 'billing')
         run.assert_not_called()

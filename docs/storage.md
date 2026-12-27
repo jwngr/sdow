@@ -14,6 +14,8 @@ All buckets use uniform bucket-level access. Private buckets enforce public acce
 
 The datasets bucket contains only public material. Requester Pays requires downloaders to supply an eligible billing project. The bucket's project pays for storage. Deploy a published dataset separately to update the running server.
 
+The [current download](data-source.md#latest) lives in `latest/` (Standard). The [publisher](building-wikipedia-graph.md#publish-a-dataset) writes previous versions directly to `archive/YYYYMMDD/` (Coldline). A lifecycle rule also transitions Standard files under `archive/` to Coldline. Budget for retrieval fees and a 90-day minimum storage duration. Keep historical exports and reports indefinitely. Follow the [migration runbook](migrating-public-datasets.md) to retire the old links.
+
 ## Search backups
 
 The VM service account can create backups. An authorized operator can read and restore them. Grant temporary access when needed for a cutover and remove it afterward. Monitor backup freshness and periodically verify restoration.
