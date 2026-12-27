@@ -53,20 +53,23 @@
     <meta name="twitter:image:src" content="https://sixdegreesofwikipedia.com/sdowSquareLogo.png" />
     <meta name="twitter:image:alt" content="Six Degrees of Wikipedia Logo" />
 
-    <!-- Firebase / Google Analytics. -->
+    <!-- Firebase / Google Analytics. Keep GA4's history-based page views disabled: the app
+         reports pathname changes itself and deliberately excludes search query parameters. -->
     <script>
       if (['sixdegreesofwikipedia.com', 'www.sixdegreesofwikipedia.com'].includes(location.hostname)) {
+        // Keep in sync with GOOGLE_ANALYTICS_MEASUREMENT_ID in src/analytics.ts.
+        const measurementId = 'G-6X26V4Z2LL';
         const script = document.createElement('script');
         script.async = true;
-        script.src = 'https://www.googletagmanager.com/gtag/js?id=G-6X26V4Z2LL';
+        script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
         document.head.appendChild(script);
 
         window.dataLayer = window.dataLayer || [];
-        function gtag() {
+        window.gtag = function () {
           window.dataLayer.push(arguments);
-        }
-        gtag('js', new Date());
-        gtag('config', 'G-6X26V4Z2LL', {
+        };
+        window.gtag('js', new Date());
+        window.gtag('config', measurementId, {
           page_location: location.origin + location.pathname,
         });
       }
