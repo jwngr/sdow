@@ -60,7 +60,10 @@ def main():
         with contextlib.suppress(ProcessLookupError): os.killpg(p.pid, signal.SIGTERM)
         stopped = True
         break
-      time.sleep(2)
+      try:
+        p.wait(timeout=2)
+      except subprocess.TimeoutExpired:
+        pass
     code = p.wait()
   except BaseException:
     with contextlib.suppress(ProcessLookupError): os.killpg(p.pid, signal.SIGTERM)
