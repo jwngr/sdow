@@ -48,6 +48,20 @@ class RustWorkerTest(unittest.TestCase):
             self.assertEqual(result.stdout.splitlines(), ['READY', '[[0, 2, 3], [0, 1, 3]]'])
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
+    def test_crossed_paths_distinguish_forward_and_backward_ties(self):
+        # Every step ties. Unlike the diamond, crossing the middle edges
+        # makes always expanding forward return the two paths in reverse order.
+        with tempfile.TemporaryDirectory() as directory:
+            graph = Path(directory) / 'crossed.bin'
+            graph.write_bytes(struct.pack('<II', 6, 6)
+                              + struct.pack('<7Q6I', 0, 2, 3, 4, 5, 6, 6, 1, 2, 4, 3, 5, 5)
+                              + struct.pack('<7Q6I', 0, 0, 1, 2, 3, 4, 6, 0, 0, 2, 1, 3, 4))
+            result = subprocess.run([search_worker(), graph], input='0 5\n', check=True,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(json.loads(result.stdout.splitlines()[1]),
+                             [[0, 1, 4, 5], [0, 2, 3, 5]])
+
+    @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_all_shortest_paths_on_directed_graphs(self):
         subprocess.run([sys.executable, str(ROOT / 'sdow/rust_search_oracle.py'), str(search_worker())],
                        check=True, timeout=120)
