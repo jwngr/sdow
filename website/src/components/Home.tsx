@@ -1,4 +1,4 @@
-import React, {useCallback, useState} from 'react';
+import React, {lazy, Suspense, useCallback, useState} from 'react';
 import ReactModal from 'react-modal';
 import {useLocation, useNavigate} from 'react-router-dom';
 import styled from 'styled-components';
@@ -11,7 +11,6 @@ import {Logo} from './common/Logo';
 import {Loading} from './Loading';
 import {NavLinks} from './NavLinks';
 import {PageInput} from './PageInput';
-import {Results} from './Results';
 import {SwapInputValuesButton} from './SwapInputValuesButton';
 
 interface ShortestPathsState {
@@ -22,6 +21,32 @@ interface ShortestPathsState {
   readonly isSourceRedirected: boolean;
   readonly isTargetRedirected: boolean;
   readonly durationInSeconds: string;
+}
+
+// Share the preload started with the search with React's lazy loader.
+let resultsModule: Promise<{default: typeof import('./Results').Results}> | undefined;
+const loadResults = () =>
+  (resultsModule ??= import('./Results').then(({Results}) => ({default: Results})));
+const Results = lazy(loadResults);
+
+class ResultsErrorBoundary extends React.Component<
+  {readonly children: React.ReactNode},
+  {readonly hasError: boolean}
+> {
+  state = {hasError: false};
+
+  static getDerivedStateFromError() {
+    return {hasError: true};
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <ErrorMessage text="Could not load the results. Please reload the page and try again." />
+      );
+    }
+    return this.props.children;
+  }
 }
 
 ReactModal.setAppElement('#root');
@@ -154,6 +179,8 @@ export const Home: React.FC = () => {
 
   const handleFetchShortestPaths = useCallback(async () => {
     const startTimeInMilliseconds = Date.now();
+    // React will surface a rejected load through the error boundary when results render.
+    void loadResults().catch(() => undefined);
 
     setShortestPathsState(null);
     setIsFetchingResults(true);
@@ -299,15 +326,19 @@ export const Home: React.FC = () => {
       ) : isFetchingResults ? (
         <Loading />
       ) : shortestPathsState ? (
-        <Results
-          paths={shortestPathsState.paths}
-          pagesById={shortestPathsState.pagesById}
-          sourcePageTitle={shortestPathsState.sourcePageTitle}
-          targetPageTitle={shortestPathsState.targetPageTitle}
-          isSourceRedirected={shortestPathsState.isSourceRedirected}
-          isTargetRedirected={shortestPathsState.isTargetRedirected}
-          durationInSeconds={shortestPathsState.durationInSeconds}
-        />
+        <ResultsErrorBoundary>
+          <Suspense fallback={<Loading />}>
+            <Results
+              paths={shortestPathsState.paths}
+              pagesById={shortestPathsState.pagesById}
+              sourcePageTitle={shortestPathsState.sourcePageTitle}
+              targetPageTitle={shortestPathsState.targetPageTitle}
+              isSourceRedirected={shortestPathsState.isSourceRedirected}
+              isTargetRedirected={shortestPathsState.isTargetRedirected}
+              durationInSeconds={shortestPathsState.durationInSeconds}
+            />
+          </Suspense>
+        </ResultsErrorBoundary>
       ) : null}
     </div>
   );

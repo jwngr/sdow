@@ -133,7 +133,7 @@ export const Loading: React.FC = () => {
   });
 
   return (
-    <Wrapper>
+    <Wrapper role="status" aria-label="Loading results">
       <LoadingIndicator>
         <div />
         <div />
