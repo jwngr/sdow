@@ -3,7 +3,8 @@
 | Storage | Location | Purpose | Access |
 | --- | --- | --- | --- |
 | `sdow-prod-datasets` | `us-central1` | Published graphs, metadata, and historical datasets | Public object read, restricted publishing, Requester Pays |
-| `sdow-prod-backups-20261227-02` | `US` multi-region | Active search backups and cutover recovery files | Private |
+| `/var/lib/sdow/searches.sqlite` | Production VM | [Live search history](#live-search-history) | Private |
+| [Production backup bucket](../infra/gcp/production/main.tf) | `US` multi-region | Active search backups and cutover recovery files | Private |
 | `sdow-prod-deployments` | `us-central1` | Application, graph, and metadata for each retained deployment | Private |
 | `sdow-prod-tfstate-1e99c77d` | `us-central1` | Terraform state | Private, infrastructure administrators |
 | Cloud Logging | Managed logging | Application logs | Restricted through Cloud Logging IAM |
@@ -14,17 +15,21 @@ All buckets use uniform bucket-level access. Private buckets enforce public acce
 
 The datasets bucket contains only public material. Requester Pays requires downloaders to supply an eligible billing project. The bucket's project pays for storage. Deploy a published dataset separately to update the running server.
 
-The [current download](data-source.md#latest) lives in `latest/` (Standard). The [publisher](building-wikipedia-graph.md#publish-a-dataset) writes previous versions directly to `archive/YYYYMMDD/` (Coldline). Budget for retrieval fees and a 90-day minimum storage duration. Keep [historical exports](data-source.md#all-releases) and reports indefinitely.
+The [current download](data-source.md#latest) lives in `latest/` (Standard). The [publisher](building-wikipedia-graph.md#publish-a-dataset) writes previous versions directly to `archive/YYYYMMDD/` (Coldline). Budget for retrieval fees and minimum storage charges. Keep [historical exports](data-source.md#all-releases) and reports indefinitely.
+
+## Live search history
+
+Keep live search history indefinitely to compare search popularity over time. Preserve the full database across graph updates and VM replacements. Keep it and all copies private. Revisit retention before expanding the [search history schema](data-source.md#search-history-schema).
 
 ## Search backups
 
-Use the bucket in [the production root](../infra/gcp/production/main.tf) for current restores.
+Each backup contains the full search history. Backup and cutover files in the production backup bucket follow its [configured lifecycle and soft-delete settings](../infra/gcp/production/main.tf). Deleting these files leaves the live database unchanged.
 
-The VM service account can create backups. An authorized operator can read and restore them. Grant temporary access when needed for a cutover and remove it afterward. Monitor backup freshness and periodically verify restoration.
+The VM service account can create backups. Authorized operators can read and restore them. Monitor backup freshness and test restores regularly.
 
-Weekly backups use the UTC date and time in `backups/YYYYMMDD-HHMM/searches.sql.gz`. Backups are never overwritten; if one already exists for that minute, retry in a later minute.
+Backups use UTC timestamps in `backups/YYYYMMDD-HHMM/searches.sql.gz`. If a backup already exists for that minute, retry in a later minute.
 
-Search backups and cutover transfer files become eligible for deletion at 30 days of object age. Soft delete retains deleted objects for seven more days. Lifecycle deletion is asynchronous. Remove a transfer snapshot and manifest after the rollback window rather than relying on the lifecycle rule.
+Remove temporary cutover access when the transfer is complete. Delete the transfer snapshot and manifest after the rollback window. Automatic deletion is asynchronous.
 
 ## Deployment artifacts
 

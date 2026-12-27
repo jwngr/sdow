@@ -48,7 +48,7 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 
 ## Backups and health
 
-The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's weekly timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
+The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's backup timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
 
 Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `cutover_acl_mode` when both VMs need to transfer through a different shared bucket. These settings affect temporary IAM grants without changing the VM's backup configuration.
 
@@ -58,13 +58,13 @@ The VM installs Python dependencies from the hash-verified `requirements.lock`. 
 
 ## Local system history
 
-VMs install and enable Debian's `sysstat`, which collects local system activity every 10 minutes in `/var/log/sysstat`. Its daily maintenance removes old data using Debian's default seven-day `HISTORY` setting (some files may remain slightly longer). Use `sar -r` for memory and cache history and `sar -B` for paging, including major faults. To inspect a previous day, pass `-f /var/log/sysstat/saDD`, replacing `DD` with the VM's day of the month. History stays on that VM and is lost when its disk is deleted; save it before retiring a VM if needed. Ten-minute samples show trends and interval averages, not the cache state for each individual search.
+VMs install and enable Debian's `sysstat`, which collects local system activity in `/var/log/sysstat`. The `HISTORY` setting controls retention. Use `sar -r` for memory and cache history and `sar -B` for paging, including major faults. To inspect a previous day, pass `-f /var/log/sysstat/saDD`, replacing `DD` with the VM's day of the month. History stays on that VM and is lost when its disk is deleted; save it before retiring a VM if needed. Samples show trends and interval averages.
 
 ## Frontend previews
 
 Same-repository PRs build the frontend without cloud credentials, then deploy a preview to Firebase Hosting in `sdow-staging` using the `sdow-hosting-preview` service account. Previews expire after the interval configured in the deployment workflow and call the production search API. Hosting Admin lets this account manage staging Hosting sites, but grants no production access.
 
-The `staging-preview/` Terraform root manages the preview identity and trust. Its state is in `sdow-staging-tfstate` under `hosting-preview`; the bucket is private, versioned, and protected by seven-day soft delete. The staging project needs the Firebase Hosting, IAM, IAM Credentials, Security Token Service, Cloud Resource Manager, and Service Usage APIs.
+The `staging-preview/` Terraform root manages the preview identity and trust. Its state is in `sdow-staging-tfstate` under `hosting-preview`; the bucket is private, versioned, and protected by soft delete. The staging project needs the Firebase Hosting, IAM, IAM Credentials, Security Token Service, Cloud Resource Manager, and Service Usage APIs.
 
 The provider trusts a specific commit of the reusable deployment workflow. To update it, review and retain the new commit under a durable tag, temporarily allow both commit references in Terraform, and apply the reviewed staging plan. Update the caller to pin the new commit, verify a preview, then remove the old reference. Never trust a mutable tag or branch. Keep the workflow's Hosting headers and rewrites aligned with `firebase.json`.
 
