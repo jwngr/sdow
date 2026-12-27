@@ -1,4 +1,4 @@
-import React, {useCallback, useState} from 'react';
+import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
 import ReactModal from 'react-modal';
 import {useLocation, useNavigate} from 'react-router-dom';
 import styled from 'styled-components';
@@ -154,31 +154,29 @@ export const Home: React.FC = () => {
   const [shortestPathsState, setShortestPathsState] = useState<ShortestPathsState | null>(null);
   const [isFetchingResults, setIsFetchingResults] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const handledHistoryTokenRef = useRef<number | null>(null);
 
   const handleOpenModal = () => setShowModal(true);
   const handleCloseModal = () => setShowModal(false);
 
-  const handleFetchShortestPaths = useCallback(async () => {
+  const runSearch = useCallback(async (source: string, target: string, requestId: number) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     const startTimeInMilliseconds = Date.now();
 
     setShortestPathsState(null);
     setIsFetchingResults(true);
     setErrorMessage(null);
 
-    const actualSourcePageTitle = sourcePageTitle || sourcePagePlaceholderText;
-    const actualTargetPageTitle = targetPageTitle || targetPagePlaceholderText;
-
     try {
-      // Update the URL to reflect the new search.
-      const searchParams = new URLSearchParams();
-      searchParams.set('source', actualSourcePageTitle);
-      searchParams.set('target', actualTargetPageTitle);
-      navigate({search: searchParams.toString()});
-
       const [{response, durationInSeconds}, {Results}] = await Promise.all([
         fetchShortestPaths({
-          sourcePageTitle: actualSourcePageTitle,
-          targetPageTitle: actualTargetPageTitle,
+          sourcePageTitle: source,
+          targetPageTitle: target,
+          signal: controller.signal,
         }).then((response) => ({
           response,
           durationInSeconds: ((Date.now() - startTimeInMilliseconds) / 1000).toFixed(2),
@@ -188,6 +186,7 @@ export const Home: React.FC = () => {
         }),
       ]);
 
+      if (requestId !== requestIdRef.current || controller.signal.aborted) return;
       setShortestPathsState({
         Results,
         paths: response.paths,
@@ -198,12 +197,15 @@ export const Home: React.FC = () => {
         isTargetRedirected: response.isTargetRedirected,
         durationInSeconds,
       });
-
-      navigate({search: searchParams.toString()});
     } catch (error: unknown) {
+      if (requestId !== requestIdRef.current || controller.signal.aborted) return;
       if (error instanceof ResultsLoadError) {
         setErrorMessage('Could not load the results. Please reload the page and try again.');
-      } else if ((error as Error).message === 'Network Error') {
+      } else if (
+        (error as Error).message === 'Network Error' ||
+        error instanceof TypeError ||
+        (error instanceof Error && error.name === 'TypeError')
+      ) {
         // This can happen when the server is down, the Flask app is not running, or when the
         // FLASK_DEBUG environment variable is set to 1 and there is a 5xx server error (see
         // https://github.com/corydolphin/flask-cors/issues/67 for details).
@@ -218,21 +220,62 @@ export const Home: React.FC = () => {
 
         setErrorMessage((error as Error).message || defaultErrorMessage);
       }
+    } finally {
+      if (requestId === requestIdRef.current) setIsFetchingResults(false);
     }
+  }, []);
 
-    setIsFetchingResults(false);
-  }, [
-    navigate,
-    sourcePagePlaceholderText,
-    sourcePageTitle,
-    targetPagePlaceholderText,
-    targetPageTitle,
-  ]);
+  const submitSearch = useCallback(
+    (sourceValue: string, targetValue: string) => {
+      const source = sourceValue.trim() || sourcePagePlaceholderText;
+      const target = targetValue.trim() || targetPagePlaceholderText;
+      setSourcePageTitle(source);
+      setTargetPageTitle(target);
+      const requestId = ++requestIdRef.current;
+      const searchParams = new URLSearchParams({source, target});
+      handledHistoryTokenRef.current = requestId;
+      navigate({search: searchParams.toString()}, {state: {sdowSearchToken: requestId}});
+      void runSearch(source, target, requestId);
+    },
+    [
+      navigate,
+      runSearch,
+      setSourcePageTitle,
+      setTargetPageTitle,
+      sourcePagePlaceholderText,
+      targetPagePlaceholderText,
+    ]
+  );
+
+  useEffect(() => {
+    const historyToken = (location.state as {sdowSearchToken?: unknown} | null)?.sdowSearchToken;
+    if (typeof historyToken !== 'number' || historyToken === handledHistoryTokenRef.current) return;
+
+    handledHistoryTokenRef.current = historyToken;
+    const params = new URLSearchParams(location.search);
+    const source = params.get('source') ?? '';
+    const target = params.get('target') ?? '';
+    setSourcePageTitle(source);
+    setTargetPageTitle(target);
+    const requestId = ++requestIdRef.current;
+    void runSearch(source, target, requestId);
+  }, [location.key, location.search, location.state, runSearch]);
+
+  useEffect(
+    () => () => {
+      requestIdRef.current += 1;
+      abortControllerRef.current?.abort();
+    },
+    []
+  );
 
   return (
     <div>
       <Logo
         onClick={() => {
+          requestIdRef.current += 1;
+          abortControllerRef.current?.abort();
+          abortControllerRef.current = null;
           // Clear page inputs.
           setSourcePageTitle('');
           setTargetPageTitle('');
@@ -241,6 +284,8 @@ export const Home: React.FC = () => {
           setShortestPathsState(null);
           setIsFetchingResults(false);
           setErrorMessage(null);
+          handledHistoryTokenRef.current = null;
+          navigate({search: ''}, {replace: true, state: null});
         }}
       />
 
@@ -272,44 +317,36 @@ export const Home: React.FC = () => {
       </Modal>
 
       <P>Find the shortest paths from</P>
-      <InputFlexContainer>
-        <PageInput
-          title={sourcePageTitle}
-          setTitle={setSourcePageTitle}
-          placeholderText={sourcePagePlaceholderText}
-          setPlaceholderText={setSourcePagePlaceholderText}
-        />
-        <SwapInputValuesButton
-          canSwap={targetPageTitle.trim().length > 0 && sourcePageTitle.trim().length > 0}
-          onClick={() => {
-            setSourcePageTitle(targetPageTitle);
-            setTargetPageTitle(sourcePageTitle);
-          }}
-        />
-        <PageInput
-          title={targetPageTitle}
-          setTitle={setTargetPageTitle}
-          placeholderText={targetPagePlaceholderText}
-          setPlaceholderText={setTargetPagePlaceholderText}
-        />
-      </InputFlexContainer>
+      <form
+        onSubmit={(event: FormEvent<HTMLFormElement>) => {
+          event.preventDefault();
+          submitSearch(sourcePageTitle, targetPageTitle);
+        }}
+      >
+        <InputFlexContainer>
+          <PageInput
+            title={sourcePageTitle}
+            setTitle={setSourcePageTitle}
+            placeholderText={sourcePagePlaceholderText}
+            setPlaceholderText={setSourcePagePlaceholderText}
+          />
+          <SwapInputValuesButton
+            canSwap={targetPageTitle.trim().length > 0 && sourcePageTitle.trim().length > 0}
+            onClick={() => {
+              setSourcePageTitle(targetPageTitle);
+              setTargetPageTitle(sourcePageTitle);
+            }}
+          />
+          <PageInput
+            title={targetPageTitle}
+            setTitle={setTargetPageTitle}
+            placeholderText={targetPagePlaceholderText}
+            setPlaceholderText={setTargetPagePlaceholderText}
+          />
+        </InputFlexContainer>
 
-      {isFetchingResults ? null : (
-        <SearchButtonWrapper
-          onClick={async () => {
-            if (sourcePageTitle.trim().length === 0) {
-              setSourcePageTitle(sourcePagePlaceholderText);
-            }
-            if (targetPageTitle.trim().length === 0) {
-              setTargetPageTitle(targetPagePlaceholderText);
-            }
-
-            await handleFetchShortestPaths();
-          }}
-        >
-          Go!
-        </SearchButtonWrapper>
-      )}
+        {isFetchingResults ? null : <SearchButtonWrapper type="submit">Go!</SearchButtonWrapper>}
+      </form>
 
       {errorMessage !== null ? (
         <ErrorMessage text={errorMessage} />
