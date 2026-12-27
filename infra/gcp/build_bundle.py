@@ -12,14 +12,18 @@ DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
           'install_tls.sh', 'scheduled_backup.py', 'nginx-http.conf', 'nginx-https.conf', 'renew_cert.sh')
 
 
-def build(destination):
-    entries = [(ROOT / 'sdow' / name, 'sdow/' + name) for name in BACKEND]
-    entries += [(ROOT / 'infra/gcp' / name, 'deploy/' + name) for name in DEPLOY]
-    entries += [(ROOT / 'infra/gcp/requirements.lock', 'requirements.lock'),
-                (ROOT / 'sdow/rust/search.rs', 'rust_search.rs'),
-                (ROOT / 'sql/createSearchesTable.sql', 'createSearchesTable.sql')]
+def entries(root):
+    entries = [(root / 'sdow' / name, 'sdow/' + name) for name in BACKEND]
+    entries += [(root / 'infra/gcp' / name, 'deploy/' + name) for name in DEPLOY]
+    entries += [(root / 'infra/gcp/requirements.lock', 'requirements.lock'),
+                (root / 'sdow/rust/search.rs', 'rust_search.rs'),
+                (root / 'sql/createSearchesTable.sql', 'createSearchesTable.sql')]
+    return entries
+
+
+def build(destination, root=ROOT):
     with tarfile.open(destination, 'x:gz') as archive:
-        for source, name in entries:
+        for source, name in entries(root):
             if not source.is_file():
                 raise FileNotFoundError(source)
             info = archive.gettarinfo(str(source), arcname=name)

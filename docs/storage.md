@@ -24,6 +24,8 @@ Search backups and cutover transfer files become eligible for deletion at 30 day
 
 ## Deployment artifacts
 
+Keep the active and rollback application bundles and revision records under `apps/SHA256/` alongside all required bootstrap sets. Check the [release record](deploying-backend-code.md) before retiring any prefix.
+
 Each deployment has an immutable set in `sdow-prod-deployments` containing its application bundle, graph, and metadata. Its path includes the dataset date and a unique deployment identifier. Record the expected hashes and prevent overwrites.
 
 The VM normally serves from its own disk, but can need these artifacts to rebuild. Keep the active set. During a deployment, keep the old and new sets until the new VM is healthy and serving traffic and a new backup has been restored and verified. Then retire the old VM and rollback option, confirm nothing needs the old set, and remove it.
