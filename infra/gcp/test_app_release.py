@@ -1,0 +1,88 @@
+import hashlib
+import io
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from infra.gcp import app_release as app
+from infra.gcp.build_bundle import build
+
+
+class PreparationTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.bundle = self.root / 'app.tar.gz'
+        self.digest = build(self.bundle)
+        self.uri = 'gs://example/apps/test/app.tar.gz'
+        self.enterContext(mock.patch.object(app, 'ROOT', self.root))
+        self.enterContext(mock.patch.object(app, 'LOCK', self.root / 'lock'))
+        self.real_fetch = app.fetch
+        self.fetch = self.enterContext(mock.patch.object(app, 'fetch', side_effect=self.copy))
+        self.build = self.enterContext(mock.patch.object(app, 'build', side_effect=self.compile))
+
+    def copy(self, uri, digest, destination):
+        data = self.bundle.read_bytes()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+        destination.write_bytes(data)
+
+    def compile(self, root):
+        for name in ('venv/bin/gunicorn', 'rust-search'):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch(mode=0o755)
+
+    def test_retry_and_reuse(self):
+        self.build.side_effect = RuntimeError
+        with self.assertRaises(RuntimeError):
+            app.prepare(self.uri, self.digest)
+        self.build.side_effect = self.compile
+        path = app.prepare(self.uri, self.digest)
+        self.assertFalse((path / 'deploy').exists())
+        self.assertEqual(path, app.prepare(self.uri, self.digest))
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertEqual(self.build.call_count, 2)
+
+    def test_preflight(self):
+        with app.exclusive(), self.assertRaises(BlockingIOError), app.exclusive():
+            self.fail()
+        with self.assertRaises(ValueError):
+            app.prepare(self.uri, '../escape')
+        with mock.patch.object(app.shutil, 'disk_usage', return_value=mock.Mock(free=0)):
+            with self.assertRaises(OSError):
+                app.prepare(self.uri, self.digest)
+        self.fetch.assert_not_called()
+
+    def test_reject_unexpected_members(self):
+        for name, kind in [('../escape', tarfile.REGTYPE), ('sdow/server.py', tarfile.SYMTYPE),
+                           ('data/graph.bin', tarfile.REGTYPE)]:
+            with self.subTest(name=name):
+                with tarfile.open(self.bundle, 'w:gz') as archive:
+                    member = tarfile.TarInfo(name)
+                    member.type = kind
+                    archive.addfile(member, io.BytesIO())
+                with self.assertRaises(ValueError):
+                    app.unpack(self.bundle, self.root)
+
+    def test_unknown_directory_preserved(self):
+        release = app.prepare(self.uri, self.digest)
+        (release / 'release.json').unlink()
+        with self.assertRaises(ValueError):
+            app.prepare(self.uri, self.digest)
+        self.assertTrue((release / 'rust-search').exists())
+
+    def test_incomplete_build_never_published(self):
+        self.build.side_effect = None
+        with self.assertRaises(ValueError):
+            app.prepare(self.uri, self.digest)
+        self.assertFalse((self.root / 'releases' / self.digest / 'release.json').exists())
+
+    def test_bad_checksum_never_published(self):
+        responses = [io.BytesIO(b'{"access_token":"test"}'), io.BytesIO(b'wrong')]
+        with mock.patch.object(app.urllib.request, 'urlopen', side_effect=responses):
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                self.real_fetch(self.uri, self.digest, self.root / 'bad')
+        self.assertFalse((self.root / 'bad').exists())
