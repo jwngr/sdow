@@ -170,6 +170,8 @@ def main():
         print(args.action, target['project'], target['zone'], target['instance'], target['id'],
               revision or args.artifact or '', flush=True)
         return
+    # Even for mutations, verify the VM identity, bucket and dataset over SSH
+    # before writing the storage lock or uploading a release.
     status = remote(target, 'status')
     bucket = releases.open_bucket(target['bucket'], target['project'])
     if args.action == 'status':

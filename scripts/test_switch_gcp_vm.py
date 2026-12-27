@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from google.api_core.exceptions import NotFound
+
 from scripts import switch_gcp_vm as switch
 
 
@@ -152,9 +154,13 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(remote.call_count, 2)
         self.assertEqual(self.cloud.old['status'], 'TERMINATED')
 
-    def test_missing_rollback_object_blocks_cutover(self):
-        self.assertEqual(self.cli(object_error=[None, ValueError('missing object')]), 1)
-        self.assertEqual(self.cloud.ops, [])
+    def test_missing_release_object_blocks_cutover_without_disclosing_storage_path(self):
+        for index, role in enumerate(('active', 'previous')):
+            missing = NotFound('gs://private-bucket/private-path/app.tar.gz')
+            with self.subTest(role=role), contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(self.cli(object_error=[None] * index + [missing]), 1)
+                self.assertEqual(errors.getvalue(), f'VM switch: Missing {role} release bundle. Refusing cutover.\n')
+                self.assertEqual(self.cloud.ops, [])
 
     def test_stale_candidate_or_source_blocks_even_lossy_switch(self):
         for paused in (False, True):

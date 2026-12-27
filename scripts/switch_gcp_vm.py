@@ -14,6 +14,8 @@ import re
 import subprocess
 import sys
 
+from google.api_core.exceptions import NotFound
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts import deploy_gcp_app as deploy, release_record as releases
 
@@ -171,9 +173,13 @@ def guarded_switch(args):
 
         # Preparation may have happened days ago. Confirm that the next
         # replacement and rollback still have their off-disk recovery sources.
-        releases.verify_object(bucket, record['active'])
-        if record['previous']:
-            releases.verify_object(bucket, record['previous'])
+        for role in ('active', 'previous'):
+            if role == 'previous' and record[role] is None:
+                continue
+            try:
+                releases.verify_object(bucket, record[role])
+            except NotFound:
+                raise RuntimeError(f'Missing {role} release bundle. Refusing cutover.') from None
 
         def verify(source, candidate):
             digest = record['active']['sha256']
