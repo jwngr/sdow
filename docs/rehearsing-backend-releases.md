@@ -4,13 +4,13 @@ Run this on a disposable VM in `sdow-staging` with synthetic data and private te
 
 ## Connect through IAP
 
-Use an isolated VPC, an auto-deleting `sdow-rehearse-*` VM, and a dedicated keyless service account. Set `VPC` to the rehearsal network name and `VM_ACCOUNT` to the VM’s service account email. Create the rehearsal’s only ingress rule. [Google’s IAP setup guide](https://docs.cloud.google.com/iap/docs/using-tcp-forwarding)
+Use an isolated VPC and auto-deleting `sdow-rehearse-*` VMs with separate keyless service accounts. Set `VPC` to the rehearsal network name and `VM_ACCOUNTS` to both service account emails, separated by a comma. Create the rehearsal’s only ingress rule. [Google’s IAP setup guide](https://docs.cloud.google.com/iap/docs/using-tcp-forwarding)
 
 ```sh
 gcloud compute firewall-rules create "${VPC}-iap-ssh" \
   --project=sdow-staging --network="$VPC" --direction=INGRESS \
   --action=ALLOW --rules=tcp:22 --source-ranges=35.235.240.0/20 \
-  --target-service-accounts="$VM_ACCOUNT"
+  --target-service-accounts="$VM_ACCOUNTS"
 ```
 
 Enable OS Login and guest attributes on the VM with `enable-oslogin=TRUE,enable-guest-attributes=TRUE,block-project-ssh-keys=TRUE`. The operator needs IAP tunnel access and OS Admin Login for `sudo`. For a private VM that needs outbound package downloads, use Cloud NAT.
@@ -50,8 +50,8 @@ The first two cases must leave the serving release alone. Every switch failure m
 
 1. Put the address marker back on the first VM. Roll back twice to verify both directions, then independently restore a fresh backup. Reboot and check `DATASET_REUSED`, unchanged artifact download count, the selected release, and HTTPS. Run `bootstrap` and check that the release override disappears. Roll back to a managed release whose digest differs from the bootstrap.
 2. Start a candidate with the same bootstrap artifacts, its own backup bucket, and `allow_empty_history = false`. Use a separate staging external IP during preparation. Confirm the candidate starts without history and rejects publication. Follow [candidate initialization](deploying-backend-code.md#restore-a-candidate). Confirm it rejects a second initialization and verify its disposable backup.
-3. Use the [replacement procedure](deploying-a-new-server.md#prepare-the-candidate) to set up the persistent pause and a private rehearsal transfer bucket with public access prevention enforced. Pause both writers and try the switch while the candidate is still on bootstrap. It must refuse the stale release before stopping the first VM or moving the address. Resume both rehearsal services before continuing.
-4. Run `restore` with both targets. Confirm the shared release record’s object generation is unchanged. Reboot the candidate and check the running release. Pause both writers, transfer the synthetic history, and move the staging address using the replacement procedure. Resume the candidate and verify HTTPS. Roll back on the new address holder and check that it selects the shared previous release. Restore a final backup and confirm the transferred history is present.
+3. Use the [replacement procedure](deploying-a-new-server.md#prepare-the-candidate) to set up the persistent pause and a private rehearsal transfer bucket with public access prevention enforced. Pause both writers and try the switch while the candidate is still on bootstrap. It must refuse the stale release before stopping the first VM or moving the address. Remove `/var/lib/sdow-control/cutover-paused` on both VMs and start `sdow-trial.service` on each. Leave both backup timers off.
+4. Run `restore` with both targets. Confirm the shared release record’s object generation is unchanged. Reboot the candidate and check the running release. Pause both writers, transfer the synthetic history, and move the staging address using the replacement procedure. Resume the candidate and verify HTTPS. Roll back on the new address holder and check that it selects the shared previous release. Take a fresh backup after rollback. If that bucket already has a backup from the current UTC minute, wait until the next minute. Restore the backup and confirm the transferred history is present.
 
 ## Clean up
 
