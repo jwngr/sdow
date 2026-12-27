@@ -36,6 +36,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Deploy through the pinned staging workflow after the unprivileged build.
   preview:
     needs: build
     permissions:
