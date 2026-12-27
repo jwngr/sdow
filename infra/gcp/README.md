@@ -72,6 +72,10 @@ The VM installs Python dependencies from the hash-verified `requirements.lock`. 
 
 VMs install and enable Debian's `sysstat`, which collects local system activity in `/var/log/sysstat`. The `HISTORY` setting controls retention. Use `sar -r` for memory and cache history and `sar -B` for paging, including major faults. To inspect a previous day, pass `-f /var/log/sysstat/saDD`, replacing `DD` with the VM's day of the month. History stays on that VM and is lost when its disk is deleted; save it before retiring a VM if needed. Samples show trends and interval averages.
 
+## Backend rehearsals
+
+Use the [staging rehearsal runbook](../../docs/rehearsing-backend-releases.md) to set up an isolated VM and connect through IAP with OS Login.
+
 ## Frontend previews
 
 Same-repository PRs build the frontend without cloud credentials, then deploy a preview to Firebase Hosting in `sdow-staging` using the `sdow-hosting-preview` service account. Previews expire after the interval configured in the deployment workflow and call the production search API. Hosting Admin lets this account manage staging Hosting sites, but grants no production access.
