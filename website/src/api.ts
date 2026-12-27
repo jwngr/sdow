@@ -54,8 +54,6 @@ export async function fetchPageDetails(ids: readonly WikipediaPageId[], signal: 
     signal,
   });
 
-  // During a backend rollback, the older search response includes its own card fields.
-  if (response.status === 404) return null;
   if (!response.ok) throw new Error('Page details are unavailable.');
   const data: {pages: Record<WikipediaPageId, WikipediaPageDetails>} = await response.json();
   return data.pages;

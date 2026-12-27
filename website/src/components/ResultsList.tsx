@@ -146,7 +146,7 @@ const ResultListItem: React.FC<{
     const page = pagesById[pageId];
     if (!page) return null;
     const {title, url} = page;
-    const {description, thumbnailUrl} = {...page, ...details[pageId]};
+    const {description, thumbnailUrl} = details[pageId] ?? {};
 
     const descriptionContent = description ? (
       <PageDescription>{description}</PageDescription>
@@ -203,10 +203,6 @@ const ResultCards: React.FC<{
       .then((pages) => {
         if (controller.signal.aborted) return;
         activeRequest.current = null;
-        if (pages === null) {
-          completedBatches.current = MAX_DETAIL_BATCHES;
-          return;
-        }
         completedBatches.current += 1;
         // Remember absent fields too so a deleted page gets queried just once.
         setDetails((previous) => ({
