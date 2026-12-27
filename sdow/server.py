@@ -15,6 +15,7 @@ from werkzeug.exceptions import HTTPException
 from sdow.database import Database
 from sdow.rust_search import RustSearchError
 from sdow.helpers import InvalidRequest, fetch_wikipedia_pages_info
+from sdow.logging_utils import RemoveRequestMetadata, deployment_versions, safe_error
 
 
 # Connect to the SDOW database.
@@ -22,6 +23,7 @@ data_dir = os.environ.get('SDOW_DATA_DIR', '.')
 metadata_path = os.path.join(data_dir, 'metadata.sqlite')
 searches_path = os.path.join(data_dir, 'searches.sqlite')
 graph_path = os.path.join(data_dir, 'graph.bin')
+versions = deployment_versions(data_dir)
 database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path),
                     searches_database=os.environ.get('SDOW_SEARCHES_DATABASE', searches_path),
                     graph_path=os.environ.get('SDOW_GRAPH_PATH', graph_path))
@@ -46,7 +48,10 @@ def load_app(environment='dev'):
   if environment == 'prod':
     print('[INFO] Starting app in production mode with remote logging enabled...')
     logging_client = google.cloud.logging.Client()
-    logging_client.setup_logging()
+    handler = logging_client.get_default_handler()
+    # Run before Google's filter infers metadata from the active Flask request.
+    handler.filters.insert(0, RemoveRequestMetadata())
+    google.cloud.logging.handlers.setup_logging(handler)
 
   return app
 
@@ -55,8 +60,7 @@ def load_app(environment='dev'):
 @app.errorhandler(Exception)
 def unhandled_exception_handler(error):
   '''Unhandled exception handler.'''
-  # Do not copy search request bodies into cloud logs.
-  logging.exception('Internal server error: %s', error)
+  logging.error({'event': 'internal_server_error', **safe_error(error)})
 
   return jsonify({
       'error': 'An unexpected internal server error occurred. Please try again.'
@@ -66,7 +70,6 @@ def unhandled_exception_handler(error):
 @app.errorhandler(404)
 def route_not_found_handler(error):
   '''Route not found handler.'''
-  logging.debug('Route not found: {0} {1}'.format(request.method, request.path))
   return jsonify({
       'error': 'Route not found: {0} {1}'.format(request.method, request.path)
   }), 404
@@ -83,7 +86,18 @@ def http_exception_handler(error):
 
 @app.errorhandler(RustSearchError)
 def rust_search_error_handler(error):
-  logging.warning('Rust search unavailable: %s', error)
+  reasons = {
+      'Rust search deadline exceeded': 'search_timeout',
+      'Rust search queue deadline exceeded': 'queue_timeout',
+      'Rust search queue is full': 'queue_full',
+      'Rust worker memory limit exceeded': 'worker_memory_limit',
+      'Rust worker pool memory limit exceeded': 'pool_memory_limit',
+      'Rust search response limit exceeded': 'response_limit',
+      'Rust worker restart rate limit exceeded': 'restart_limit',
+      'Rust graph worker exited during search': 'worker_exited',
+  }
+  logging.warning({'event': 'rust_search_unavailable', 'reason': reasons.get(str(error), 'other'),
+                   **safe_error(error)})
   return jsonify({'error': 'Search could not be completed within the local resource limits. Please try again.'}), 503
 
 
@@ -150,7 +164,9 @@ def shortest_paths_route():
 
   # No paths found.
   if len(paths) == 0:
-    logging.info('No paths found from {0} to {1}'.format(source_page_id, target_page_id))
+    logging.info({'event': 'no_path_found', 'duration_ms': round((time.time() - start_time) * 1000),
+                  'source_redirected': is_source_redirected, 'target_redirected': is_target_redirected,
+                  **versions})
     response['paths'] = []
     response['pages'] = []
   # Paths found
@@ -174,6 +190,6 @@ def shortest_paths_route():
     })
   except Exception as e:
     # Log the error and continue.
-    logging.error('An unexpected error occurred while inserting result: {0}'.format(e))
+    logging.error({'event': 'history_write_failed', **safe_error(e)})
 
   return jsonify(response)

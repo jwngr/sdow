@@ -32,4 +32,4 @@ The VM normally serves from its own disk, but can need these artifacts to rebuil
 
 Terraform state is private, versioned, and protected by soft delete. Keep a tested state recovery path.
 
-Python application logs go to Cloud Logging. Gunicorn output is also available in the VM's systemd journal. Keep request bodies and credentials out of logs.
+The application's Cloud Logging handler omits HTTP request metadata, and its own events omit search titles and IDs. No-path events include duration, redirect flags, and the deployment's application and graph digests. Gunicorn access output remains in the VM's systemd journal and can contain request URLs; keep it private.

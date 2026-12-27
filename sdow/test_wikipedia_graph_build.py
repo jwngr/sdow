@@ -80,8 +80,10 @@ class PipelineTest(unittest.TestCase):
         database.fetch_page_titles.side_effect = lambda values: {value: f'Local {value}' for value in values}
         response = mock.Mock()
         response.json.return_value = {'query': {'pages': {str(i): {'title': f'Remote {i}', 'fullurl': f'https://example.org/{i}'} for i in range(1, 51)}}}
-        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('sdow.helpers.requests.get', side_effect=[response, requests.Timeout('timeout')]):
+        with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'}), mock.patch('sdow.helpers.requests.get', side_effect=[response, requests.Timeout('private-request-url')]), mock.patch('sdow.helpers.logging.warning') as warning:
             pages = fetch_wikipedia_pages_info([str(i) for i in range(1, 53)], database)
+        self.assertEqual(warning.call_args.args[0]['reason'], 'timeout')
+        self.assertNotIn('private-request-url', str(warning.call_args))
         self.assertEqual(len(pages), 52)
         self.assertEqual(pages[1]['title'], 'Remote 1')
         self.assertEqual(pages[52]['title'], 'Local 52')
@@ -251,12 +253,15 @@ class PipelineTest(unittest.TestCase):
             else:
                 with mock.patch.dict(os.environ, {'SDOW_DATABASE': str(artifact/'metadata.sqlite'), 'SDOW_SEARCHES_DATABASE': str(artifact/'searches.sqlite'), 'SDOW_GRAPH_PATH': str(artifact/'graph.bin')}):
                     from sdow import server
-                    with mock.patch.object(server.google.cloud.logging, 'Client') as cloud_client:
+                    with mock.patch.object(server.google.cloud.logging, 'Client') as cloud_client, mock.patch.object(server.google.cloud.logging.handlers, 'setup_logging') as setup_logging:
+                        handler = cloud_client.return_value.get_default_handler.return_value
+                        handler.filters = []
                         self.assertIs(server.load_app('prod'), server.app)
-                        cloud_client.return_value.setup_logging.assert_called_once_with()
+                        setup_logging.assert_called_once_with(handler)
+                        self.assertIsInstance(handler.filters[0], server.RemoveRequestMetadata)
                     from werkzeug.exceptions import BadRequest
                     client = server.app.test_client()
-                    with mock.patch.object(server.logging, 'exception') as error_log:
+                    with mock.patch.object(server.logging, 'error') as error_log:
                         missing = client.get('/missing')
                         self.assertEqual(missing.status_code, 404)
                         wrong_method = client.get('/paths')
@@ -267,10 +272,23 @@ class PipelineTest(unittest.TestCase):
                             bad_request = client.post('/paths', json={'source': 'A', 'target': 'B'})
                         self.assertEqual(bad_request.status_code, 400)
                         error_log.assert_not_called()
-                    with mock.patch.object(server.database, 'fetch_page', side_effect=RuntimeError('synthetic failure')), mock.patch.object(server.logging, 'exception') as error_log:
+                    with mock.patch.object(server.database, 'fetch_page', side_effect=RuntimeError('synthetic failure private-search')), mock.patch.object(server.logging, 'error') as error_log:
                         failed = server.app.test_client().post('/paths', json={'source': 'private-search', 'target': 'B'})
                         self.assertEqual(failed.status_code, 500)
+                        self.assertEqual(error_log.call_args.args[0]['event'], 'internal_server_error')
                         self.assertNotIn('private-search', str(error_log.call_args))
+                    with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'private-search', True), (2, 'other-private', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as info_log:
+                        empty = client.post('/paths', json={'source': 'private-search', 'target': 'other-private'})
+                    self.assertEqual(empty.status_code, 200)
+                    event = info_log.call_args.args[0]
+                    self.assertEqual(event['event'], 'no_path_found')
+                    self.assertTrue(event['source_redirected'])
+                    self.assertFalse(event['target_redirected'])
+                    self.assertGreaterEqual(event['duration_ms'], 0)
+                    self.assertNotIn('private-search', str(event))
+                    self.assertNotIn('other-private', str(event))
+                    self.assertNotIn('source_id', event)
+                    self.assertNotIn('target_id', event)
                     with mock.patch.object(server, 'fetch_wikipedia_pages_info', return_value={'1': {}, '2': {}, '5': {}}):
                         response = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                         def request(_):

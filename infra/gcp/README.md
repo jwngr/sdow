@@ -49,6 +49,6 @@ The VM writes verified SQLite history backups to `sdow-prod-search-backups`. Uni
 
 Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `cutover_acl_mode` when both VMs need to transfer through a different shared bucket. These settings affect temporary IAM grants without changing the VM's backup configuration.
 
-The health check reports problems with the service, disk space, backup freshness and certificate. Python application logs go to Cloud Logging. Gunicorn output is available through `journalctl -u sdow-trial.service`. Keep request bodies and credentials out of logs.
+The health check reports problems with the service, disk space, backup freshness and certificate. Python application logs go to Cloud Logging without HTTP request metadata. Gunicorn output is available through `journalctl -u sdow-trial.service` and can include request URLs; keep it private. See the [storage guide](../../docs/storage.md) for application log details.
 
 The VM installs Python dependencies from the hash-verified `requirements.lock`. Regenerate it with Python 3.13 and `pip-compile --generate-hashes --strip-extras --output-file infra/gcp/requirements.lock requirements.txt` when direct requirements change, and test the lock on Linux before deploying.
