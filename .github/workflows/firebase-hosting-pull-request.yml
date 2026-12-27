@@ -8,6 +8,10 @@ on:
       - '.firebaserc'
       - '.github/workflows/firebase-hosting-pull-request.yml'
 
+concurrency:
+  group: frontend-preview-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions: {}
 
 jobs:
