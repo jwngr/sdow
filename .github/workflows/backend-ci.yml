@@ -50,6 +50,8 @@ jobs:
         with:
           python-version: '3.13'
       - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_wrapper: false
       - name: Validate Terraform
         run: |
           terraform -chdir=infra/gcp/example init -backend=false -input=false
