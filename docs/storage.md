@@ -3,7 +3,8 @@
 | Storage | Location | Purpose | Access |
 | --- | --- | --- | --- |
 | `sdow-prod-datasets` | `us-central1` | Published graphs, metadata, and historical datasets | Public object read, restricted publishing, Requester Pays |
-| `sdow-prod-search-backups` | `US` multi-region | Search-history backups and cutover recovery files | Private |
+| `sdow-prod-backups-20261227-02` | `US` multi-region | Active search backups and cutover recovery files | Private |
+| `sdow-prod-search-backups` | `US` multi-region | Previous deployment's backups | Private |
 | `sdow-prod-deployments` | `us-central1` | Application, graph, and metadata for each retained deployment | Private |
 | `sdow-prod-tfstate-1e99c77d` | `us-central1` | Terraform state | Private, infrastructure administrators |
 | Cloud Logging | Managed logging | Application logs | Restricted through Cloud Logging IAM |
@@ -17,6 +18,8 @@ The datasets bucket contains only public material. Requester Pays requires downl
 The [current download](data-source.md#latest) lives in `latest/` (Standard). The [publisher](building-wikipedia-graph.md#publish-a-dataset) writes previous versions directly to `archive/YYYYMMDD/` (Coldline). Budget for retrieval fees and a 90-day minimum storage duration. Keep [historical exports](data-source.md#all-releases) and reports indefinitely.
 
 ## Search backups
+
+Use the bucket in [the production root](../infra/gcp/production/main.tf) for current restores. The previous bucket remains in the separate [storage root](../infra/gcp/storage/main.tf).
 
 The VM service account can create backups. An authorized operator can read and restore them. Grant temporary access when needed for a cutover and remove it afterward. Monitor backup freshness and periodically verify restoration.
 
