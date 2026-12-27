@@ -55,7 +55,7 @@ The VM installs Python dependencies from the hash-verified `requirements.lock`. 
 
 ## Frontend previews
 
-Same-repository PRs build the frontend without cloud credentials, then deploy a preview to Firebase Hosting in `sdow-staging` using the `sdow-hosting-preview` service account. Previews call the production search API. Hosting Admin lets this account manage staging Hosting sites, but grants no production access.
+Same-repository PRs build the frontend without cloud credentials, then deploy a preview to Firebase Hosting in `sdow-staging` using the `sdow-hosting-preview` service account. Previews expire two days after the most recent deployment and call the production search API. Hosting Admin lets this account manage staging Hosting sites, but grants no production access.
 
 The `staging-preview/` Terraform root manages the preview identity and trust. Its state is in `sdow-staging-tfstate` under `hosting-preview`; the bucket is private, versioned, and protected by seven-day soft delete. The staging project needs the Firebase Hosting, IAM, IAM Credentials, Security Token Service, Cloud Resource Manager, and Service Usage APIs.
 

@@ -15,11 +15,12 @@ terraform {
 provider "google" { project = "sdow-staging" }
 
 locals {
-  project_id     = "sdow-staging"
-  project_number = "897093656770"
-  repository_id  = "27011227"
-  owner_id       = "4149793"
-  workflow_ref   = "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@e5e34dd2a6f1533a78e27ca953ed41c0a2808f3b"
+  project_id       = "sdow-staging"
+  project_number   = "897093656770"
+  repository_id    = "27011227"
+  owner_id         = "4149793"
+  old_workflow_ref = "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@e5e34dd2a6f1533a78e27ca953ed41c0a2808f3b"
+  new_workflow_ref = "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@20a36ed3cd98f5ce8d4763ec971993791b165e71"
 }
 
 resource "google_service_account" "preview" {
@@ -44,7 +45,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "assertion.repository_id == '${local.repository_id}'",
     "assertion.repository_owner_id == '${local.owner_id}'",
     "assertion.event_name == 'pull_request'",
-    "assertion.job_workflow_ref == '${local.workflow_ref}'",
+    "(assertion.job_workflow_ref == '${local.old_workflow_ref}' || assertion.job_workflow_ref == '${local.new_workflow_ref}')",
   ])
   oidc { issuer_uri = "https://token.actions.githubusercontent.com" }
 }
