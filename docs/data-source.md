@@ -17,7 +17,7 @@ The manifest records the dump date and input checksums as well as graph informat
 
 ## Search history schema
 
-Search history is private and stored separately in `searches.sqlite`. The `searches` table records `source_id`, `target_id`, `duration` in seconds, `degrees_count`, `paths_count`, and timestamp `t`. Its schema is defined in [`sql/createSearchesTable.sql`](../sql/createSearchesTable.sql). Paths themselves are not stored in the current schema. Keep this database and its backups private.
+The private `searches.sqlite` database stores the source and target page IDs, search duration, degree and path counts, and timestamp. See the [table definition](../sql/createSearchesTable.sql) and [retention policy](storage.md#live-search-history).
 
 ## Packed Wikipedia dataset downloads
 
