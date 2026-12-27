@@ -122,9 +122,7 @@ jobs:
               const body = `Visit the preview URL for this PR (updated for commit ${pr.head.sha.slice(0, 7)}):\n\n${url}\n\nExpires ${process.env.PREVIEW_EXPIRES}\n\n${marker}`;
               try {
                 const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
-                const old = comments.findLast(comment => comment.user?.type === 'Bot' &&
-                  (comment.body?.includes(marker) ||
-                   (comment.body?.includes('via [Firebase Hosting GitHub Action]') && comment.body?.includes(`https://sdow-staging--pr-${pr.number}-`))));
+                const old = comments.findLast(comment => comment.user?.type === 'Bot' && comment.body?.includes(marker));
                 if (old) {
                   await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
                 } else {
