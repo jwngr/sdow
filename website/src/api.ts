@@ -19,30 +19,51 @@ interface FetchShortestPathsResponse {
 export async function fetchShortestPaths({
   sourcePageTitle,
   targetPageTitle,
+  signal,
 }: {
   readonly sourcePageTitle: string;
   readonly targetPageTitle: string;
+  readonly signal?: AbortSignal;
 }): Promise<FetchShortestPathsResponse> {
   const response = await fetch(`${SDOW_API_URL}/paths`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({source: sourcePageTitle, target: targetPageTitle}),
+    signal,
   });
 
-  if (!response.ok) {
-    const data = (await response.json()) as ShortestPathsErrorResponse;
-    throw new Error(`Failed to find shortest path: ${data.error}`);
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    if (!response.ok) {
+      throw new Error(
+        'Whoops... Six Degrees of Wikipedia is temporarily unavailable. Please try again in a few seconds.'
+      );
+    }
+    throw new Error(
+      'Whoops... something is broken and has been reported. In the mean time, please try a different search.'
+    );
   }
 
-  const data = (await response.json()) as ShortestPathsApiResponse;
+  if (!response.ok) {
+    const error = data as Partial<ShortestPathsErrorResponse> | null;
+    throw new Error(
+      typeof error?.error === 'string'
+        ? `Failed to find shortest path: ${error.error}`
+        : 'Whoops... Six Degrees of Wikipedia is temporarily unavailable. Please try again in a few seconds.'
+    );
+  }
+
+  const pathsData = data as ShortestPathsApiResponse;
 
   return {
-    paths: data.paths.map((path) => path.map((pageId) => pageId.toString())),
-    pagesById: data.pages,
-    sourcePageTitle: data.sourcePageTitle,
-    targetPageTitle: data.targetPageTitle,
-    isSourceRedirected: data.isSourceRedirected,
-    isTargetRedirected: data.isTargetRedirected,
+    paths: pathsData.paths.map((path) => path.map((pageId) => pageId.toString())),
+    pagesById: pathsData.pages,
+    sourcePageTitle: pathsData.sourcePageTitle,
+    targetPageTitle: pathsData.targetPageTitle,
+    isSourceRedirected: pathsData.isSourceRedirected,
+    isTargetRedirected: pathsData.isTargetRedirected,
   };
 }
 
