@@ -50,8 +50,6 @@ def copy_once(bucket, source, target, storage_class):
     if existing is None:
         dest = bucket.blob(target)
         dest.storage_class = storage_class
-        if target.startswith('latest/'):
-            dest.cache_control = 'no-store'
         token = None
         while True:
             token, _, _ = dest.rewrite(source, token=token, if_generation_match=0,

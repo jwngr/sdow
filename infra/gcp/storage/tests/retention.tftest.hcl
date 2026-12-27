@@ -16,18 +16,14 @@ run "private_storage_retention" {
   }
 }
 
-run "only_archive_moves_to_coldline" {
+run "dataset_bucket_defaults" {
   command = plan
   assert {
     condition = (
       google_storage_bucket.datasets.requester_pays &&
       google_storage_bucket.datasets.uniform_bucket_level_access &&
-      google_storage_bucket.datasets.storage_class == "STANDARD" &&
-      one(one(google_storage_bucket.datasets.lifecycle_rule).action).type == "SetStorageClass" &&
-      one(one(google_storage_bucket.datasets.lifecycle_rule).action).storage_class == "COLDLINE" &&
-      toset(one(one(google_storage_bucket.datasets.lifecycle_rule).condition).matches_prefix) == toset(["archive/"]) &&
-      toset(one(one(google_storage_bucket.datasets.lifecycle_rule).condition).matches_storage_class) == toset(["STANDARD"])
+      google_storage_bucket.datasets.storage_class == "STANDARD"
     )
-    error_message = "Keep the default Standard and transition only archived Standard objects to Coldline."
+    error_message = "Keep uniform access, Requester Pays and Standard storage for current downloads."
   }
 }

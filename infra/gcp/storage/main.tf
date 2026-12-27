@@ -22,16 +22,6 @@ resource "google_storage_bucket" "datasets" {
   uniform_bucket_level_access = true
   requester_pays              = true
   storage_class               = "STANDARD"
-  lifecycle_rule {
-    action {
-      type          = "SetStorageClass"
-      storage_class = "COLDLINE"
-    }
-    condition {
-      matches_prefix        = ["archive/"]
-      matches_storage_class = ["STANDARD"]
-    }
-  }
   lifecycle { prevent_destroy = true }
 }
 
