@@ -1,6 +1,14 @@
-name: Run Frontend CI on push
+name: Frontend CI
 
-on: [push]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'website/**'
+      - '.prettierrc'
+      - '.prettierignore'
+      - '.github/workflows/frontend-ci.yml'
 
 permissions:
   contents: read
