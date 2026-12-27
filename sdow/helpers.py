@@ -31,22 +31,18 @@ def local_pages_info(page_ids, database):
 
 
 def fetch_wikipedia_pages_info(page_ids, database, timings=None):
-  """Fetched page information such as title, URL, and image thumbnail URL for the provided page IDs.
-
-  Args:
-    page_title: The page title to validate.
-
-  Returns:
-    None
-
-  Raises:
-    ValueError: If the provided page title is invalid.
-  """
-  pages_info = {}
-
+  """Fetch page details, reusing one connection for sequential batches."""
   if os.environ.get('SDOW_OFFLINE') == '1':
     return local_pages_info(page_ids, database)
 
+  # Keep cookies and connection state local to this search. Gunicorn can
+  # run searches for different users and wikis on concurrent threads.
+  with requests.Session() as session:
+    return _fetch_remote_pages(page_ids, database, timings, session)
+
+
+def _fetch_remote_pages(page_ids, database, timings, session):
+  pages_info = {}
   current_page_ids_index = 0
   while current_page_ids_index < len(page_ids):
     # Query at most 50 pages per request (given WikiMedia API limits)
@@ -78,7 +74,7 @@ def fetch_wikipedia_pages_info(page_ids, database, timings=None):
       api_url = base + '/w/api.php' if isinstance(base, str) else WIKIPEDIA_API_URL
       if timings is not None:
         timings['wikipedia_batches'] = timings.get('wikipedia_batches', 0) + 1
-      req = requests.get(api_url, params=query_params, headers=headers, timeout=(5, 15))
+      req = session.get(api_url, params=query_params, headers=headers, timeout=(5, 15))
       req.raise_for_status()
       payload = req.json()
       query = payload.get('query') if isinstance(payload, dict) else None

@@ -9,9 +9,19 @@ use std::{
 };
 unsafe extern "C" {
     fn mmap(a: *mut c_void, n: usize, p: i32, f: i32, fd: i32, o: i64) -> *mut c_void;
+    // The advice constants below are Linux-specific. madvise takes a native
+    // pointer and size_t, while our posix_fadvise binding assumes 64-bit off_t
+    // for both the file offset and length.
+    #[cfg(target_os = "linux")]
+    fn madvise(addr: *mut c_void, length: usize, advice: i32) -> i32;
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    fn posix_fadvise(fd: i32, offset: i64, len: i64, advice: i32) -> i32;
     fn munmap(a: *mut c_void, n: usize) -> i32;
 }
 struct Mapping {
+    // mmap survives closing the file, but posix_fadvise needs its descriptor.
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    file: File,
     ptr: *mut c_void,
     len: usize,
 }
@@ -26,7 +36,42 @@ impl Mapping {
         if ptr as isize == -1 {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self { ptr, len })
+        // Frontier vertices are scattered across the graph. On small VMs,
+        // automatic read-ahead can evict useful pages. Ask Linux to skip it
+        // and let prefetch() target the next batch instead.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            const MADV_RANDOM: i32 = 1;
+            madvise(ptr, len, MADV_RANDOM);
+        }
+        Ok(Self {
+            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            file: f,
+            ptr,
+            len,
+        })
+    }
+    // Without the Linux file advice binding, mmap loads pages on demand.
+    #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+    fn prefetch(&self, _offset: usize, _len: usize) {}
+
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    fn prefetch(&self, offset: usize, len: usize) {
+        // A zero length means "through EOF" to posix_fadvise. Skip empty lists.
+        if len == 0 {
+            return;
+        }
+        // Ask Linux to start these reads before the batch touches the mapping.
+        // Both hints are optional. If either fails, mmap still serves every read.
+        unsafe {
+            const POSIX_FADV_WILLNEED: i32 = 3;
+            posix_fadvise(
+                self.file.as_raw_fd(),
+                offset as i64,
+                len as i64,
+                POSIX_FADV_WILLNEED,
+            );
+        }
     }
     fn bytes(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) }
@@ -39,6 +84,9 @@ impl Drop for Mapping {
         }
     }
 }
+// Limit how many vertices we read ahead, even on very large frontiers.
+const BATCH: usize = 64;
+
 struct Graph {
     map: Mapping,
     n: usize,
@@ -64,8 +112,33 @@ impl Graph {
     fn u64(&self, p: usize) -> usize {
         u64::from_le_bytes(self.map.bytes()[p..p + 8].try_into().unwrap()) as usize
     }
+    fn block(&self, d: usize) -> usize {
+        8 + d * (8 * (self.n + 1) + 4 * self.m)
+    }
+    // Read degrees in batches. When comparing frontiers, a partial sum
+    // above the other side's total already proves which side is cheaper.
+    fn edge_count(&self, dir: usize, front: &[u32], limit: usize) -> usize {
+        let mut count = 0;
+        for batch in front.chunks(BATCH) {
+            // Two adjacent u64 offsets give each vertex's degree. Defer reading
+            // the actual links until we know which frontier to expand.
+            if batch.len() > 1 {
+                for &v in batch {
+                    self.map.prefetch(self.block(dir) + 8 * v as usize, 16);
+                }
+            }
+            for &v in batch {
+                let (start, end, _) = self.range(dir, v);
+                count += end - start;
+                if count > limit {
+                    return count;
+                }
+            }
+        }
+        count
+    }
     fn range(&self, d: usize, v: u32) -> (usize, usize, usize) {
-        let b = 8 + d * (8 * (self.n + 1) + 4 * self.m);
+        let b = self.block(d);
         let i = v as usize;
         let start = self.u64(b + 8 * i);
         let end = self.u64(b + 8 * (i + 1));
@@ -109,53 +182,70 @@ impl Side {
         current.pop();
     }
 }
+// Count the shorter frontier first. Ties still expand backward so the
+// order of paths returned by the worker stays the same.
+fn expand_forward(g: &Graph, forward: &[u32], backward: &[u32]) -> bool {
+    if forward.len() <= backward.len() {
+        let cost = g.edge_count(0, forward, usize::MAX);
+        cost < g.edge_count(1, backward, cost)
+    } else {
+        let cost = g.edge_count(1, backward, usize::MAX);
+        g.edge_count(0, forward, cost) < cost
+    }
+}
+
 fn paths(g: &Graph, s: u32, t: u32) -> Vec<Vec<u32>> {
     if s == t {
         return vec![vec![s]];
     }
     let (mut a, mut b) = (Side::new(s), Side::new(t));
     while !a.front.is_empty() && !b.front.is_empty() {
-        let ac: usize = a
-            .front
-            .iter()
-            .map(|&v| {
-                let (x, y, _) = g.range(0, v);
-                y - x
-            })
-            .sum();
-        let bc: usize = b
-            .front
-            .iter()
-            .map(|&v| {
-                let (x, y, _) = g.range(1, v);
-                y - x
-            })
-            .sum();
-        let (side, dir) = if ac < bc { (&mut a, 0) } else { (&mut b, 1) };
+        let (side, opposite, dir) = if expand_forward(g, &a.front, &b.front) {
+            (&mut a, &b, 0)
+        } else {
+            (&mut b, &a, 1)
+        };
+        let opposite_depth = opposite.dist[&opposite.front[0]];
+        let mut found = false;
         let mut next = Vec::new();
         let old = std::mem::take(&mut side.front);
-        for v in old {
-            let (x, y, base) = g.range(dir, v);
-            let depth = side.dist[&v] + 1;
-            for e in x..y {
-                let w = g.u32(base + 4 * e);
-                assert!((w as usize) < g.n);
-                let old = side.dist.get(&w).copied();
-                if old.is_none() {
-                    side.dist.insert(w, depth);
-                    next.push(w);
-                }
-                if old.is_none() || old == Some(depth) {
-                    side.add_parent(w, v);
+        for batch in old.chunks(BATCH) {
+            // Request only the chosen side's adjacency lists. Consume them
+            // in their original order, regardless of when each read finishes.
+            for &v in batch {
+                let (x, y, base) = g.range(dir, v);
+                g.map.prefetch(base + 4 * x, 4 * (y - x));
+            }
+            for &v in batch {
+                let (x, y, base) = g.range(dir, v);
+                let depth = side.dist[&v] + 1;
+                for e in x..y {
+                    let w = g.u32(base + 4 * e);
+                    assert!((w as usize) < g.n);
+                    // Once the frontiers meet, finish this layer for every shortest
+                    // path, but only record parents at the opposite frontier.
+                    if opposite.dist.get(&w) == Some(&opposite_depth) {
+                        found = true;
+                    } else if found {
+                        continue;
+                    }
+                    let old = side.dist.get(&w).copied();
+                    if old.is_none() {
+                        side.dist.insert(w, depth);
+                        next.push(w);
+                    }
+                    if old.is_none() || old == Some(depth) {
+                        side.add_parent(w, v);
+                    }
                 }
             }
         }
         side.front = next;
-        if !a.front.is_empty() && !b.front.is_empty() {
-            let opposite = b.dist[&b.front[0]];
+        if found && !b.front.is_empty() {
+            let backward_depth = b.dist[&b.front[0]];
             let mut results = Vec::new();
             for &meeting in &a.front {
-                if b.dist.get(&meeting) == Some(&opposite) {
+                if b.dist.get(&meeting) == Some(&backward_depth) {
                     let (mut left, mut right, mut current) = (Vec::new(), Vec::new(), Vec::new());
                     a.collect(meeting, s, &mut current, &mut left);
                     b.collect(meeting, t, &mut current, &mut right);
