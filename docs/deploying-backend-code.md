@@ -36,6 +36,15 @@ For first adoption, deploy the original application unchanged using `--artifact 
 
 Keep the adjacent `.active` receipt and original artifact URIs in private durable operator storage. Update the record after every change. A lost connection or local receipt failure can occur after activation. Check VM status before retrying. Retain the bootstrap, active and previous bundles and their revision records. A clean replacement starts with the Terraform bootstrap version. Reapply the intended compatible artifact and verify it before promotion.
 
+## Reclaim disk space manually
+
+Each prepared release keeps its own virtual environment and Rust binary under `/opt/sdow/releases/`. Nothing prunes them automatically. Check `df -h /opt/sdow` and `sudo du -sh /opt/sdow/releases/*` before a release. Preparation requires at least 3 GiB free to start. Allow extra space for builds and history backups.
+
+1. Run `python3 scripts/deploy_gcp_app.py status --target "$target"`. Stop if an activation is pending, the running and active releases differ, or the result disagrees with the private receipt. Resolve any discrepancy before cleanup.
+2. Keep the active, running and previous releases, any additional rollback candidates, and all unfinished or unfamiliar directories. Select one retired release by its full 64-character digest. Check its `release.json` and confirm the matching artifact is retained off the VM.
+3. On the VM, open a root shell with `sudo flock --nonblock /run/sdow-bootstrap.lock /bin/bash`. If the lock is busy, wait until the operation finishes and start over. While holding it, recheck `/var/lib/sdow-control/application.json`, `systemctl cat sdow-trial.service` and `readlink /proc/$(systemctl show -p MainPID --value sdow-trial.service)/cwd`. Stop if state is missing, changed or pending, a cutover is paused, or any service still references the selected directory. The CLI also takes this lock, so run it outside the shell.
+4. Remove only the exact reviewed directory directly under `/opt/sdow/releases/`. Never use a wildcard, age cutoff or symlink. Leave the original installation, `.ready`, dataset, history, control files and cloud artifacts alone. Exit the shell to release the lock. Recheck disk space, release status, HTTPS health and a known search.
+
 ## Recovery
 
 ```sh
@@ -47,4 +56,6 @@ python3 scripts/deploy_gcp_app.py bootstrap --target "$target"
 
 Choose one recovery operation based on status. A failed switch attempts to restore and verify the prior release automatically. Use `recover` for pending work after interruption or unverified rollback, `rollback` for the previous successful release, or `bootstrap` for the original installation. Preserve pending state until recovery succeeds. Never bypass a cutover pause.
 
-If the tooling is unavailable, confirm that history is safe, no switch is running and no pause is in effect. Move only `/etc/systemd/system/sdow-trial.service.d/sdow-release.conf` to a private recovery directory. Run `sudo systemctl daemon-reload`, `sudo systemctl reset-failed sdow-trial.service` and `sudo systemctl restart sdow-trial.service`. Verify bootstrap health and a search. Preserve the control record and override for investigation. Reconcile the recorded release with the running service before resuming automated releases. Never alter `/opt/sdow/.ready`, the dataset or history during recovery.
+If the tooling is unavailable, confirm that history is safe, no switch is running and no pause is in effect. Move only `/etc/systemd/system/sdow-trial.service.d/sdow-release.conf` to a private recovery directory. Run `sudo systemctl daemon-reload`, `sudo systemctl reset-failed sdow-trial.service` and `sudo systemctl restart sdow-trial.service`. Verify bootstrap health and a search. Preserve the override for investigation. If an activation is pending, leave the control record in place and investigate before proceeding. Otherwise, after verifying bootstrap, archive `/var/lib/sdow-control/application.json` alongside the override if present. Confirm `status` reports bootstrap as both active and running before resuming deployments. Never alter `/opt/sdow/.ready`, the dataset or history during recovery.
+
+Before first adoption, run the [disposable VM rehearsal](rehearsing-backend-releases.md).
