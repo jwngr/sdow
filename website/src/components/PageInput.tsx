@@ -2,7 +2,7 @@ import debounce from 'lodash/debounce';
 import filter from 'lodash/filter';
 import forEach from 'lodash/forEach';
 import get from 'lodash/get';
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import Autosuggest from 'react-autosuggest';
 import styled from 'styled-components';
 
@@ -105,6 +105,16 @@ export const PageInput: React.FC<{
   readonly setPlaceholderText: (placeholderText: string) => void;
 }> = ({title, setTitle, placeholderText, setPlaceholderText}) => {
   const [suggestions, setSuggestions] = useState<readonly PageSuggestion[]>([]);
+  const requestId = useRef(0);
+  const requestController = useRef<AbortController | null>(null);
+  const renderedTitle = useRef(title);
+  const titleChangedByInput = useRef<string | null>(null);
+
+  const cancelSuggestions = useCallback(() => {
+    requestId.current += 1;
+    requestController.current?.abort();
+    requestController.current = null;
+  }, []);
 
   // Update placeholder text every 5 seconds when the title is empty.
   useEffect(() => {
@@ -117,7 +127,9 @@ export const PageInput: React.FC<{
     return () => clearInterval(intervalId);
   }, [setPlaceholderText, title]);
 
-  const loadSuggestions = useCallback(async (query: string) => {
+  const loadSuggestions = useCallback(async (query: string, id: number) => {
+    const controller = new AbortController();
+    requestController.current = controller;
     const url = new URL(WIKIPEDIA_API_URL);
     url.search = new URLSearchParams({
       action: 'query',
@@ -140,39 +152,99 @@ export const PageInput: React.FC<{
       const response = await fetch(url, {
         method: 'GET',
         headers: {'Api-User-Agent': SDOW_USER_AGENT},
+        signal: controller.signal,
       });
+      if (!response.ok) return;
 
       const data = await response.json();
+      if (id !== requestId.current || controller.signal.aborted) return;
 
       const pageResults = get(data, 'query.pages', {});
+      if (pageResults === null || typeof pageResults !== 'object') {
+        setSuggestions([]);
+        return;
+      }
       const newSuggestions: PageSuggestion[] = [];
       forEach(pageResults, (all) => {
+        if (!all || typeof all !== 'object') return;
         const {ns, title, terms, thumbnail} = all;
-        if (ns === 0) {
+        if (ns === 0 && typeof title === 'string') {
           let description = get(terms, 'description.0', '');
           description = description.charAt(0).toUpperCase() + description.slice(1);
           newSuggestions.push({title, description, thumbnailUrl: get(thumbnail, 'source')});
         }
       });
-      setSuggestions(filter(newSuggestions));
-    } catch (error) {
-      const defaultErrorMessage = 'Failed to fetch page suggestions from Wikipedia API.';
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (window as any).ga('send', 'exception', {
-        exDescription: get(error, 'response.data.error', defaultErrorMessage),
-        exFatal: false,
-      });
+      if (id === requestId.current && !controller.signal.aborted) {
+        setSuggestions(filter(newSuggestions));
+      }
+    } catch {
+      // Network errors and invalid JSON should leave the input usable and quiet.
+    } finally {
+      if (requestController.current === controller) requestController.current = null;
     }
   }, []);
 
+  // The debounced callback intentionally reads request refs only when it executes.
+  // eslint-disable-next-line react-hooks/refs
   const debouncedLoadSuggestions = useMemo(() => debounce(loadSuggestions, 300), [loadSuggestions]);
+
+  useEffect(() => {
+    if (renderedTitle.current !== title) {
+      renderedTitle.current = title;
+      if (titleChangedByInput.current === title) {
+        titleChangedByInput.current = null;
+      } else {
+        debouncedLoadSuggestions.cancel();
+        cancelSuggestions();
+        setSuggestions([]);
+      }
+    }
+  }, [cancelSuggestions, debouncedLoadSuggestions, title]);
+
+  useEffect(
+    () => () => {
+      debouncedLoadSuggestions.cancel();
+      cancelSuggestions();
+    },
+    [cancelSuggestions, debouncedLoadSuggestions]
+  );
+
+  const handleInputChange = useCallback(
+    (_: React.FormEvent<HTMLElement>, {newValue}: {newValue: string}) => {
+      titleChangedByInput.current = newValue;
+      debouncedLoadSuggestions.cancel();
+      cancelSuggestions();
+      setTitle(newValue);
+    },
+    [cancelSuggestions, debouncedLoadSuggestions, setTitle]
+  );
+
+  const handleSuggestionsFetchRequested = useCallback(
+    ({value}: {value: string}) => {
+      debouncedLoadSuggestions.cancel();
+      cancelSuggestions();
+      const id = requestId.current;
+      if (value.trim() === '') {
+        setSuggestions([]);
+        return;
+      }
+      debouncedLoadSuggestions(value, id);
+    },
+    [cancelSuggestions, debouncedLoadSuggestions]
+  );
+
+  const handleSuggestionsClearRequested = useCallback(() => {
+    debouncedLoadSuggestions.cancel();
+    cancelSuggestions();
+    setSuggestions([]);
+  }, [cancelSuggestions, debouncedLoadSuggestions]);
 
   return (
     <AutosuggestWrapper>
       <Autosuggest
         suggestions={suggestions}
-        onSuggestionsFetchRequested={({value}) => debouncedLoadSuggestions(value)}
-        onSuggestionsClearRequested={() => setSuggestions([])}
+        onSuggestionsFetchRequested={handleSuggestionsFetchRequested}
+        onSuggestionsClearRequested={handleSuggestionsClearRequested}
         getSuggestionValue={(suggestion) => suggestion.title}
         renderSuggestion={(suggestion) => (
           <PageInputSuggestion
@@ -183,7 +255,12 @@ export const PageInput: React.FC<{
         )}
         inputProps={{
           placeholder: placeholderText,
-          onChange: (_, {newValue}) => setTitle(newValue),
+          onChange: handleInputChange,
+          onBlur: () => {
+            debouncedLoadSuggestions.cancel();
+            cancelSuggestions();
+            setSuggestions([]);
+          },
           value: title,
         }}
       />
