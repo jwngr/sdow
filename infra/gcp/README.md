@@ -34,7 +34,7 @@ Rejections return JSON with CORS headers. HTTP 413 means the body was too large,
 
 Gunicorn runs one process with four threads. With two searches and one detail request active, a thread is still available for `/ok` or a preflight. The nginx caps include body upload and response delivery. They apply to the proxy and can release a slot if an upstream request outlasts the proxy timeout.
 
-Roll out the nginx configuration and thread count together using a [new candidate](../../docs/deploying-a-new-server.md) with a newly built bootstrap bundle. An application release alone leaves both host settings unchanged. The production root pins the serving VM's original thread count to preserve its startup script. Remove that pin when reconciling production with the promoted candidate.
+These nginx limits and the four-thread Gunicorn configuration are current on the serving backend. A replacement candidate receives them through its bootstrap bundle.
 
 ## Prepare artifacts
 
@@ -62,7 +62,7 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 
 The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's backup timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
 
-Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `cutover_acl_mode` when both VMs need to transfer through a different shared bucket. These settings affect temporary IAM grants without changing the VM's backup configuration.
+For replacement cutover, use the candidate's private uniform-access backup bucket as the shared transfer bucket. Set `cutover_bucket`, `cutover_acl_mode = "uniform"`, and `cutover_read_access = true` on both VM modules; grants are limited to `cutovers/` objects. The [replacement procedure](../../docs/deploying-a-new-server.md) explains this workflow and the fine-grained bucket alternative. These settings affect temporary IAM grants without changing either VM's backup configuration.
 
 The health check reports problems with the service, disk space, backup freshness and certificate. It writes fixed failure codes to the `sdow-health` Cloud Logging log; the HTTPS health signal continues to work if logging fails. Python application logs go to Cloud Logging without HTTP request metadata. Gunicorn output is available through `journalctl -u sdow-trial.service` and can include request URLs; keep it private. See the [storage guide](../../docs/storage.md) for application log details.
 
