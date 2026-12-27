@@ -4,7 +4,7 @@ The application has a Rust search worker, a Python Flask API, and a React/TypeSc
 
 To run the website, install Node.js using the version in `website/.nvmrc`, then run `npm ci` and `npm start` in `website/`. The development site runs at `http://localhost:3000`.
 
-Run the backend tests from the repository root with Python 3.11 or newer, Rust and the dependencies in `requirements.txt`:
+Run the backend tests from the repository root with Python 3.11 or newer, Rust and the dependencies in `requirements.txt` and `scripts/requirements-datasets.txt`:
 
 ```sh
 python -m unittest discover -s sdow -p 'test_*.py' -v
