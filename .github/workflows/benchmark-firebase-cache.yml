@@ -1,0 +1,36 @@
+name: Benchmark Firebase CLI cache
+on:
+  push:
+    branches: [bench/firebase-npx-cache]
+permissions: {}
+jobs:
+  cold:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore empty npm executable cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.npm/_npx
+          key: firebase-npx-benchmark-${{ github.run_id }}
+      - name: Run Firebase CLI without a cache
+        run: |
+          start=$(date +%s%3N)
+          npx --yes firebase-tools@15.11.0 --version
+          end=$(date +%s%3N)
+          echo "cold_ms=$((end - start))"
+  warm:
+    needs: cold
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore npm executable cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.npm/_npx
+          key: firebase-npx-benchmark-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Run Firebase CLI with a cache
+        run: |
+          start=$(date +%s%3N)
+          npx --yes firebase-tools@15.11.0 --version
+          end=$(date +%s%3N)
+          echo "warm_ms=$((end - start))"
