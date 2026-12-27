@@ -17,7 +17,7 @@ FAILURE_CODES = frozenset({
     'nginx_inactive', 'sdow-trial.service_inactive', 'backend_unhealthy',
     'backend_unreachable', 'disk_below_2gib', 'backup_stale', 'backup_unverified',
     'backup_failed', 'scheduled_backup_failed', 'tls_invalid_or_expiring',
-    'health_check_error',
+    'health_check_error', 'health_marker_write_failed',
 })
 
 
@@ -87,8 +87,12 @@ def main():
     target = CONTROL / 'unhealthy'
     if problems:
         temporary = CONTROL / '.unhealthy.tmp'
-        temporary.write_text(','.join(problems) + '\n')
-        os.replace(temporary, target)
+        try:
+            temporary.write_text(','.join(problems) + '\n')
+            os.replace(temporary, target)
+        except OSError:
+            # Reporting must still be attempted if the local disk or marker fails.
+            problems = [*problems, 'health_marker_write_failed']
         print('SDOW_HEALTH_FAIL ' + ','.join(problems), flush=True)
         report_failure(problems)
         raise SystemExit(1)

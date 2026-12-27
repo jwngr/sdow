@@ -51,6 +51,23 @@ class HealthCheckTest(unittest.TestCase):
             self.assertEqual(result.exception.code, 1)
             self.assertEqual((root / 'unhealthy').read_text(), 'backup_failed\n')
 
+    def test_marker_write_or_replace_failure_still_reports_codes(self):
+        for failure in ('write', 'replace'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                if failure == 'write':
+                    (root / '.unhealthy.tmp').mkdir()
+                replace = (mock.patch.object(health_check.os, 'replace', side_effect=OSError('sensitive detail'))
+                           if failure == 'replace' else mock.patch.object(health_check.os, 'replace', wraps=health_check.os.replace))
+                with mock.patch.object(health_check, 'CONTROL', root), \
+                     mock.patch.object(health_check, 'collect_problems', return_value=['disk_below_2gib']), \
+                     mock.patch.object(health_check, 'report_failure') as report, replace:
+                    with self.assertRaises(SystemExit) as result:
+                        health_check.main()
+                self.assertEqual(result.exception.code, 1)
+                report.assert_called_once_with(['disk_below_2gib', 'health_marker_write_failed'])
+                self.assertFalse((root / 'unhealthy').exists())
+
     def test_cloud_payload_contains_only_allowlisted_codes(self):
         from google.cloud import logging as cloud_logging
         with mock.patch.object(cloud_logging, 'Client') as client:
