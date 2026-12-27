@@ -15,7 +15,7 @@ Account for the current repository, clean up completed work, and finish with the
 - **Active use vs. lingering sessions:** A lingering chat or unverified agent-app reservation is never proof of active work or a blocker—do not mention it, and do not hold back a merged, clean worktree just because you cannot confirm whether an app session still points to it.
 - **Ambiguity goes to Decide:** Put ambiguous PR evidence, uncommitted work, extra commits, locked/inaccessible worktrees, changed agent papercuts (if the repo has a papercut log), and non-regenerable ignored files under **Decide**—never **Clean up** or **In progress**.
 - **Ignored files:** Classify by what they actually are. Dependencies, builds, and caches are normally regenerable; `.env`, local databases, browser captures, and unexplained files need a decision. Never assume ignored files are disposable just because they are ignored.
-- **Explicit approval:** Require explicit approval before deleting, backing up, or modifying checkouts. Silence is not approval; a blank Enter counts only if the UI explicitly presents and submits it as approval.
+- **Explicit approval:** Require explicit approval before deleting, backing up, or modifying checkouts. Silence is not approval; a blank Enter counts only if the UI explicitly presents and submits it as approval. Ask directly and concisely; do not explain that the skill requires approval.
 
 ## 1. Inventory
 
@@ -43,7 +43,7 @@ Before deleting anything, present a concise, complete accounting in this exact o
 <!-- Show total branch count and worktree count, omitting whichever is 0 (or `0` if empty). Exclude the integration branch and primary worktree (covered in the final section). Summarize open PRs and actual ongoing work. Account for every other retained branch (including those without PRs) with reasons, in a concise list or collapsed `<details>`. Call out each standalone worktree with its path and context. Show `None` if empty. -->
 
 ### [🟢/🟡/🔴] [Integration branch name]
-<!-- Always last. 🟢 = primary worktree is on this branch, clean, and at latest fetched upstream; 🟡 = needs a safe action or preservation decision; 🔴 = conflict, divergence, active work, or other blocker. State branch, ahead/behind, relevant changes/commits, and recommended action. If changes/commits could be lost, propose a concrete backup and location (e.g., named backup branch + stash with untracked files, or safe copy of ignored files) and ask before acting. -->
+<!-- Always last. 🟢 = primary worktree is on this branch, clean, and at latest fetched upstream; 🟡 = needs a safe action or preservation decision; 🔴 = conflict, divergence, active work, or other blocker. For 🟢, use a single concise sentence such as `On latest origin/main at b2a0194.` (with the remote branch and commit formatted as code); the heading and status already convey that the primary worktree is clean. For 🟡 or 🔴, state relevant ahead/behind counts, changes/commits, and recommended action. If changes/commits could be lost, propose a concrete backup and location (e.g., named backup branch + stash with untracked files, or safe copy of ignored files) and ask before acting. -->
 ```
 
 End by asking for explicit approval of the exact **Clean up** list, noting that approval covers only those entries (not backups or **Decide** items). If there are no cleanup candidates, do not ask for approval of an empty list—proceed with authorized non-destructive work or ask about the relevant decision.
