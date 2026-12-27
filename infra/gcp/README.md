@@ -1,6 +1,6 @@
 # GCP deployment
 
-The active production VM is managed by the `production/` Terraform root. The `storage/` root manages the dataset, backup, and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access.
+The `production/` Terraform root manages the serving VM, its firewall rules and its private backup bucket. The `storage/` root manages the dataset and deployment buckets and the previous backup bucket. See the [storage guide](../../docs/storage.md) for their purpose and access.
 
 The VM installs a hash-verified application bundle, graph, and metadata from its deployment artifact path. It binds Gunicorn to loopback and serves HTTPS through nginx. On later boots, it reuses the installed graph when the recorded artifact identities and file sizes match. This fast check does not detect same-size disk corruption.
 
@@ -8,16 +8,17 @@ Changing startup configuration, artifact digests, VM size, disk settings, SSH ke
 
 ## Review production configuration
 
-The production root uses its existing state in the private GCS state bucket. Provide the public SSH key configured on the active VM and use your authenticated Google Cloud account:
+The production root uses the state created when the serving VM was a candidate. The `candidates/` prefix is intentional. Use your authenticated Google Cloud account and the public SSH key configured on the active VM.
 
 ```sh
 export GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)"
 export TF_VAR_ssh_public_key="$(cat /path/to/active-vm-ssh-key.pub)"
 terraform -chdir=infra/gcp/production init -reconfigure
+terraform -chdir=infra/gcp/production state list
 terraform -chdir=infra/gcp/production plan
 ```
 
-Replace the key path with the actual public key. `-reconfigure` selects the configured backend without migrating state. Review the full plan before applying it. The access token is short-lived. Do not put tokens, private keys or credentials into Terraform variables or instance metadata.
+Replace the key path with the actual public key. After a promotion, use `-reconfigure` to select the new backend. **Never migrate the previous state into the promoted deployment.** Expect a clean plan after reconciliation. Investigate any proposed changes before applying. The access token is short-lived. Do not put tokens, private keys or credentials into Terraform variables or instance metadata.
 
 `example/` is a template for a separate candidate with a private GCS state backend. Supply its backend bucket and prefix during initialization and configure its variables for the candidate. It creates a dedicated IAP SSH rule for the candidate's service account. Review the other firewall rules that also apply. The module does not move history, certificates, traffic, or the production IP. A candidate using different startup settings needs its own module and state.
 
@@ -47,7 +48,7 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 
 ## Backups and health
 
-The VM writes verified SQLite history backups to `sdow-prod-search-backups`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's weekly timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
+The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's weekly timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
 
 Cutover grants normally use each VM's backup bucket. Set `cutover_bucket` and `cutover_acl_mode` when both VMs need to transfer through a different shared bucket. These settings affect temporary IAM grants without changing the VM's backup configuration.
 
