@@ -4,7 +4,6 @@
 | --- | --- | --- | --- |
 | `sdow-prod-datasets` | `us-central1` | Published graphs, metadata, and historical datasets | Public object read, restricted publishing, Requester Pays |
 | `sdow-prod-backups-20261227-02` | `US` multi-region | Active search backups and cutover recovery files | Private |
-| `sdow-prod-search-backups` | `US` multi-region | Previous deployment's backups | Private |
 | `sdow-prod-deployments` | `us-central1` | Application, graph, and metadata for each retained deployment | Private |
 | `sdow-prod-tfstate-1e99c77d` | `us-central1` | Terraform state | Private, infrastructure administrators |
 | Cloud Logging | Managed logging | Application logs | Restricted through Cloud Logging IAM |
@@ -19,7 +18,7 @@ The [current download](data-source.md#latest) lives in `latest/` (Standard). The
 
 ## Search backups
 
-Use the bucket in [the production root](../infra/gcp/production/main.tf) for current restores. The previous bucket remains in the separate [storage root](../infra/gcp/storage/main.tf).
+Use the bucket in [the production root](../infra/gcp/production/main.tf) for current restores.
 
 The VM service account can create backups. An authorized operator can read and restore them. Grant temporary access when needed for a cutover and remove it afterward. Monitor backup freshness and periodically verify restoration.
 

@@ -9,13 +9,6 @@ terraform {
 
 provider "google" { project = "sdow-prod" }
 
-variable "enable_backup_lifecycle" {
-  description = "Enable the 30-day lifecycle for backups and cutover files."
-  type        = bool
-  default     = true
-}
-
-
 resource "google_storage_bucket" "datasets" {
   name                        = "sdow-prod-datasets"
   location                    = "US-CENTRAL1"
@@ -29,25 +22,6 @@ resource "google_storage_bucket_iam_member" "datasets_public" {
   bucket = google_storage_bucket.datasets.name
   role   = "roles/storage.objectViewer"
   member = "allUsers"
-}
-
-resource "google_storage_bucket" "backups" {
-  name                        = "sdow-prod-search-backups"
-  location                    = "US"
-  uniform_bucket_level_access = true
-  public_access_prevention    = "enforced"
-  soft_delete_policy { retention_duration_seconds = 604800 }
-  dynamic "lifecycle_rule" {
-    for_each = var.enable_backup_lifecycle ? [1] : []
-    content {
-      action { type = "Delete" }
-      condition {
-        age            = 30
-        matches_prefix = ["backups/", "cutovers/"]
-      }
-    }
-  }
-  lifecycle { prevent_destroy = true }
 }
 
 resource "google_storage_bucket" "deployments" {

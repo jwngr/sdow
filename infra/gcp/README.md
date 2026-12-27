@@ -1,6 +1,6 @@
 # GCP deployment
 
-The `production/` Terraform root manages the serving VM, its firewall rules and its private backup bucket. The `storage/` root manages the dataset and deployment buckets and the previous backup bucket. See the [storage guide](../../docs/storage.md) for their purpose and access.
+The `production/` Terraform root manages the serving VM, its firewall rules and its private backup bucket. The `storage/` root manages the dataset and deployment buckets. See the [storage guide](../../docs/storage.md) for their purpose and access.
 
 The VM installs a hash-verified application bundle, graph, and metadata from its deployment artifact path. It binds Gunicorn to loopback and serves HTTPS through nginx. On later boots, it reuses the installed graph when the recorded artifact identities and file sizes match. This fast check does not detect same-size disk corruption.
 
