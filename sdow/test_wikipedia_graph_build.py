@@ -12,22 +12,24 @@ from unittest import mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+if __package__:
+    from ._test_support import search_worker
+else:
+    from _test_support import search_worker
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class PipelineTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.worker_dir = tempfile.TemporaryDirectory()
-        cls.worker = Path(cls.worker_dir.name) / 'rust-worker'
-        subprocess.run(['rustc', '--edition=2021', '-O', str(ROOT / 'sdow/rust/search.rs'), '-o', str(cls.worker)], check=True)
+        cls.worker = search_worker()
         cls.env_patch = mock.patch.dict(os.environ, {'SDOW_RUST_SEARCH_BINARY': str(cls.worker)})
         cls.env_patch.start()
 
     @classmethod
     def tearDownClass(cls):
         cls.env_patch.stop()
-        cls.worker_dir.cleanup()
 
     def test_binary_external_sort_multirun_and_truncation(self):
         import random
