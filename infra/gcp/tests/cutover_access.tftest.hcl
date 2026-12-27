@@ -25,6 +25,10 @@ run "without_cutover_access" {
     condition     = length(google_storage_bucket_iam_member.cutover_reader) == 0
     error_message = "Cutover read access must be disabled by default."
   }
+  assert {
+    condition     = strcontains(google_compute_instance.app["candidate"].metadata["startup-script"], filebase64("${path.module}/log_sysstat.py")) && !strcontains(google_compute_instance.app["candidate"].metadata["startup-script"], "__SYSSTAT_LOG_BASE64__")
+    error_message = "VM startup must include the sysstat Cloud Logging helper."
+  }
 }
 
 run "grant_cutover_access" {

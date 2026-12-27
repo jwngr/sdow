@@ -55,6 +55,10 @@ The health check reports problems with the service, disk space, backup freshness
 
 The VM installs Python dependencies from the hash-verified `requirements.lock`. Regenerate it with Python 3.13 and `pip-compile --generate-hashes --strip-extras --output-file infra/gcp/requirements.lock requirements.txt` when direct requirements change, and test the lock on Linux before deploying.
 
+## Local system history
+
+VMs install Debian's `sysstat` package and enable its standard 10-minute collection timer. It records system activity in `/var/log/sysstat` on the VM. After each collection, a short-lived Python process writes one `sysstat_sample` entry to the `sdow-sysstat` Cloud Logging log using the VM’s existing logging permission. Each entry includes memory and cache values in KiB and the cumulative `major_faults_total` since boot; use differences over time to calculate fault rates. Cloud entries are snapshots of the same kernel counters, not the interval averages printed by `sar`. A cloud logging failure does not prevent local collection. Use `sar -r` for memory and cache history and `sar -B` for paging, including major faults. To inspect a previous day, pass `-f /var/log/sysstat/saDD`, replacing `DD` with the VM’s day of the month. History stays on that VM and is lost when its disk is deleted; save it before retiring a VM if needed. Ten-minute samples show trends and interval averages, not the cache state for each individual search. Debian's sysstat settings control local retention.
+
 ## Frontend previews
 
 Same-repository PRs build the frontend without cloud credentials, then deploy a preview to Firebase Hosting in `sdow-staging` using the `sdow-hosting-preview` service account. Previews expire after the interval configured in the deployment workflow and call the production search API. Hosting Admin lets this account manage staging Hosting sites, but grants no production access.
