@@ -1,6 +1,7 @@
 """Logging helpers that avoid request data and raw exception messages."""
 import json
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -20,6 +21,8 @@ def deployment_versions(data_dir):
   try:
     info = json.loads((Path(data_dir).parent / '.ready').read_text())
     digests = info['digests']
+    if 'SDOW_APP_SHA256' in os.environ:
+      digests['app'] = os.environ['SDOW_APP_SHA256']
     return {name + '_sha256': value for name in ('app', 'graph')
             if isinstance(value := digests.get(name), str) and re.fullmatch(r'[0-9a-f]{64}', value)}
   except (OSError, ValueError, TypeError, KeyError, AttributeError):
