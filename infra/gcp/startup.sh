@@ -47,16 +47,8 @@ systemctl stop sdow-trial.service 2>/dev/null || true
 rm -f /opt/sdow/.ready
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends python3 python3-venv rustc gcc ca-certificates curl nginx certbot openssl sysstat
-# Collect local system history and emit a small cloud snapshot every 10 minutes.
-install -d -m 755 /usr/local/lib/sdow /etc/systemd/system/sysstat-collect.service.d
-printf '%s' '__SYSSTAT_LOG_BASE64__' | base64 -d > /usr/local/lib/sdow/log_sysstat.py
-chmod 644 /usr/local/lib/sdow/log_sysstat.py
-cat > /etc/systemd/system/sysstat-collect.service.d/sdow-logging.conf <<'UNIT'
-[Service]
-ExecStartPost=-/usr/bin/python3 /usr/local/lib/sdow/log_sysstat.py
-UNIT
+# Enable Debian's sysstat timers for local system history.
 sed -i 's/^ENABLED=.*/ENABLED="true"/' /etc/default/sysstat
-systemctl daemon-reload
 systemctl enable --now sysstat
 install -d -m 755 /opt/sdow /opt/sdow/data
 install -d -m 700 /var/lib/sdow

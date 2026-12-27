@@ -13,9 +13,8 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 locals {
   cutover_bucket   = var.cutover_bucket == "" ? var.backup_bucket : var.cutover_bucket
   cutover_acl_mode = var.cutover_acl_mode == "" ? var.backup_acl_mode : var.cutover_acl_mode
-  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
-    "__SYSSTAT_LOG_BASE64__", filebase64("${path.module}/log_sysstat.py")),
     "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
     "__ARTIFACT_PREFIX__", var.artifact_prefix),
