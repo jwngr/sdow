@@ -24,6 +24,14 @@ Replace the key path with the actual public key. After a promotion, use `-reconf
 
 For compatible API code changes, follow the [in-place backend release guide](../../docs/deploying-backend-code.md). Keep the Terraform bootstrap artifact pins unchanged. Restore the recorded release on a fresh candidate before transferring history. The switch helper verifies both installations against the shared record.
 
+## Search capacity
+
+On new candidates, nginx accepts up to 4 KiB per `POST /paths`, matching Flask. It keeps the per-IP rate of one search per second with a burst of two, and admits at most two simultaneous searches across clients. Rejections return JSON with CORS headers. HTTP 413 means the body was too large, 429 means the client exceeded its rate, and 503 means the search slots are busy. Flask can also return its own 503 for worker limits.
+
+Gunicorn runs one process with three threads so `/ok` and browser preflights can still run under search load. The nginx cap counts requests at the proxy, including body upload and response delivery. It does not cover direct loopback calls or work continuing after a proxy timeout.
+
+Roll out the nginx configuration and thread count together using a [new candidate](../../docs/deploying-a-new-server.md) with a newly built bootstrap bundle. An application release alone leaves both host settings unchanged. The production root pins the serving VM's original thread count to preserve its startup script. Remove that pin when reconciling production with the promoted candidate.
+
 ## Prepare artifacts
 
 Build an application bundle from the intended source revision. Compress the matching graph and metadata, then calculate their uncompressed SHA-256 values:

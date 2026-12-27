@@ -68,6 +68,10 @@ module "sdow" {
   graph_sha256        = "80676e27c15684d52cdb173654b2c15d8cb29780046f2bb759cc99c7c98cbffd"
   metadata_sha256     = "fa0baff29ebe2cab1d881ce284710d3000ad6169befa9aabc23dee2c9d300cb9"
   public_network_tags = []
+
+  # Preserve the serving VM's bootstrap digest until a candidate with the
+  # matching nginx search limits is promoted. Remove this pin at promotion.
+  gunicorn_threads = 2
 }
 
 # Lower priority numbers win. Only IAP SSH and public web traffic can pass

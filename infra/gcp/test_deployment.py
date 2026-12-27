@@ -2,6 +2,7 @@
 import concurrent.futures
 import http.client
 import http.server
+import json
 import os
 import re
 import socket
@@ -43,22 +44,49 @@ class DeploymentTest(unittest.TestCase):
 
     def test_tls_config_limits_only_search_and_has_security_headers(self):
         conf = (GCP / 'nginx-https.conf').read_text()
-        self.assertIn('limit_req_zone $binary_remote_addr', conf)
+        self.assertIn('POST $binary_remote_addr;', conf)
+        self.assertIn('POST $server_name;', conf)
         self.assertIn('http2 on;', conf)
         self.assertIn('X-Content-Type-Options "nosniff" always', conf)
         paths = conf.split('location = /paths {', 1)[1].split('}', 1)[0]
         health = conf.split('location = /ok {', 1)[1].split('}', 1)[0]
         self.assertIn('limit_req zone=sdow_search', paths)
         self.assertIn('limit_req_status 429', paths)
+        self.assertIn('client_max_body_size 4k;', paths)
+        self.assertIn('limit_conn sdow_active 2;', paths)
+        self.assertIn('limit_conn_status 503;', paths)
         self.assertNotIn('limit_req ', health)
+        self.assertNotIn('limit_conn ', health)
 
     @unittest.skipUnless(supports_http2_directive() and shutil.which('openssl'), 'nginx 1.25.1+ and openssl are required')
     def test_nginx_limits_search_requests_but_not_health(self):
+        active = threading.Barrier(3, timeout=5)
+        release = threading.Event()
+        received = []
+
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
+                body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                received.append(body)
+                if body == b'hold':
+                    active.wait()
+                    release.wait(timeout=8)
+                self.send_response(503 if body == b'unavailable' else 200)
+                self.send_header('Access-Control-Allow-Origin', 'https://example.org')
+                self.send_header('Content-Type', 'application/json')
+                self.end_headers()
+                self.wfile.write(b'{"error":"upstream"}' if body == b'unavailable' else b'{}')
+
+            def do_GET(self):
                 self.send_response(200)
                 self.end_headers()
-            do_GET = do_POST
+
+            def do_OPTIONS(self):
+                self.send_response(200)
+                self.send_header('Access-Control-Allow-Origin', 'https://example.org')
+                self.send_header('Access-Control-Allow-Methods', 'POST')
+                self.end_headers()
+
             def log_message(self, *args):
                 pass
 
@@ -83,6 +111,8 @@ class DeploymentTest(unittest.TestCase):
             conf = conf.replace('/etc/sdow/tls/current/privkey.pem', str(key))
             conf = conf.replace('127.0.0.1:8000', f'127.0.0.1:{backend.server_port}')
             conf = conf.replace('/var/lib/sdow-control/unhealthy', str(root / 'unhealthy'))
+            # Simulate independent clients on the same loopback address in this fixture only.
+            conf = conf.replace('POST $binary_remote_addr;', 'POST "$binary_remote_addr:$http_x_test_client";')
             config = root / 'nginx.conf'
             nginx = shutil.which('nginx')
             build = subprocess.run([nginx, '-V'], capture_output=True, text=True).stderr
@@ -109,38 +139,80 @@ class DeploymentTest(unittest.TestCase):
                     process.communicate()
             self.addCleanup(stop_nginx)
             context = ssl._create_unverified_context()
-            def request(path):
+
+            def request(path, body=None, client='default', method=None):
                 conn = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=6)
                 try:
-                    conn.request('POST' if path == '/paths' else 'GET', path)
+                    headers = {'Origin': 'https://example.org', 'X-Test-Client': client}
+                    if method == 'OPTIONS':
+                        headers['Access-Control-Request-Method'] = 'POST'
+                    conn.request(method or ('POST' if path == '/paths' else 'GET'), path, body, headers)
                     response = conn.getresponse()
-                    response.read()
-                    return response.status, response.getheader('X-Content-Type-Options')
+                    data = response.read()
+                    self.assertEqual(response.getheader('X-Content-Type-Options'), 'nosniff')
+                    self.assertEqual(response.getheader('Strict-Transport-Security'), 'max-age=2592000')
+                    if path == '/ok':
+                        return response.status
+                    upstream = response.status == 200 or body == b'unavailable'
+                    self.assertEqual(response.getheader('Access-Control-Allow-Origin'),
+                                     'https://example.org' if upstream else '*')
+                    if method == 'OPTIONS':
+                        self.assertIn('POST', response.getheader('Access-Control-Allow-Methods'))
+                    elif response.status >= 400:
+                        self.assertEqual(response.getheader('Content-Type'), 'application/json')
+                        error = json.loads(data)['error']
+                        self.assertTrue(error)
+                        if upstream:
+                            self.assertEqual(error, 'upstream')
+                    return response.status
                 finally:
                     conn.close()
+
             for attempt in range(100):
                 if process.poll() is not None:
                     self.fail('nginx failed to start: ' + process.stderr.read().decode())
                 try:
-                    self.assertEqual(request('/ok'), (200, 'nosniff'))
+                    self.assertEqual(request('/ok'), 200)
                     break
                 except ConnectionRefusedError:
                     time.sleep(.05)
             else:
                 self.fail('nginx did not start')
+
+            self.assertEqual(request('/paths', b'x' * 4096, 'exact'), 200)
+            self.assertEqual(request('/paths', b'x' * 4097, 'large'), 413)
+            self.assertEqual(request('/paths', [b'x' * 4096, b'x'], 'chunked'), 413)
+            self.assertEqual(received, [b'x' * 4096])
+            self.assertEqual(request('/paths', b'unavailable', 'upstream'), 503)
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                held = [pool.submit(request, '/paths', b'hold', client) for client in ('a', 'b')]
+                try:
+                    active.wait()
+                    self.assertEqual(request('/paths', b'overflow', 'c'), 503)
+                    self.assertNotIn(b'overflow', received)
+                    self.assertEqual(request('/ok'), 200)
+                    self.assertEqual(request('/paths', method='OPTIONS'), 200)
+                finally:
+                    release.set()
+                self.assertEqual([task.result() for task in held], [200, 200])
+            self.assertEqual(request('/paths', b'recovered', 'd'), 200)
+
             barrier = threading.Barrier(8)
+
             def search():
                 barrier.wait(timeout=5)
                 return request('/paths')
+
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 outcomes = list(pool.map(lambda _: search(), range(8)))
-            self.assertIn((429, 'nosniff'), outcomes)
-            self.assertIn((200, 'nosniff'), outcomes)
-            self.assertEqual(request('/ok'), (200, 'nosniff'))
+            self.assertIn(429, outcomes)
+            self.assertIn(200, outcomes)
+            self.assertEqual(request('/ok'), 200)
             (root / 'unhealthy').write_text('scheduled_backup_failed\n')
-            self.assertEqual(request('/ok'), (503, 'nosniff'))
+            self.assertEqual(request('/ok'), 503)
             (root / 'unhealthy').unlink()
-            self.assertEqual(request('/ok'), (200, 'nosniff'))
+            self.assertEqual(request('/ok'), 200)
 
     @unittest.skipUnless(shutil.which('openssl'), 'openssl is required')
     def test_certificate_failed_install_and_rotation(self):

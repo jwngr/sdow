@@ -14,7 +14,7 @@ locals {
   cutover_bucket   = var.cutover_bucket == "" ? var.backup_bucket : var.cutover_bucket
   cutover_acl_mode = var.cutover_acl_mode == "" ? var.backup_acl_mode : var.cutover_acl_mode
   startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
-    file("${path.module}/startup.sh"),
+    replace(file("${path.module}/startup.sh"), "__GUNICORN_THREADS__", var.gunicorn_threads),
     "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
     "__ARTIFACT_PREFIX__", var.artifact_prefix),
