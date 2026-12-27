@@ -156,7 +156,6 @@ export const Home: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-  const handledHistoryTokenRef = useRef<number | null>(null);
 
   const handleOpenModal = () => setShowModal(true);
   const handleCloseModal = () => setShowModal(false);
@@ -199,13 +198,10 @@ export const Home: React.FC = () => {
       });
     } catch (error: unknown) {
       if (requestId !== requestIdRef.current || controller.signal.aborted) return;
+      const errorText = error instanceof Error ? error.message : '';
       if (error instanceof ResultsLoadError) {
         setErrorMessage('Could not load the results. Please reload the page and try again.');
-      } else if (
-        (error as Error).message === 'Network Error' ||
-        error instanceof TypeError ||
-        (error instanceof Error && error.name === 'TypeError')
-      ) {
+      } else if (error instanceof TypeError) {
         // This can happen when the server is down, the Flask app is not running, or when the
         // FLASK_DEBUG environment variable is set to 1 and there is a 5xx server error (see
         // https://github.com/corydolphin/flask-cors/issues/67 for details).
@@ -218,7 +214,7 @@ export const Home: React.FC = () => {
         const defaultErrorMessage =
           'Whoops... something is broken and has been reported. In the mean time, please try a different search.';
 
-        setErrorMessage((error as Error).message || defaultErrorMessage);
+        setErrorMessage(errorText || defaultErrorMessage);
       }
     } finally {
       if (requestId === requestIdRef.current) setIsFetchingResults(false);
@@ -229,36 +225,34 @@ export const Home: React.FC = () => {
     (sourceValue: string, targetValue: string) => {
       const source = sourceValue.trim() || sourcePagePlaceholderText;
       const target = targetValue.trim() || targetPagePlaceholderText;
-      setSourcePageTitle(source);
-      setTargetPageTitle(target);
-      const requestId = ++requestIdRef.current;
+      requestIdRef.current += 1;
+      abortControllerRef.current?.abort();
       const searchParams = new URLSearchParams({source, target});
-      handledHistoryTokenRef.current = requestId;
-      navigate({search: searchParams.toString()}, {state: {sdowSearchToken: requestId}});
-      void runSearch(source, target, requestId);
+      navigate({search: searchParams.toString()}, {state: {sdowSearch: true}});
     },
-    [
-      navigate,
-      runSearch,
-      setSourcePageTitle,
-      setTargetPageTitle,
-      sourcePagePlaceholderText,
-      targetPagePlaceholderText,
-    ]
+    [navigate, sourcePagePlaceholderText, targetPagePlaceholderText]
   );
 
   useEffect(() => {
-    const historyToken = (location.state as {sdowSearchToken?: unknown} | null)?.sdowSearchToken;
-    if (typeof historyToken !== 'number' || historyToken === handledHistoryTokenRef.current) return;
-
-    handledHistoryTokenRef.current = historyToken;
     const params = new URLSearchParams(location.search);
     const source = params.get('source') ?? '';
     const target = params.get('target') ?? '';
+    // URL history navigation is the external event that restores these controlled input values.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSourcePageTitle(source);
     setTargetPageTitle(target);
-    const requestId = ++requestIdRef.current;
-    void runSearch(source, target, requestId);
+    if ((location.state as {sdowSearch?: unknown} | null)?.sdowSearch === true) {
+      const requestId = ++requestIdRef.current;
+      void runSearch(source, target, requestId);
+      return;
+    }
+
+    requestIdRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setShortestPathsState(null);
+    setIsFetchingResults(false);
+    setErrorMessage(null);
   }, [location.key, location.search, location.state, runSearch]);
 
   useEffect(
@@ -272,7 +266,8 @@ export const Home: React.FC = () => {
   return (
     <div>
       <Logo
-        onClick={() => {
+        onClick={(event) => {
+          event.preventDefault();
           requestIdRef.current += 1;
           abortControllerRef.current?.abort();
           abortControllerRef.current = null;
@@ -284,7 +279,6 @@ export const Home: React.FC = () => {
           setShortestPathsState(null);
           setIsFetchingResults(false);
           setErrorMessage(null);
-          handledHistoryTokenRef.current = null;
           navigate({search: ''}, {replace: true, state: null});
         }}
       />
