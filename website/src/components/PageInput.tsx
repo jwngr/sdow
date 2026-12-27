@@ -1,5 +1,4 @@
 import debounce from 'lodash/debounce';
-import filter from 'lodash/filter';
 import forEach from 'lodash/forEach';
 import get from 'lodash/get';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
@@ -11,7 +10,9 @@ import {WikipediaPage} from '../types';
 import {getRandomPageTitle} from '../utils';
 import {PageInputSuggestion} from './PageInputSuggestion';
 
-type PageSuggestion = Required<Omit<WikipediaPage, 'url'>>;
+type PageSuggestion = Pick<WikipediaPage, 'title' | 'thumbnailUrl'> & {
+  readonly description: string;
+};
 
 const AutosuggestWrapper = styled.div`
   width: 500px;
@@ -161,14 +162,19 @@ export const PageInput: React.FC<{
         if (!all || typeof all !== 'object') return;
         const {ns, title, terms, thumbnail} = all;
         if (ns === 0 && typeof title === 'string') {
-          let description = get(terms, 'description.0', '');
-          description = description.charAt(0).toUpperCase() + description.slice(1);
-          newSuggestions.push({title, description, thumbnailUrl: get(thumbnail, 'source')});
+          const description = get(terms, 'description.0');
+          const thumbnailUrl = get(thumbnail, 'source');
+          newSuggestions.push({
+            title,
+            description:
+              typeof description === 'string'
+                ? description.charAt(0).toUpperCase() + description.slice(1)
+                : '',
+            thumbnailUrl: typeof thumbnailUrl === 'string' ? thumbnailUrl : undefined,
+          });
         }
       });
-      if (!signal.aborted) {
-        setSuggestions(filter(newSuggestions));
-      }
+      setSuggestions(newSuggestions);
     } catch {
       // Network errors and invalid JSON should leave the input usable and quiet.
     }
@@ -213,27 +219,25 @@ export const PageInput: React.FC<{
 
   const handleSuggestionsFetchRequested = useCallback(
     ({value, reason}: {value: string; reason: string}) => {
-      if (reason === 'input-changed') clearSuggestions();
-      else cancelSuggestions();
-      const controller = new AbortController();
-      requestController.current = controller;
       if (value.trim() === '') {
         clearSuggestions();
         return;
       }
+      if (reason === 'input-changed') clearSuggestions();
+      else cancelSuggestions();
+      const controller = new AbortController();
+      requestController.current = controller;
       debouncedLoadSuggestions(value, controller.signal);
     },
     [cancelSuggestions, clearSuggestions, debouncedLoadSuggestions]
   );
-
-  const handleSuggestionsClearRequested = clearSuggestions;
 
   return (
     <AutosuggestWrapper>
       <Autosuggest
         suggestions={suggestions}
         onSuggestionsFetchRequested={handleSuggestionsFetchRequested}
-        onSuggestionsClearRequested={handleSuggestionsClearRequested}
+        onSuggestionsClearRequested={clearSuggestions}
         getSuggestionValue={(suggestion) => suggestion.title}
         renderSuggestion={(suggestion) => (
           <PageInputSuggestion
