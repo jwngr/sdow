@@ -50,7 +50,7 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
    python3 cutover_history.py publish --manifest /path/to/private/snapshots/history-....json --bucket TRANSFER_BUCKET --acl-mode uniform
    ```
 
-   Replace `TRANSFER_BUCKET` with the candidate's private uniform-access backup bucket. Use `--acl-mode private` when using the fine-grained bucket alternative. If it uses Requester Pays, pass `--billing-project` and ensure both identities can use that billing project. Save the generation-pinned manifest URI printed by `publish`. The helper checks that the source service is stopped before and after snapshotting. It verifies the snapshot and uploads immutable objects. Keep the old writer stopped throughout the remaining steps.
+   Replace `TRANSFER_BUCKET` with the shared transfer bucket selected above. Use `--acl-mode private` when using the fine-grained bucket alternative. If it uses Requester Pays, pass `--billing-project` and ensure both identities can use that billing project. Save the generation-pinned manifest URI printed by `publish`. The helper checks that the source service is stopped before and after snapshotting. It verifies the snapshot and uploads immutable objects. Keep the old writer stopped throughout the remaining steps.
 3. Stop the candidate service and all other writers. Install the snapshot using its exact manifest URI:
 
    ```sh
