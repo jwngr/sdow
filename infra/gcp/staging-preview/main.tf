@@ -19,11 +19,7 @@ locals {
   project_number = "897093656770"
   repository_id  = "27011227"
   owner_id       = "4149793"
-  # Keep the previous ref until the caller is merged, then remove it.
-  workflow_refs = [
-    "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@20a36ed3cd98f5ce8d4763ec971993791b165e71",
-    "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@d5ca596b8a1e374974fabd64b1430e5937ead8ea",
-  ]
+  workflow_ref   = "jwngr/sdow/.github/workflows/trusted-staging-preview.yml@d5ca596b8a1e374974fabd64b1430e5937ead8ea"
 }
 
 resource "google_service_account" "preview" {
@@ -48,7 +44,7 @@ resource "google_iam_workload_identity_pool_provider" "github" {
     "assertion.repository_id == '${local.repository_id}'",
     "assertion.repository_owner_id == '${local.owner_id}'",
     "assertion.event_name == 'pull_request'",
-    "(${join(" || ", [for ref in local.workflow_refs : "assertion.job_workflow_ref == '${ref}'"])})",
+    "assertion.job_workflow_ref == '${local.workflow_ref}'",
   ])
   oidc { issuer_uri = "https://token.actions.githubusercontent.com" }
 }
