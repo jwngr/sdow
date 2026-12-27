@@ -3,7 +3,27 @@ name: Backend CI
 on:
   push:
     branches: [main]
+    paths:
+      - 'sdow/**'
+      - 'scripts/**'
+      - 'infra/**'
+      - 'tests/**'
+      - 'sql/**'
+      - 'downloads/**'
+      - 'requirements.txt'
+      - 'setup.cfg'
+      - '.github/workflows/backend-ci.yml'
   pull_request:
+    paths:
+      - 'sdow/**'
+      - 'scripts/**'
+      - 'infra/**'
+      - 'tests/**'
+      - 'sql/**'
+      - 'downloads/**'
+      - 'requirements.txt'
+      - 'setup.cfg'
+      - '.github/workflows/backend-ci.yml'
 
 permissions:
   contents: read
