@@ -21,89 +21,42 @@ Search history is private and stored separately in `searches.sqlite`. The `searc
 
 ## Packed Wikipedia dataset downloads
 
-The current packed graph and metadata are published in `gs://sdow-prod-datasets/dumps/`.
+Use **`latest/`** for the current English Wikipedia graph. Use **`archive/YYYYMMDD/`** to reproduce an older result. Both are public [Requester Pays](https://cloud.google.com/storage/docs/requester-pays) downloads. Sign in to the Google Cloud CLI and replace `YOUR_PROJECT` with a billing-enabled project where you can use services. **Your project pays for downloads.**
 
-<details>
-  <summary>2026-12-01 (4.58 GB)</summary>
+| Download | Storage | Example compressed size | Estimated US internet download |
+| --- | --- | ---: | ---: |
+| Latest packed graph and metadata (2026-12-01) | Standard | 4.58 GB (4.27 GiB) | $0.51 |
+| Archived SQLite export (2018-02-01) | Coldline | 3.21 GB (2.99 GiB) | $0.42 |
+| Archived SQLite export (2023-12-20) | Coldline | 4.07 GB (3.80 GiB) | $0.53 |
 
-| File | Size |
-| --- | ---: |
-| [`graph.bin.gz`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/graph.bin.gz) | 3.89 GB |
-| [`metadata.sqlite.gz`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/metadata.sqlite.gz) | 0.69 GB |
-| [`manifest.json`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/manifest.json) | 0.57 KB |
-| [`SHA256SUMS`](https://storage.cloud.google.com/sdow-prod-datasets/dumps/20261201/SHA256SUMS) | 0.16 KB |
+These USD examples assume $0.12/GiB for internet transfer from Iowa to a US destination, plus $0.02/GiB for Coldline retrieval. They exclude small request fees, discounts, free allowances and taxes. Destination, file size and [Google Cloud Storage rates](https://cloud.google.com/storage/pricing) affect your bill. Coldline files are available immediately.
 
-</details>
+### Latest
 
-Download all four files with an authorized billing project, decompress the graph and metadata, and verify their checksums:
+Download into a new directory. The December 2026 release includes `graph.bin.gz` (3.89 GB), `metadata.sqlite.gz` (0.69 GB), `manifest.json` and `SHA256SUMS`.
 
 ```sh
-gcloud storage cp --billing-project=YOUR_PROJECT 'gs://sdow-prod-datasets/dumps/20261201/*' /path/to/dataset/
-cd /path/to/dataset
+mkdir dataset && cd dataset
+gcloud storage cp --billing-project=YOUR_PROJECT 'gs://sdow-prod-datasets/latest/*' .
 gzip -d graph.bin.gz metadata.sqlite.gz
 shasum -a 256 -c SHA256SUMS
 ```
 
-The packed graph and its metadata must be kept together. See [build and search a packed graph](building-wikipedia-graph.md) for how to publish future datasets and run them locally.
+Keep the graph and metadata together. Check the dump date in `manifest.json`. The December 2026 checksums cover only the two data files, so also compare `graph_sha256` in its manifest with the graph hash in `SHA256SUMS`. New releases checksum the manifest too. A publication replaces files one at a time. If any file is missing or a checksum fails, retry the whole download in a fresh directory before [running the graph](building-wikipedia-graph.md).
+
+### Archive
+
+Each superseded packed release moves to `archive/YYYYMMDD/` under its original dump date. For a packed release, substitute that prefix for `latest/` above and use the same checksum procedure.
 
 ## Historical SDOW SQLite downloads
 
-Earlier SDOW datasets are available as compressed SQLite exports in the requester-pays bucket `gs://sdow-prod-datasets/dumps/`. They are historical artifacts, not inputs to the current Rust backend. To download one, use a GCP project authorized for requester-pays billing:
+The 37 earlier exports cover the first of every month from **2018-02-01 through 2021-01-01**, plus **2023-12-20**. These use the older SQLite schema below. Some directories also contain a build report (`output.txt`). For example, to download the last SQLite export and check its integrity, run the following in a new directory.
 
 ```sh
-gcloud storage cp --billing-project=YOUR_PROJECT gs://sdow-prod-datasets/dumps/YYYYMMDD/sdow.sqlite.gz .
+gcloud storage cp --billing-project=YOUR_PROJECT gs://sdow-prod-datasets/archive/20231220/sdow.sqlite.gz .
 gzip -d sdow.sqlite.gz
+sqlite3 -readonly sdow.sqlite 'PRAGMA integrity_check;'
 ```
-
-The following is the previously published archive list; object availability and sizes may have changed. GCS network and requester-pays charges can apply.
-
-<details>
-  <summary>
-    Here is a list of historical Six Degrees of Wikipedia SQLite databases currently
-    available for download:
-  </summary>
-
-- `gs://sdow-prod-datasets/dumps/20180201/sdow.sqlite.gz` (2.99 GB)
-- `gs://sdow-prod-datasets/dumps/20180301/sdow.sqlite.gz` (3.01 GB)
-- `gs://sdow-prod-datasets/dumps/20180401/sdow.sqlite.gz` (3.04 GB)
-- `gs://sdow-prod-datasets/dumps/20180501/sdow.sqlite.gz` (3.06 GB)
-- `gs://sdow-prod-datasets/dumps/20180601/sdow.sqlite.gz` (3.08 GB)
-- `gs://sdow-prod-datasets/dumps/20180701/sdow.sqlite.gz` (3.10 GB)
-- `gs://sdow-prod-datasets/dumps/20180801/sdow.sqlite.gz` (3.12 GB)
-- `gs://sdow-prod-datasets/dumps/20180901/sdow.sqlite.gz` (3.14 GB)
-- `gs://sdow-prod-datasets/dumps/20181001/sdow.sqlite.gz` (3.15 GB)
-- `gs://sdow-prod-datasets/dumps/20181101/sdow.sqlite.gz` (3.17 GB)
-- `gs://sdow-prod-datasets/dumps/20181201/sdow.sqlite.gz` (3.19 GB)
-- `gs://sdow-prod-datasets/dumps/20190101/sdow.sqlite.gz` (3.21 GB)
-- `gs://sdow-prod-datasets/dumps/20190201/sdow.sqlite.gz` (3.23 GB)
-- `gs://sdow-prod-datasets/dumps/20190301/sdow.sqlite.gz` (3.24 GB)
-- `gs://sdow-prod-datasets/dumps/20190401/sdow.sqlite.gz` (3.21 GB)
-- `gs://sdow-prod-datasets/dumps/20190501/sdow.sqlite.gz` (3.23 GB)
-- `gs://sdow-prod-datasets/dumps/20190601/sdow.sqlite.gz` (3.25 GB)
-- `gs://sdow-prod-datasets/dumps/20190701/sdow.sqlite.gz` (3.26 GB)
-- `gs://sdow-prod-datasets/dumps/20190801/sdow.sqlite.gz` (3.28 GB)
-- `gs://sdow-prod-datasets/dumps/20190901/sdow.sqlite.gz` (3.31 GB)
-- `gs://sdow-prod-datasets/dumps/20191001/sdow.sqlite.gz` (3.33 GB)
-- `gs://sdow-prod-datasets/dumps/20191101/sdow.sqlite.gz` (3.35 GB)
-- `gs://sdow-prod-datasets/dumps/20191201/sdow.sqlite.gz` (3.36 GB)
-- `gs://sdow-prod-datasets/dumps/20200101/sdow.sqlite.gz` (3.38 GB)
-- `gs://sdow-prod-datasets/dumps/20200201/sdow.sqlite.gz` (3.40 GB)
-- `gs://sdow-prod-datasets/dumps/20200301/sdow.sqlite.gz` (3.41 GB)
-- `gs://sdow-prod-datasets/dumps/20200401/sdow.sqlite.gz` (3.44 GB)
-- `gs://sdow-prod-datasets/dumps/20200501/sdow.sqlite.gz` (3.47 GB)
-- `gs://sdow-prod-datasets/dumps/20200601/sdow.sqlite.gz` (3.50 GB)
-- `gs://sdow-prod-datasets/dumps/20200701/sdow.sqlite.gz` (3.53 GB)
-- `gs://sdow-prod-datasets/dumps/20200801/sdow.sqlite.gz` (3.56 GB)
-- `gs://sdow-prod-datasets/dumps/20200801/sdow.sqlite.gz` (3.59 GB)
-- `gs://sdow-prod-datasets/dumps/20200901/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod-datasets/dumps/20201001/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod-datasets/dumps/20201101/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod-datasets/dumps/20201201/sdow.sqlite.gz` (3.6 GB)
-- `gs://sdow-prod-datasets/dumps/20210101/sdow.sqlite.gz` (3.6 GB)
-- Data missing from Feb 2021 - Nov 2023
-- `gs://sdow-prod-datasets/dumps/20231220/sdow.sqlite.gz` (4.3 GB)
-</details>
-
 
 ## Historical SDOW SQLite schema
 

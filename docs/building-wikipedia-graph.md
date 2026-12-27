@@ -19,13 +19,18 @@ Only local redirects are resolved. Redirects with a nonempty interwiki prefix, a
 
 ## Publish a dataset
 
-After verifying a new English Wikipedia build, publish its gzip-compressed public graph and page metadata, source manifest, and uncompressed-file checksums to the dated `dumps/YYYYMMDD/` directory:
+Publish only a fresh, closed English Wikipedia build. Keep search history, backups and credentials separate. Finish the [one-time migration](migrating-public-datasets.md) before publishing. Use one publisher at a time, a signed-in Google Cloud CLI and a billing project authorized for Requester Pays. The datasets bucket uses uniform IAM access. The publisher no longer accepts `--acl-mode`.
 
 ```sh
+python -m pip install -r scripts/requirements-datasets.txt
 python scripts/publish_wikipedia_dataset.py /path/to/new-dataset --billing-project YOUR_PROJECT
 ```
 
-The command validates the graph, metadata schema, dump date and manifest, compresses the two data files in a temporary directory, and uploads only the four intended files with no-overwrite preconditions. The datasets bucket grants public read through IAM. It writes `SHA256SUMS` for the decompressed files last to mark a complete upload. Allow enough temporary disk space for both compressed archives. Search history and credentials must never be published. If an upload is interrupted, inspect and deliberately remove the incomplete dated folder before retrying; the command will not overwrite existing objects. Add a section for the new date with the total size in GB (to two decimal places) and individual file sizes to [the dataset list](data-source.md#packed-wikipedia-dataset-downloads), then update the website facts below. Publication incurs storage and download charges.
+Allow temporary disk space for both gzip files plus 2 GiB. The command validates the graph, metadata schema and manifest, then compresses locally. It copies the previous four files into `archive/YYYYMMDD/` in Coldline and verifies them before removing the old `latest/SHA256SUMS`. It replaces changed files in Standard storage using generation checks and writes checksums for the uncompressed files last. Readers can briefly see a mix of versions.
+
+If interrupted, rerun with the identical build and compression environment. Matching uploads are reusable. On a conflict, stop and inspect both prefixes. Never delete partial files to force a retry. If the command reports a duplicate date, check the manifest and download checksums to see whether publication finished. For rollback, point readers to the verified previous archive while investigating. Keep that archive intact.
+
+Verify the [public download](data-source.md#latest) with a separate billed reader. Update the release date, sizes and cost examples there and the website facts below. Publication leaves the running API unchanged.
 
 ## Run the API
 

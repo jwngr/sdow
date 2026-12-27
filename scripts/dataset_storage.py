@@ -4,7 +4,7 @@ import re
 import subprocess
 
 from google.cloud import storage
-from google.oauth2.credentials import Credentials
+from google.auth.credentials import Credentials
 
 PACKED = ('graph.bin.gz', 'metadata.sqlite.gz', 'manifest.json', 'SHA256SUMS')
 
@@ -16,9 +16,14 @@ def check_date(value):
     return value
 
 
+class GcloudCredentials(Credentials):
+    # Allow the SDK to renew an expired CLI token during a multi-GB upload.
+    def refresh(self, request):
+        self.token = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
+
+
 def open_bucket(name, project):
-    token = subprocess.check_output(['gcloud', 'auth', 'print-access-token'], text=True).strip()
-    client = storage.Client(project=project, credentials=Credentials(token))
+    client = storage.Client(project=project, credentials=GcloudCredentials())
     return client.bucket(name, user_project=project)
 
 
