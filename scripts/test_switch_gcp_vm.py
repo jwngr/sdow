@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
@@ -169,6 +171,15 @@ class SwitchTest(unittest.TestCase):
         with mock.patch.object(switch.deploy, 'remote', return_value=dict(sha256='b'*64)):
             self.assertEqual(self.cli(paused=False), 1)
         self.assertEqual(len(self.cloud.ops), 4)
+
+    def test_ssh_subprocess_failure_never_prints_argv_or_moves_ip(self):
+        for failure in (subprocess.CalledProcessError(1, ['ssh', 'private-marker']),
+                        subprocess.TimeoutExpired(['ssh', 'private-marker'], 90)):
+            with mock.patch.object(switch.deploy, 'remote', side_effect=failure), \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(self.cli(paused=False), 1)
+                self.assertNotIn('private-marker', errors.getvalue())
+                self.assertEqual(self.cloud.ops, [])
 
     def test_failed_pause_check_prevents_mutation(self):
         with mock.patch.object(switch, 'verify_pause', side_effect=ValueError('pause')):

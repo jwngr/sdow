@@ -4,8 +4,9 @@ import hashlib
 import ipaddress
 import json
 import re
+import sys
 
-from google.api_core.exceptions import PreconditionFailed
+from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from scripts.dataset_storage import open_bucket
 
@@ -46,9 +47,17 @@ def read(bucket, project, *, allow_missing=False):
     if data['project'] != project or data['version'] != 1:
         raise ValueError('Unexpected project or release record version')
     ipaddress.IPv4Address(data['ip'])
-    for item in [data['active']] + ([] if data['previous'] is None else [data['previous']]):
-        artifact(bucket.name, item['uri'], item['sha256'])
+    if data['previous'] and data.get('unavailable_previous'):
+        raise ValueError('Conflicting rollback entries')
+    artifact(bucket.name, data['active']['uri'], data['active']['sha256'])
+    for item in (data['previous'], data.get('unavailable_previous')):
+        if item is not None:
+            artifact(bucket.name, item['uri'], item['sha256'])
     return data, obj.generation
+
+
+class ChecksumMismatch(ValueError):
+    pass
 
 
 def verify_object(bucket, active):
@@ -57,7 +66,7 @@ def verify_object(bucket, active):
     entry = artifact(bucket.name, active['uri'], active['sha256'])
     name = entry['uri'].removeprefix(f'gs://{bucket.name}/')
     if hashlib.sha256(bucket.blob(name).download_as_bytes()).hexdigest() != entry['sha256']:
-        raise ValueError('Retained release artifact failed verification')
+        raise ChecksumMismatch('Retained release artifact failed verification')
     return entry
 
 
@@ -65,8 +74,17 @@ def publish(bucket, project, ip, active, before, generation):
     entry = verify_object(bucket, active)
     previous = before and before['active']
     if previous and previous['sha256'] == entry['sha256']:
-        previous = before['previous']
+        previous = before['previous'] or before.get('unavailable_previous')
     record = dict(version=1, project=project, ip=ip, active=entry, previous=previous)
+    if previous:
+        # Emergency rollback can succeed from disk after the outgoing object
+        # is lost. Keep its identity for repair, but never offer it as usable.
+        try:
+            verify_object(bucket, previous)
+        except (NotFound, ChecksumMismatch):
+            record.update(previous=None, unavailable_previous=previous)
+            print('WARNING: No verified rollback bundle. Restore the previous object and run publish.',
+                  file=sys.stderr)
     if record != before:
         obj = bucket.blob(CURRENT)
         obj.cache_control = 'no-store'

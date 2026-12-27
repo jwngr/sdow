@@ -21,7 +21,7 @@ from scripts import deploy_gcp_app as deploy, release_record as releases
 def call(args):
     result = subprocess.run(['gcloud', 'compute', *args, '--quiet'], capture_output=True, text=True, timeout=300)
     if result.returncode:
-        raise RuntimeError('GCP operation failed or its outcome is unknown; inspect both VMs and rerun: ' + result.stderr.strip()[-400:])
+        raise RuntimeError('GCP operation failed or its outcome is unknown. Inspect both VMs before retrying.')
     return result.stdout
 
 
@@ -60,10 +60,10 @@ if fuser -s /var/lib/sdow/searches.sqlite; then exit 1; else result=$?; test "$r
 
 
 def verify_pause(target):
-    command = deploy.ssh_command(target, PAUSE_CHECK)
-    result = subprocess.run(command, capture_output=True, text=True, timeout=90)
-    if result.returncode:
-        raise ValueError('Could not verify the persistent history pause on ' + target['instance'])
+    try:
+        deploy.run_ssh(target, PAUSE_CHECK, timeout=90)
+    except RuntimeError:
+        raise ValueError('Could not verify the persistent history pause') from None
 
 
 def verify_release(target, vm, digest, paused):
@@ -205,7 +205,10 @@ def main():
     args = p.parse_args()
     try:
         print(guarded_switch(args))
-    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+    except (OSError, subprocess.SubprocessError):
+        print('VM switch: command failed. Inspect both VMs before retrying.', file=sys.stderr)
+        return 1
+    except (ValueError, RuntimeError) as exc:
         print('VM switch: ' + str(exc), file=sys.stderr)
         return 1
     return 0

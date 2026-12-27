@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import unittest
 from unittest import mock
@@ -15,7 +17,8 @@ class ReleaseRecordTest(unittest.TestCase):
         self.second = self.bundle('upgrade')
         self.before = dict(version=1, project='example', ip=self.ip,
                            active=self.first, previous=None)
-        self.target = dict(project='example')
+        self.target = dict(project='example', bucket=self.bucket.name, id='1')
+        self.serving = dict(self.target, id='2')
 
     def bundle(self, name):
         return dict(uri=f'gs://test-apps/{name}/app.tar.gz',
@@ -54,7 +57,7 @@ class ReleaseRecordTest(unittest.TestCase):
 
     def test_publish_rotates_only_on_successful_digest_change(self):
         blob = self.bucket.blob.return_value
-        blob.download_as_bytes.return_value = b'upgrade'
+        blob.download_as_bytes.side_effect = [b'upgrade', b'bootstrap'] * 2 + [b'wrong']
         result = record.publish(self.bucket, 'example', self.ip, self.second, self.before, 7)
         self.assertEqual(result, dict(self.before, active=self.second, previous=self.first))
         self.assertEqual(blob.upload_from_string.call_args.kwargs['if_generation_match'], 7)
@@ -65,9 +68,10 @@ class ReleaseRecordTest(unittest.TestCase):
 
     def test_clean_replacement_uses_active_without_rotating_previous(self):
         self.bucket.blob.return_value.download_as_bytes.return_value = b'bootstrap'
-        with mock.patch.object(cli, 'remote', return_value={}) as remote:
-            cli.change(self.target, 'restore', self.bucket, self.before, 8)
-        remote.assert_called_once_with(self.target, 'restore', ip=self.ip,
+        with mock.patch.object(cli, 'remote', side_effect=[dict(bucket='live'), {}]) as remote:
+            cli.change(self.target, 'restore', self.bucket, self.before, 8, serving=self.serving)
+        remote.assert_any_call(self.serving, 'backup-source', ip=self.ip)
+        remote.assert_called_with(self.target, 'restore', ip=self.ip, serving_backup='live',
                                        expected=self.first['sha256'], uri=self.first['uri'],
                                        digest=self.first['sha256'])
         self.bucket.blob.return_value.upload_from_string.assert_not_called()
@@ -90,7 +94,7 @@ class ReleaseRecordTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 cli.change(self.target, 'deploy', self.bucket, self.before, 8, self.second)
         blob.upload_from_string.assert_not_called()
-        blob.download_as_bytes.side_effect = [b'bootstrap', b'upgrade', b'upgrade']
+        blob.download_as_bytes.side_effect = [b'bootstrap', b'upgrade', b'upgrade', b'bootstrap']
         blob.upload_from_string.side_effect = record.PreconditionFailed('stale')
         with mock.patch.object(cli, 'remote', return_value=dict(ip=self.ip, artifact=self.second)):
             with self.assertRaisesRegex(RuntimeError, 'publication uncertain'):
@@ -117,5 +121,33 @@ class ReleaseRecordTest(unittest.TestCase):
             for action in ('restore', 'deploy'):
                 self.bucket.blob.return_value.download_as_bytes.return_value = b'corrupt'
                 with self.assertRaisesRegex(ValueError, 'verification'):
-                    cli.change(self.target, action, self.bucket, self.before, 7, self.first)
-        remote.assert_not_called()
+                    cli.change(self.target, action, self.bucket, self.before, 7, self.first,
+                               serving=self.serving)
+        remote.assert_called_once_with(self.serving, 'backup-source', ip=self.ip)
+
+    def test_missing_or_corrupt_predecessor_is_disabled_then_repaired(self):
+        for failure in (record.NotFound('missing'), b'corrupt'):
+            blob = self.bucket.blob.return_value
+            blob.download_as_bytes.side_effect = [b'upgrade', failure, b'upgrade', b'bootstrap']
+            with contextlib.redirect_stderr(io.StringIO()) as warning:
+                degraded = record.publish(self.bucket, 'example', self.ip, self.second, self.before, 7)
+            self.assertIn('No verified rollback', warning.getvalue())
+            self.assertIsNone(degraded['previous'])
+            self.assertEqual(degraded['unavailable_previous'], self.first)
+            with self.assertRaisesRegex(ValueError, 'No previous'):
+                cli.change(self.target, 'rollback', self.bucket, degraded, 8)
+            repaired = record.publish(self.bucket, 'example', self.ip, self.second, degraded, 8)
+            self.assertEqual(repaired, dict(self.before, active=self.second, previous=self.first))
+
+    def test_transient_storage_failure_never_discards_rollback(self):
+        blob = self.bucket.blob.return_value
+        blob.download_as_bytes.side_effect = [b'upgrade', TimeoutError]
+        with self.assertRaises(TimeoutError):
+            record.publish(self.bucket, 'example', self.ip, self.second, self.before, 7)
+        blob.upload_from_string.assert_not_called()
+
+    def test_candidate_requires_distinct_serving_identity_in_same_deployment(self):
+        for source in (self.target, dict(self.serving, bucket='other'), dict(self.serving, project='other')):
+            with mock.patch.object(cli, 'remote') as remote, self.assertRaises(ValueError):
+                cli.change(self.target, 'init-candidate', self.bucket, self.before, 1, serving=source)
+            remote.assert_not_called()

@@ -1,11 +1,17 @@
 """Remote entry point. Runs from a temporary operator-supplied zip over IAP."""
 import ipaddress
 import json
+import os
 import re
+import shlex
+import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 if __package__:
@@ -56,6 +62,41 @@ def serving_ip(expected):
             expected is not None and ip != expected):
         raise ValueError('Target is not the active service IP holder')
     return ip
+
+
+def backup_bucket():
+    # Compare the loaded backup units, including any environment overrides,
+    # before creating disposable history. Never return the entire environment.
+    unit = subprocess.check_output(
+        ['systemctl', 'show', 'sdow-backup.service', '-p', 'Environment', '--value'],
+        text=True, timeout=10)
+    bucket, = [value.split('=', 1)[1] for value in shlex.split(unit)
+               if value.startswith('SDOW_BACKUP_BUCKET=')]
+    if not bucket:
+        raise ValueError('Missing backup bucket')
+    return bucket
+
+
+def initialize_candidate(current):
+    if current['active'] != api.BOOTSTRAP or api.STATE.exists() or api.HISTORY.exists():
+        raise ValueError('Expected a fresh candidate without history')
+    state = subprocess.check_output(['systemctl', 'show', api.SERVICE, '-p', 'ActiveState', '--value'],
+                                    text=True, timeout=10)
+    if state.strip() != 'inactive':
+        raise ValueError('Candidate service must be inactive')
+    # Stage under root-owned control storage. Linking a complete database
+    # fails atomically if a history transfer has already created the target.
+    with tempfile.TemporaryDirectory(dir=api.CONTROL) as temp:
+        path = Path(temp) / 'searches.sqlite'
+        db = sqlite3.connect(path)
+        try:
+            db.executescript((app.ROOT / 'createSearchesTable.sql').read_text())
+        finally:
+            db.close()
+        path.chmod(0o600)
+        shutil.chown(path, user='sdowtrial', group='sdowtrial')
+        os.link(path, api.HISTORY)
+    subprocess.run(['systemctl', 'start', api.SERVICE], check=True, timeout=120)
 
 
 def digest(current, target):
@@ -114,9 +155,17 @@ def run(request):
         return api.state()
 
     api.check_current(current)
-    if action == 'restore':
+    if action == 'backup-source':
+        serving_ip(request['ip'])
+        return dict(bucket=backup_bucket())
+    if action in ('init-candidate', 'restore'):
         if SERVICE_IP.exists() or metadata('instance/network-interfaces/0/access-configs/0/external-ip') == request['ip']:
-            raise ValueError('Restore requires an unpromoted candidate')
+            raise ValueError('Expected an unpromoted candidate')
+        if not request['serving_backup'] or backup_bucket() == request['serving_backup']:
+            raise ValueError('Candidate requires an isolated backup bucket')
+        if action == 'init-candidate':
+            initialize_candidate(current)
+            return current
     else:
         serving_ip(request['ip'])
         if action == 'reconcile':
@@ -149,5 +198,7 @@ def run(request):
 
 
 if __name__ == '__main__':
+    with zipfile.ZipFile(sys.argv[0]) as archive:
+        request = json.loads(archive.read('request.json'))
     with app.exclusive():
-        print('SDOW_RELEASE ' + json.dumps(run(json.loads(sys.argv[1]))))
+        print('SDOW_RELEASE ' + json.dumps(run(request)))

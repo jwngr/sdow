@@ -1,4 +1,8 @@
+import io
 import json
+import sqlite3
+import subprocess
+import zipfile
 from pathlib import Path
 import tempfile
 import unittest
@@ -99,3 +103,54 @@ class CommandTest(unittest.TestCase):
             show.return_value = show.return_value.replace('=no', '=yes')
             with self.assertRaisesRegex(RuntimeError, 'Loaded service'):
                 command.verify_cutover(current, True)
+
+    def test_payload_and_ssh_failure_are_private(self):
+        self.target.update(key='/private/test-key', hosts='/private/test-hosts')
+        self.target['probe']['source'] = 'probe-marker'
+        failure = subprocess.CompletedProcess([], 42, b'', b'private-ssh-error')
+        with mock.patch.object(cli.subprocess, 'run', return_value=failure) as run:
+            with self.assertRaisesRegex(RuntimeError, 'exit 42') as error:
+                cli.remote(self.target, 'check-cutover', paused=True)
+        argv = run.call_args.args[0]
+        self.assertNotIn('probe-marker', str(argv))
+        self.assertTrue(run.call_args.kwargs['capture_output'])
+        with zipfile.ZipFile(io.BytesIO(run.call_args.kwargs['input'])) as archive:
+            data = json.loads(archive.read('request.json'))
+        self.assertEqual(data['target']['probe'], self.target['probe'])
+        self.assertNotIn('key', data['target'])
+        for value in ('test-key', 'test-hosts', 'probe-marker', 'private-ssh-error', self.target['bucket']):
+            self.assertNotIn(value, str(error.exception))
+
+    def test_candidate_cannot_share_backups_or_be_serving(self):
+        request = dict(target=self.target, ip='192.0.2.1', serving_backup='live')
+        self.metadata.side_effect = None
+        with mock.patch.object(command, 'inspect', return_value=dict(active='bootstrap')), \
+                mock.patch.object(command.api, 'check_current'), \
+                mock.patch.object(command, 'SERVICE_IP', self.config.parent / 'promotion'), \
+                mock.patch.object(command, 'backup_bucket', return_value='live'), \
+                mock.patch.object(command, 'initialize_candidate') as seed:
+            for action in ('init-candidate', 'restore'):
+                self.metadata.return_value = '192.0.2.1'
+                with self.assertRaisesRegex(ValueError, 'unpromoted'):
+                    command.run(dict(request, action=action))
+                self.metadata.return_value = '192.0.2.2'
+                with self.assertRaisesRegex(ValueError, 'isolated'):
+                    command.run(dict(request, action=action))
+            seed.assert_not_called()
+
+    def test_candidate_database_is_created_once_and_never_overwrites_history(self):
+        root = self.config.parent
+        schema = Path(cli.ROOT / 'sql/createSearchesTable.sql').read_text()
+        (root / 'createSearchesTable.sql').write_text(schema)
+        with mock.patch.object(command.api, 'CONTROL', root), \
+                mock.patch.object(command.api, 'STATE', root / 'state'), \
+                mock.patch.object(command.shutil, 'chown'), \
+                mock.patch.object(command.subprocess, 'check_output', return_value='inactive'), \
+                mock.patch.object(command.subprocess, 'run') as start:
+            command.initialize_candidate(dict(active='bootstrap'))
+            db = sqlite3.connect(command.api.HISTORY)
+            self.assertEqual(db.execute('select count(*) from searches').fetchone()[0], 0)
+            db.close()
+            with self.assertRaisesRegex(ValueError, 'fresh candidate'):
+                command.initialize_candidate(dict(active='bootstrap'))
+            start.assert_called_once()

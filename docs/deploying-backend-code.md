@@ -31,6 +31,8 @@ python3 scripts/deploy_gcp_app.py publish --target /private/target.json
 
 This verifies a search, history write, IP ownership and bundle checksum. It initializes private `releases/current.json` with the serving bundle URI and SHA-256. Initial publication has no previous entry. Keep older recovery artifacts separately. Only use `publish` again to reconcile a known, healthy installation after an interrupted operation.
 
+Keep status output and local receipts private. SSH errors suppress remote diagnostics to avoid disclosing target and probe details. If SSH fails, inspect both the service and the private release record before retrying.
+
 ## Release
 
 ```sh
@@ -48,11 +50,21 @@ A successful deploy, rollback or return to bootstrap updates the shared record. 
 
 ## Restore a candidate
 
-After bootstrap, check its dataset, TLS, backup and probe. Use the candidate's own target file and leave its promotion marker absent.
+Use a separate private backup bucket for each VM. The deployment bucket is shared. Confirm public traffic is blocked, the candidate has no promotion marker and its backup timer is disabled. Leave `allow_empty_history` at its default of false. Verify the dataset and check that startup reported `HISTORY_RESTORE_REQUIRED`.
+
+On the operator machine, supply both private targets. The command checks the serving VM's IP and compares the two backup destinations. It creates an empty database on the inactive candidate only if no history exists, then starts the API. Skip initialization when retrying with an existing disposable database.
 
 ```sh
-python3 scripts/deploy_gcp_app.py restore --target /private/candidate.json
-python3 scripts/deploy_gcp_app.py status --target /private/candidate.json
+live=/private/active.json
+candidate=/private/candidate.json
+python3 scripts/deploy_gcp_app.py init-candidate --target "$candidate" --serving-target "$live"
+```
+
+Install and verify the [candidate certificate](deploying-a-new-server.md#prepare-the-candidate). Check the API and run `sudo systemctl start sdow-backup.service` on the candidate. Record the exact disposable backup object and generation. Independently restore it into a separate database and verify its integrity and row count. Check `sdow-health.service`. Run the following commands before pausing writes.
+
+```sh
+python3 scripts/deploy_gcp_app.py restore --target "$candidate" --serving-target "$live"
+python3 scripts/deploy_gcp_app.py status --target "$candidate"
 ```
 
 The tool selects the recorded bundle, installs it on the candidate, verifies search and history, and leaves the shared record unchanged. Reboot and verify again before pausing writers. Repeat if a deployment changes the record during preparation. Stop if the selected application is incompatible with the new dataset or host. Plan a coordinated migration for that case.
@@ -82,6 +94,7 @@ Check `status` before retrying. A failed activation normally restores and verifi
 | Activation pending or automatic recovery failed | Run `recover`. Preserve pending state until it succeeds. |
 | The VM changed but publication failed | Run `reconcile` to reinstall the recorded active bundle, even if the unrecorded release is unhealthy. To keep a known healthy change, verify it and run `publish` on the serving VM. |
 | The unrecorded bundle is missing from storage | Restore the exact verified object at its original URI before publishing, or reconcile first and redeploy from a verified copy. |
+| A warning reports no verified rollback bundle | If cutover detects a missing previous bundle, run `publish` on the verified serving VM to refresh its availability first. Check `intended.unavailable_previous` in private status output. Restore the exact original bundle and verify its checksum, then run `publish` on the healthy serving VM. Confirm `previous` is available again. A missing bundle cannot be selected by `rollback`. |
 | Undo a recorded change | Run `rollback`. This selects the shared previous release, which a fresh disk may need to download and build. |
 | Return to the VM's original installation | Run `bootstrap` and verify the updated shared record. |
 
