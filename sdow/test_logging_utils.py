@@ -54,6 +54,8 @@ class LoggingPrivacyTest(unittest.TestCase):
             data.mkdir()
             (root / '.ready').write_text(json.dumps({'digests': {'app': 'a' * 64, 'graph': 'b' * 64}}))
             self.assertEqual(deployment_versions(data), {'app_sha256': 'a' * 64, 'graph_sha256': 'b' * 64})
+            with mock.patch.dict('os.environ', SDOW_APP_SHA256='c' * 64):
+                self.assertEqual(deployment_versions(data), {'app_sha256': 'c' * 64, 'graph_sha256': 'b' * 64})
             (root / '.ready').write_text(json.dumps({'digests': {'app': 'not-a-digest', 'graph': 'b' * 64}}))
             self.assertEqual(deployment_versions(data), {'graph_sha256': 'b' * 64})
             (root / '.ready').write_text('invalid')

@@ -1,0 +1,157 @@
+"""Switch only the API service. The caller holds app_release.exclusive()."""
+import json
+import os
+import sqlite3
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+if __package__:
+    from . import app_release as app
+else:
+    import app_release as app
+
+SERVICE = 'sdow-trial.service'
+UNIT = Path('/etc/systemd/system') / SERVICE
+OVERRIDE = UNIT.with_name(SERVICE + '.d') / 'sdow-release.conf'
+CONTROL = Path('/var/lib/sdow-control')
+STATE = CONTROL / 'application.json'
+HISTORY = Path('/var/lib/sdow/searches.sqlite')
+BOOTSTRAP = 'bootstrap'
+
+
+def state():
+    if not STATE.exists():
+        return {'active': BOOTSTRAP, 'previous': None}
+    return json.loads(STATE.read_text())
+
+
+def atomic(path, text):
+    path.parent.mkdir(exist_ok=True)
+    tmp = path.with_suffix('.new')
+    with tmp.open('w') as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    tmp.replace(path)
+    sync_parent(path)
+
+
+def sync_parent(path):
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def directory(release):
+    return app.ROOT if release == BOOTSTRAP else app.installed(release)
+
+
+def override(release):
+    if release == BOOTSTRAP:
+        return None
+    root = app.ROOT / 'releases' / app.checksum(release)
+    prefix = f'ExecStart={app.ROOT}/venv/bin/gunicorn '
+    args, = [line[len(prefix):] for line in UNIT.read_text().splitlines() if line.startswith(prefix)]
+    return (f'[Service]\nWorkingDirectory={root}\n'
+            f'Environment=SDOW_RUST_SEARCH_BINARY={root}/rust-search\n'
+            f'Environment=SDOW_APP_SHA256={release}\n'
+            f'ExecStart=\nExecStart={root}/venv/bin/gunicorn {args}\n')
+
+
+def check_pause():
+    if (CONTROL / 'cutover-paused').exists():
+        raise RuntimeError('History cutover in progress')
+
+
+def check_current(current):
+    check_pause()
+    if 'pending' in current:
+        raise RuntimeError('Interrupted deployment. Run recover first.')
+    actual = OVERRIDE.read_text() if OVERRIDE.exists() else None
+    if actual != override(current['active']):
+        raise RuntimeError('Release override differs from the recorded installation')
+
+
+def verify(release, probe):
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:8000/ok', timeout=2) as response:
+                if response.status == 200:
+                    break
+        except OSError:
+            pass
+        if time.monotonic() >= deadline:
+            raise RuntimeError('Backend failed readiness')
+        time.sleep(0.5)
+    pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', SERVICE],
+                                  text=True, timeout=10).strip()
+    if Path(f'/proc/{pid}/cwd').resolve() != directory(release):
+        raise RuntimeError('Unexpected running release')
+    with sqlite3.connect(HISTORY.as_uri() + '?mode=ro', uri=True) as db:
+        before = db.execute('SELECT coalesce(max(rowid),0) FROM searches').fetchone()[0]
+        body = json.dumps({'source': probe['source'], 'target': probe['target']}).encode()
+        request = urllib.request.Request('http://127.0.0.1:8000/paths', data=body,
+                                         headers={'Content-Type': 'application/json'})
+        with urllib.request.urlopen(request, timeout=40) as response:
+            paths = json.load(response)['paths']
+        if probe['path'] not in paths:
+            raise RuntimeError('Unexpected search result')
+        path = probe['path']
+        if not db.execute('SELECT 1 FROM searches WHERE rowid > ? AND source_id=? AND target_id=?',
+                          (before, path[0], path[-1])).fetchone():
+            raise RuntimeError('Search history write failed')
+
+
+def switch(release, probe):
+    check_pause()
+    directory(release)
+    config = override(release)
+    if config is None:
+        if OVERRIDE.exists():
+            OVERRIDE.unlink()
+            sync_parent(OVERRIDE)
+    else:
+        atomic(OVERRIDE, config)
+    for action in (['daemon-reload'], ['reset-failed', SERVICE], ['restart', SERVICE]):
+        check_pause()
+        subprocess.run(['systemctl', *action], check=True, timeout=120)
+    verify(release, probe)
+
+
+def recover():
+    current = state()
+    if 'pending' not in current:
+        raise RuntimeError('No interrupted activation')
+    pending = current.pop('pending')
+    switch(current['active'], pending['probe'])
+    atomic(STATE, json.dumps(current))
+
+
+def activate(target, probe, *, rollback=False):
+    current = state()
+    check_current(current)
+    if rollback:
+        probe = current.get('probe', probe)
+    if target == current['active']:
+        verify(target, probe)
+        return
+    directory(target)
+    before = current['active']
+    if not rollback:
+        verify(before, probe)
+        check_pause()
+    atomic(STATE, json.dumps(dict(current, pending={'target': target, 'probe': probe})))
+    try:
+        switch(target, probe)
+    except Exception as error:
+        try:
+            recover()
+        except Exception as recovery:
+            raise RuntimeError('Rollback unverified. Inspect service and run recover.') from recovery
+        raise RuntimeError('Activation failed. Previous service restored and verified.') from error
+    atomic(STATE, json.dumps({'active': target, 'previous': before, 'probe': probe}))
