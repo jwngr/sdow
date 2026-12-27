@@ -26,7 +26,9 @@ For compatible API code changes, follow the [in-place backend release guide](../
 
 ## Search capacity
 
-On new candidates, nginx accepts up to 4 KiB per `POST /paths`, matching Flask. It keeps the per-IP rate of one search per second with a burst of two, and admits at most two simultaneous searches across clients. Rejections return JSON with CORS headers. HTTP 413 means the body was too large, 429 means the client exceeded its rate, and 503 means the search slots are busy. Flask can also return its own 503 for worker limits.
+On new candidates, nginx accepts up to 4 KiB per `POST /paths`, matching Flask. It keeps the per-IP rate of one search per second with a burst of two, and admits at most two simultaneous searches across clients. A browser's `OPTIONS /paths` preflight uses neither limit. Counting it as a search would delay the following JSON POST by about one second.
+
+Rejections return JSON with CORS headers. HTTP 413 means the body was too large, 429 means the client exceeded its rate, and 503 means the search slots are busy. Flask can also return its own 503 for worker limits.
 
 Gunicorn runs one process with three threads so `/ok` and browser preflights can still run under search load. The nginx cap counts requests at the proxy, including body upload and response delivery. It does not cover direct loopback calls or work continuing after a proxy timeout.
 
