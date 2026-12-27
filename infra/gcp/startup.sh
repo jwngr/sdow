@@ -46,7 +46,10 @@ fi
 systemctl stop sdow-trial.service 2>/dev/null || true
 rm -f /opt/sdow/.ready
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 python3-venv rustc gcc ca-certificates curl nginx certbot openssl
+apt-get install -y -qq --no-install-recommends python3 python3-venv rustc gcc ca-certificates curl nginx certbot openssl sysstat
+# Enable Debian's sysstat timers for local system history.
+sed -i 's/^ENABLED=.*/ENABLED="true"/' /etc/default/sysstat
+systemctl enable --now sysstat
 install -d -m 755 /opt/sdow /opt/sdow/data
 install -d -m 700 /var/lib/sdow
 install -d -m 755 /var/lib/sdow-control /var/www/sdow-acme /etc/sdow/tls
