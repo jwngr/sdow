@@ -10,24 +10,86 @@ on:
       - '.firebaserc'
       - '.github/workflows/firebase-hosting-merge.yml'
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  build_and_deploy:
+  build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: website/.nvmrc
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: npm ci && npm run build
         working-directory: website
-      - uses: FirebaseExtended/action-hosting-deploy@v0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SDOW_PROD }}
-          channelId: live
+          name: sdow-production-${{ github.run_id }}
+          path: website/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the reviewed production configuration
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download this run's frontend build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdow-production-${{ github.run_id }}
+          path: ${{ runner.temp }}/sdow-production/site
+      - name: Validate assets and prepare Hosting configuration
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import stat
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / 'sdow-production'
+          site = root / 'site'
+          count = total = 0
+          if not site.is_dir() or site.is_symlink() or not (site / 'index.html').is_file():
+              raise SystemExit('Invalid frontend artifact')
+          for path in site.rglob('*'):
+              info = path.lstat()
+              if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                  raise SystemExit('Unsupported artifact entry')
+              if stat.S_ISREG(info.st_mode):
+                  count += 1
+                  total += info.st_size
+              if count > 10000 or total > 150 * 1024 * 1024:
+                  raise SystemExit('Frontend artifact exceeds size limits')
+          config = json.loads(Path('firebase.json').read_text())['hosting']
+          if not isinstance(config, dict) or 'predeploy' in config or 'postdeploy' in config:
+              raise SystemExit('Unsupported Hosting configuration')
+          config['site'] = 'sdow-prod'
+          config['public'] = 'site'
+          (root / 'firebase.json').write_text(json.dumps({'hosting': config}))
+          PY
+      - name: Authenticate to production
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/831098865667/locations/global/workloadIdentityPools/sdow-github-prod/providers/github
+          service_account: sdow-hosting-prod@sdow-prod.iam.gserviceaccount.com
+      - name: Deploy production Hosting
+        uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
+        with:
           projectId: sdow-prod
+          channelId: live
+          entryPoint: ${{ runner.temp }}/sdow-production
+          firebaseToolsVersion: 15.11.0
