@@ -197,7 +197,7 @@
         "title": "How to read this dashboard",
         "text": {
           "format": "MARKDOWN",
-          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total ends before response transmission. Graph includes worker IPC, processing, and any worker startup or cleanup; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits."
+          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total includes response compression and ends before response transmission. Graph includes worker IPC, processing, and any worker startup or cleanup; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits."
         }
       }
     ]

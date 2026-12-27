@@ -35,12 +35,6 @@ app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
 app.json.sort_keys = False
 app.json.compact = True
 
-# Add support for cross-origin requests.
-CORS(app)
-
-# Add gzip compression.
-Compress(app)
-
 
 # Gunicorn entry point.
 def load_app(environment='dev'):
@@ -130,9 +124,17 @@ def log_search_timing(response):
   if timing is not None:
     timing['total_ms'] = round((time.monotonic() - g.search_started) * 1000, 3)
     timing['status_code'] = response.status_code
-    timing.setdefault('outcome', 'error' if response.status_code >= 400 else 'success')
+    if response.status_code >= 400:
+      timing['outcome'] = 'error'
+    else:
+      timing.setdefault('outcome', 'success')
     logging.info(timing)
   return response
+
+
+# Register these after timing so their after-request callbacks run first.
+CORS(app)
+Compress(app)
 
 
 @app.route('/paths', methods=['POST'])

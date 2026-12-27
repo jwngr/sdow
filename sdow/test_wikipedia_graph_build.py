@@ -305,6 +305,13 @@ class PipelineTest(unittest.TestCase):
                     for key in ('total_ms', 'title_lookup_ms', 'worker_queue_ms', 'graph_search_ms', 'wikipedia_details_ms'):
                         self.assertGreaterEqual(timing[key], 0)
                     self.assertNotIn("O'Brien", str(timing))
+                    with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), (2, 'B', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as timing_log, mock.patch('flask_compress.flask_compress._compress_data', side_effect=RuntimeError('compression failed')), mock.patch.dict(server.app.config, {'COMPRESS_MIN_SIZE': 0}):
+                        failed_response = client.post('/paths', json={'source': 'A', 'target': 'B'}, headers={'Accept-Encoding': 'gzip'})
+                    events = [call.args[0] for call in timing_log.call_args_list if call.args[0]['event'] == 'search_timing']
+                    self.assertEqual(failed_response.status_code, 500)
+                    self.assertEqual(len(events), 1)
+                    self.assertEqual(events[0]['status_code'], 500)
+                    self.assertEqual(events[0]['outcome'], 'error')
                     with mock.patch.object(server.logging, 'info') as timing_log:
                         preflight = client.options('/paths', headers={'Origin': 'https://example.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'})
                     self.assertEqual(preflight.status_code, 200)
