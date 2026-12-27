@@ -172,15 +172,16 @@ export const ResultsGraph: React.FC<{
   const graphWrapperSizeRef = useRef<HTMLDivElement | null>(null);
   const zoomRef = useRef<d3.ZoomBehavior<Element, unknown> | null>(null);
 
-  const color = d3.scaleOrdinal(d3.schemeCategory10);
+  const color = useMemo(() => d3.scaleOrdinal(d3.schemeCategory10), []);
 
   const getGraphWidth = useCallback(() => {
     if (!graphWrapperSizeRef.current) return 0;
     return graphWrapperSizeRef.current.getBoundingClientRect().width;
   }, [graphWrapperSizeRef]);
 
-  const getGraphData = useCallback(() => {
-    const seenNodes = new Set<WikipediaPageId>();
+  const {nodesData, linksData} = useMemo(() => {
+    const nodesById = new Map<WikipediaPageId, GraphNode>();
+    const targetsBySource = new Map<WikipediaPageId, Set<WikipediaPageId>>();
     const nodesData: GraphNode[] = [];
     const linksData: GraphLink[] = [];
 
@@ -194,20 +195,29 @@ export const ResultsGraph: React.FC<{
           return;
         }
 
-        if (!seenNodes.has(currentPageId)) {
-          nodesData.push({id: currentPageId, title: currentPage.title, degree: i});
-          seenNodes.add(currentPageId);
+        if (!nodesById.has(currentPageId)) {
+          const node = {id: currentPageId, title: currentPage.title, degree: i};
+          nodesData.push(node);
+          nodesById.set(currentPageId, node);
         }
 
         if (previousPageId) {
-          const sourceNode = nodesData.find((n) => n.id === previousPageId);
-          const targetNode = nodesData.find((n) => n.id === currentPageId);
+          const sourceNode = nodesById.get(previousPageId);
+          const targetNode = nodesById.get(currentPageId);
           if (!sourceNode || !targetNode) {
             // eslint-disable-next-line no-console
             console.error('Failed to find source or target node');
             return;
           }
-          linksData.push({source: sourceNode, target: targetNode});
+          let targets = targetsBySource.get(previousPageId);
+          if (!targets) {
+            targets = new Set();
+            targetsBySource.set(previousPageId, targets);
+          }
+          if (!targets.has(currentPageId)) {
+            linksData.push({source: sourceNode, target: targetNode});
+            targets.add(currentPageId);
+          }
         }
 
         previousPageId = currentPageId;
@@ -236,11 +246,6 @@ export const ResultsGraph: React.FC<{
     }
   }, [getGraphWidth]);
 
-  const simulation = useMemo(() => {
-    const {nodesData} = getGraphData();
-    return d3.forceSimulation(nodesData);
-  }, [getGraphData]);
-
   useEffect(() => {
     if (!graphRef.current) return;
 
@@ -265,8 +270,6 @@ export const ResultsGraph: React.FC<{
 
     const pathsLength = paths[0].length;
     const targetPageId = paths[0][pathsLength - 1];
-
-    const {nodesData, linksData} = getGraphData();
 
     // Define direction arrows.
     const defs = graphSvgRef.current.append('defs');
@@ -382,10 +385,17 @@ export const ResultsGraph: React.FC<{
     window.addEventListener('resize', handleResizeDebounced);
 
     return () => {
-      graphSvgRef.current?.selectAll('*').remove();
+      handleResizeDebounced.cancel();
       window.removeEventListener('resize', handleResizeDebounced);
+      simulationRef.current?.stop();
+      simulationRef.current = null;
+      zoomableRef.current?.interrupt().on('.zoom', null);
+      graphSvgRef.current?.remove();
+      graphSvgRef.current = null;
+      zoomableRef.current = null;
+      zoomRef.current = null;
     };
-  }, [simulation, paths, pagesById, color, getGraphData, getGraphWidth, resetGraph]);
+  }, [nodesData, linksData, paths, color, getGraphWidth, resetGraph]);
 
   return (
     <GraphWrapper ref={graphWrapperSizeRef}>
