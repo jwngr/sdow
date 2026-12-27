@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+    paths:
+      - 'sdow/**'
+      - 'scripts/**'
+      - 'infra/**'
+      - 'tests/**'
+      - 'sql/**'
+      - 'downloads/**'
+      - 'requirements.txt'
+      - 'setup.cfg'
+      - '.github/workflows/backend-ci.yml'
 
 permissions:
   contents: read
