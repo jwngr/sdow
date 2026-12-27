@@ -60,3 +60,9 @@ Same-repository PRs build the frontend without cloud credentials, then deploy a 
 The `staging-preview/` Terraform root manages the preview identity and trust. Its state is in `sdow-staging-tfstate` under `hosting-preview`; the bucket is private, versioned, and protected by seven-day soft delete. The staging project needs the Firebase Hosting, IAM, IAM Credentials, Security Token Service, Cloud Resource Manager, and Service Usage APIs.
 
 The provider trusts a specific commit of the reusable deployment workflow. To update it, review and retain the new commit under a durable tag, temporarily allow both commit references in Terraform, and apply the reviewed staging plan. Update the caller to pin the new commit, verify a preview, then remove the old reference. Never trust a mutable tag or branch. Keep the workflow's Hosting headers and rewrites aligned with `firebase.json`.
+
+## Frontend production deployment
+
+Changes to the frontend and Hosting configuration on `main` trigger a Firebase Hosting deployment in `sdow-prod`. The build runs without cloud credentials; a separate job deploys the built files using the `sdow-hosting-prod` service account and GitHub Workload Identity Federation. The `hosting-production/` Terraform root manages its identity and trust, with state in `sdow-prod-tfstate-1e99c77d` under `hosting-production`. The provider accepts only the production workflow on `main` in this repository. Hosting Admin permits management of production Hosting sites.
+
+Verify the live site after deployment. If a release is bad, use Firebase Hosting to roll back to a known-good release. Keep deployment workflows and their pinned actions under review.
