@@ -10,6 +10,7 @@ import google.cloud.logging
 from flask_cors import CORS
 from flask_compress import Compress
 from flask import Flask, request, jsonify
+from werkzeug.exceptions import HTTPException
 
 from sdow.database import Database
 from sdow.rust_search import RustSearchError
@@ -63,13 +64,21 @@ def unhandled_exception_handler(error):
 
 
 @app.errorhandler(404)
-@app.errorhandler(405)
 def route_not_found_handler(error):
   '''Route not found handler.'''
   logging.debug('Route not found: {0} {1}'.format(request.method, request.path))
   return jsonify({
       'error': 'Route not found: {0} {1}'.format(request.method, request.path)
   }), 404
+
+
+@app.errorhandler(HTTPException)
+def http_exception_handler(error):
+  # Preserve status and headers such as Allow for method-not-allowed responses.
+  response = error.get_response()
+  response.data = app.json.dumps({'error': error.name})
+  response.content_type = 'application/json'
+  return response
 
 
 @app.errorhandler(RustSearchError)

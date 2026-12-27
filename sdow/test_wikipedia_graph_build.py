@@ -254,6 +254,19 @@ class PipelineTest(unittest.TestCase):
                     with mock.patch.object(server.google.cloud.logging, 'Client') as cloud_client:
                         self.assertIs(server.load_app('prod'), server.app)
                         cloud_client.return_value.setup_logging.assert_called_once_with()
+                    from werkzeug.exceptions import BadRequest
+                    client = server.app.test_client()
+                    with mock.patch.object(server.logging, 'exception') as error_log:
+                        missing = client.get('/missing')
+                        self.assertEqual(missing.status_code, 404)
+                        wrong_method = client.get('/paths')
+                        self.assertEqual(wrong_method.status_code, 405)
+                        self.assertIn('POST', wrong_method.headers['Allow'])
+                        self.assertEqual(wrong_method.json['error'], 'Method Not Allowed')
+                        with mock.patch.object(server.database, 'fetch_page', side_effect=BadRequest()):
+                            bad_request = client.post('/paths', json={'source': 'A', 'target': 'B'})
+                        self.assertEqual(bad_request.status_code, 400)
+                        error_log.assert_not_called()
                     with mock.patch.object(server.database, 'fetch_page', side_effect=RuntimeError('synthetic failure')), mock.patch.object(server.logging, 'exception') as error_log:
                         failed = server.app.test_client().post('/paths', json={'source': 'private-search', 'target': 'B'})
                         self.assertEqual(failed.status_code, 500)
