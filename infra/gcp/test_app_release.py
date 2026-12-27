@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import tarfile
 import tempfile
 import unittest
@@ -45,6 +46,17 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(path, app.prepare(self.uri, self.digest))
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual(self.build.call_count, 2)
+
+    def test_reuse_repairs_uri_only_after_verifying_new_copy(self):
+        marker = app.prepare(self.uri, self.digest) / 'release.json'
+        replacement = 'gs://example/other/app.tar.gz'
+        with mock.patch.object(app, 'fetch', side_effect=ValueError):
+            with self.assertRaises(ValueError):
+                app.prepare(replacement, self.digest)
+        self.assertEqual(json.loads(marker.read_text())['uri'], self.uri)
+        app.prepare(replacement, self.digest)
+        self.assertEqual(json.loads(marker.read_text())['uri'], replacement)
+        self.assertEqual(self.build.call_count, 1)
 
     def test_preflight(self):
         with app.exclusive(), self.assertRaises(BlockingIOError), app.exclusive():

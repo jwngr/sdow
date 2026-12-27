@@ -4,7 +4,7 @@ Prepare and verify a candidate before moving production traffic. The [GCP deploy
 
 ## Prepare the candidate
 
-Check the private [backend release record](deploying-backend-code.md) before preparing a candidate. Include the intended compatible application in the candidate bundle or reapply it before promotion. Verify the running version after reboot. A bootstrap pin can predate the active release.
+Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application.
 
 Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
 
@@ -15,8 +15,8 @@ instance_names     = ["sdow-prod-api-20261226-01"]
 
 Use the Wikipedia dataset date and deployment identifier for the artifact path. A deployment on December 26 using the December 1 dataset would use `20261201/20261226-01/`. These dates can differ. Existing resources keep their names until they are retired.
 
-1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket, and durable Terraform state. The candidate may use the active VM's backup bucket or a separate one. Keep the current VM and its artifacts available for rollback.
-2. Prevent public access to the candidate while testing. Install a valid HTTPS certificate without putting private keys in metadata. Verify the graph, application, certificate, health check, backup and independent restore. Reboot the candidate and verify that it reuses its installed graph.
+1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket, and durable Terraform state. Use a new, private backup bucket for the candidate. Disposable and live histories would otherwise use identical object names. Keep the scheduled backup timer disabled until promotion. Keep the current VM and its artifacts available for rollback.
+2. Prevent public access while testing. The default bootstrap leaves the service stopped with `HISTORY_RESTORE_REQUIRED`. Follow [Restore a candidate](deploying-backend-code.md#restore-a-candidate) to initialize disposable history, install TLS, verify the isolated backup, restore the selected application and reboot. Complete search probes before the final history copy. Keep the live VM running throughout preparation.
 3. Install Python, `fuser`, and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` to each. Choose one transfer bucket that explicitly enforces public access prevention, such as `sdow-prod-search-backups`. Set `cutover_read_access = true` on each VM module. If the transfer bucket differs from either VM's backup bucket, set `cutover_bucket` to that same transfer bucket and `cutover_acl_mode` to its access mode on both modules. When these settings are empty, each module uses its own backup bucket and access mode. Do not change the active VM's `backup_bucket` just to transfer history, because that change forces a VM replacement. Both identities need to create and read objects under `cutovers/`, list bucket objects, and read bucket metadata. For uniform access, the temporary object-read grant covers only `cutovers/`. For a fine-grained bucket, object-read and any temporary create grant cover the whole bucket. Review the IAM plans and verify access before the maintenance window.
 4. Confirm free disk space for a history snapshot on the old VM and an additional copy on the candidate. Use private directories. Check the project, zone, VM names, reserved IP, certificate, health checks, backup timer and rollback plan.
 
@@ -60,10 +60,10 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
 4. Confirm the old service is still inactive, its history is not in use, the candidate is stopped, and the installed snapshot matches. Move the reserved IP:
 
    ```sh
-   python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --new NEW_VM --address RESERVED_ADDRESS_NAME --expected-ip RESERVED_IP --candidate-checked --writes-paused
+   python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --new NEW_VM --address RESERVED_ADDRESS_NAME --expected-ip RESERVED_IP --old-target /private/active.json --new-target /private/candidate.json --candidate-checked --writes-paused
    ```
 
-   The command verifies the persistent pause over IAP before stopping the old VM and moving the IP. Pass `--ssh-user` and `--ssh-key-file` if the defaults do not match the old VM. It does not delete either VM or disk. If it stops the old VM but cannot complete the move, inspect both VMs and the reserved address and recover manually. The pause cannot be checked over SSH while the old VM is stopped.
+   The command locks the release record, checks both pinned VM identities, persistent pauses and loaded service configurations over IAP, and refuses a release mismatch before stopping the old VM. If the candidate is stale, resume the old writer and timer, keep the candidate isolated, remove its pause marker and restart it, then repeat the backup, restore and final transfer. Never run initialization on existing history. It does not delete either VM or disk. If it stops the old VM but cannot complete the move, inspect both VMs and the reserved address and recover manually. The pause cannot be checked over SSH while the old VM is stopped.
 5. On the candidate, record the production IP, start the service, enable scheduled backups and verify health before opening public traffic:
 
    ```sh
@@ -75,16 +75,16 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
    sudo systemctl start sdow-health.service
    ```
 
-   Confirm HTTPS, a real search, history recording, backup freshness, alerts and certificate renewal. Create a fresh backup and independently restore and verify it. Remove temporary cutover grants after they are no longer needed. Once rollback is no longer needed, delete the exact snapshot and manifest generations used for the transfer. When enabled, the lifecycle rule on `sdow-prod-search-backups` provides a 30-day fallback for `cutovers/`, followed by seven-day soft delete. Check the actual lifecycle and soft-delete settings before relying on a fallback, especially when using another transfer bucket.
+   Confirm HTTPS, a real search, history recording, backup freshness, alerts and certificate renewal. Create a fresh backup and independently restore and verify it. Retire only the exact disposable backup generations recorded during preparation so they cannot be mistaken for live recovery points. Remove temporary cutover grants after they are no longer needed. Once rollback is no longer needed, delete the exact snapshot and manifest generations used for the transfer. When enabled, the lifecycle rule on `sdow-prod-search-backups` provides a 30-day fallback for `cutovers/`, followed by seven-day soft delete. Check the actual lifecycle and soft-delete settings before relying on a fallback, especially when using another transfer bucket.
 
 ## Rollback and cleanup
 
-Before moving traffic back, create the pause marker on the new VM, drain requests and stop its history writer. Start the old VM without a public IP. Its pause marker must still be present and its service stopped. Snapshot and transfer the new VM's latest history back to the old service, verify the installed database, then move the IP. Remove the pause marker on the old VM and resume its service and backup timer. Moving the IP alone does not copy searches back. If history cannot be verified, keep writes paused while investigating.
+Before moving traffic back, ensure the old disk still matches the selected release. If it has fallen behind, prepare a fresh candidate with the recorded release or complete a verified release rollback on the serving VM first. Then create the pause marker on the new VM, drain requests and stop its history writer. Start the old VM without a public IP. Its pause marker must still be present and its service stopped. Snapshot and transfer the new VM's latest history back to the old service, verify the installed database, then move the IP. Remove the pause marker on the old VM and resume its service and backup timer. Moving the IP alone does not copy searches back. If history cannot be verified, keep writes paused while investigating.
 
 Retain both VMs, their disks and deployment artifacts until the new service is healthy and serving traffic and a new backup has been restored and verified. Once rollback is no longer needed, complete the following cleanup.
 
 1. Retire the old VM and disk. The switch helper does not delete either resource.
 2. Identify the old deployment's exact artifact prefix in `sdow-prod-deployments`. Check the active VM's configuration and any retained rollback deployments to confirm none uses it.
-3. Delete the objects under that old prefix and verify that the active deployment's application bundle, graph and metadata remain available. Do not delete the shared bucket or the active artifact set.
+3. Preserve any bundle referenced by `releases/current.json` (including its previous release). Delete only unreferenced objects under that old prefix and verify that the active deployment's application bundle, graph and metadata remain available. Do not delete the shared bucket or the active artifact set.
 
 Deployment artifacts have no age-based deletion rule because an active VM may need them to rebuild. Follow the [storage guide](storage.md) for their retention and access.

@@ -21,7 +21,7 @@ Replace the key path with the actual public key. `-reconfigure` selects the conf
 
 `example/` is a template for a separate candidate with a private GCS state backend. Supply its backend bucket and prefix during initialization and configure its variables for the candidate. It creates a dedicated IAP SSH rule for the candidate's service account. Review the other firewall rules that also apply. The module does not move history, certificates, traffic, or the production IP. A candidate using different startup settings needs its own module and state.
 
-For compatible API code changes, follow the [in-place backend release guide](../../docs/deploying-backend-code.md). Keep the Terraform bootstrap artifact pins unchanged.
+For compatible API code changes, follow the [in-place backend release guide](../../docs/deploying-backend-code.md). Keep the Terraform bootstrap artifact pins unchanged. Restore the recorded release on a fresh candidate before transferring history. The switch helper verifies both installations against the shared record.
 
 ## Prepare artifacts
 

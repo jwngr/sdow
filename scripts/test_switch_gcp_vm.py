@@ -1,4 +1,7 @@
+import contextlib
 import copy
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -6,13 +9,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from google.api_core.exceptions import NotFound
+
 from scripts import switch_gcp_vm as switch
 
 
 class FakeCompute:
     def __init__(self):
-        self.old = {'status': 'RUNNING', 'selfLink': 'old-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'External NAT', 'natIP': '192.0.2.10'}]}]}
-        self.new = {'status': 'RUNNING', 'selfLink': 'new-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'external-nat', 'natIP': '192.0.2.20'}]}]}
+        self.old = {'id': '1', 'status': 'RUNNING', 'selfLink': 'old-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'External NAT', 'natIP': '192.0.2.10'}]}]}
+        self.new = {'id': '2', 'status': 'RUNNING', 'selfLink': 'new-link', 'networkInterfaces': [{'name': 'nic0', 'accessConfigs': [{'name': 'external-nat', 'natIP': '192.0.2.20'}]}]}
         self.reserved = {'address': '192.0.2.10', 'addressType': 'EXTERNAL', 'users': ['old-link']}
         self.ops = []
         self.fail_after = None
@@ -61,7 +66,8 @@ class SwitchTest(unittest.TestCase):
             self.addCleanup(patch.stop)
 
     def run_switch(self):
-        return switch.switch('project-one', 'us-central1-c', 'old-vm', 'new-vm', 'reserved-ip', '192.0.2.10')
+        return switch.switch('project-one', 'us-central1-c', 'old-vm', 'new-vm', 'reserved-ip', '192.0.2.10',
+                             verify=mock.Mock())
 
     def test_moves_ip_after_stopping_old_and_is_idempotent(self):
         self.assertEqual(self.run_switch(), 'switched')
@@ -92,7 +98,12 @@ class SwitchTest(unittest.TestCase):
                      mock.patch.object(switch, 'call', side_effect=self.cloud.call):
                     with self.assertRaisesRegex(RuntimeError, 'lost response'):
                         self.run_switch()
-                    self.assertIn(self.run_switch(), ('switched', 'already switched'))
+                    if failure == 'add-access-config':
+                        self.assertEqual(self.run_switch(), 'already switched')
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'manual recovery'):
+                            self.run_switch()
+                        continue
                     self.assertEqual(self.cloud.old['status'], 'TERMINATED')
                     self.assertEqual(switch.external_config(self.cloud.new), '192.0.2.10')
 
@@ -113,36 +124,88 @@ class SwitchTest(unittest.TestCase):
             self.run_switch()
         self.assertEqual(self.cloud.ops, [])
 
-    def test_cli_accepts_explicitly_paused_writes(self):
+    def target(self, name, instance_id):
+        return dict(project='project-one', zone='us-central1-c', instance=name,
+                    bucket='test-apps', id=instance_id, user='operator', key='/key', hosts='/hosts',
+                    digests=dict(app='a'*64, graph='b'*64, metadata='c'*64),
+                    probe=dict(source='A', target='C', path=[1, 2, 3]))
+
+    def cli(self, paused=True, object_error=None):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, number in [('old-vm', '1'), ('new-vm', '2')]:
+            (folder / name).write_text(json.dumps(self.target(name, number)))
         args = ['switch', '--project', 'project-one', '--zone', 'us-central1-c',
                 '--old', 'old-vm', '--new', 'new-vm', '--address', 'reserved-ip',
-                '--expected-ip', '192.0.2.10', '--candidate-checked', '--writes-paused']
-        with mock.patch('sys.argv', args), mock.patch.object(switch, 'verify_pause') as verify:
-            self.assertEqual(switch.main(), 0)
-        verify.assert_called_once_with('project-one', 'us-central1-c', 'old-vm', 'sdowadmin', '')
+                '--expected-ip', '192.0.2.10', '--candidate-checked',
+                '--writes-paused' if paused else '--accept-history-gap',
+                '--old-target', str(folder / 'old-vm'), '--new-target', str(folder / 'new-vm')]
+        record = dict(ip='192.0.2.10', active=dict(sha256='a'*64), previous=dict(sha256='c'*64))
+        with mock.patch('sys.argv', args), mock.patch.object(switch.releases, 'open_bucket'), \
+                mock.patch.object(switch.releases, 'exclusive'), \
+                mock.patch.object(switch.releases, 'verify_object', side_effect=object_error), \
+                mock.patch.object(switch.releases, 'read', return_value=(record, 1)):
+            return switch.main()
+
+    def test_cli_checks_both_pauses_and_releases(self):
+        with mock.patch.object(switch, 'verify_pause') as verify, \
+                mock.patch.object(switch.deploy, 'remote', return_value=dict(sha256='a'*64)) as remote:
+            self.assertEqual(self.cli(), 0)
+        self.assertEqual([call.args[0]['id'] for call in verify.call_args_list], ['2', '1'])
+        self.assertEqual(remote.call_count, 2)
         self.assertEqual(self.cloud.old['status'], 'TERMINATED')
 
+    def test_missing_release_object_blocks_cutover_without_disclosing_storage_path(self):
+        for index, role in enumerate(('active', 'previous')):
+            missing = NotFound('gs://private-bucket/private-path/app.tar.gz')
+            with self.subTest(role=role), contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(self.cli(object_error=[None] * index + [missing]), 1)
+                self.assertEqual(errors.getvalue(), f'VM switch: Missing {role} release bundle. Refusing cutover.\n')
+                self.assertEqual(self.cloud.ops, [])
+
+    def test_stale_candidate_or_source_blocks_even_lossy_switch(self):
+        for paused in (False, True):
+            for results in (['b'], ['a', 'b']):
+                with self.subTest(paused=paused, results=results), \
+                        mock.patch.object(switch, 'verify_pause'), \
+                        mock.patch.object(switch.deploy, 'remote',
+                                          side_effect=[dict(sha256=d*64) for d in results]):
+                    self.assertEqual(self.cli(paused), 1)
+                    self.assertEqual(self.cloud.ops, [])
+
+    def test_already_switched_still_checks_the_candidate(self):
+        self.run_switch()
+        with mock.patch.object(switch.deploy, 'remote', return_value=dict(sha256='b'*64)):
+            self.assertEqual(self.cli(paused=False), 1)
+        self.assertEqual(len(self.cloud.ops), 4)
+
+    def test_ssh_subprocess_failure_never_prints_argv_or_moves_ip(self):
+        for failure in (subprocess.CalledProcessError(1, ['ssh', 'private-marker']),
+                        subprocess.TimeoutExpired(['ssh', 'private-marker'], 90)):
+            with mock.patch.object(switch.deploy, 'remote', side_effect=failure), \
+                    contextlib.redirect_stderr(io.StringIO()) as errors:
+                self.assertEqual(self.cli(paused=False), 1)
+                self.assertNotIn('private-marker', errors.getvalue())
+                self.assertEqual(self.cloud.ops, [])
+
     def test_failed_pause_check_prevents_mutation(self):
-        with self.assertRaisesRegex(ValueError, 'pause'):
-            switch.switch('project-one', 'us-central1-c', 'old-vm', 'new-vm',
-                          'reserved-ip', '192.0.2.10',
-                          lambda *_: (_ for _ in ()).throw(ValueError('pause not verified')))
+        with mock.patch.object(switch, 'verify_pause', side_effect=ValueError('pause')):
+            self.assertEqual(self.cli(), 1)
         self.assertEqual(self.cloud.ops, [])
 
     def test_stopped_old_vm_requires_manual_recovery_when_pause_cannot_be_checked(self):
         self.cloud.old['status'] = 'TERMINATED'
         with self.assertRaisesRegex(ValueError, 'manual recovery'):
             switch.switch('project-one', 'us-central1-c', 'old-vm', 'new-vm',
-                          'reserved-ip', '192.0.2.10', lambda *_: None)
+                          'reserved-ip', '192.0.2.10', verify=mock.Mock())
         self.assertEqual(self.cloud.ops, [])
 
     def test_pause_verification_fails_closed(self):
         failed = mock.Mock(returncode=1)
         with mock.patch.object(switch.subprocess, 'run', return_value=failed) as run:
             with self.assertRaisesRegex(ValueError, 'persistent history pause'):
-                switch.verify_pause('project-one', 'us-central1-c', 'old-vm', 'sdowadmin', '/key')
+                switch.verify_pause(self.target('old-vm', '1'))
         self.assertIn('--tunnel-through-iap', run.call_args.args[0])
-        self.assertIn('--ssh-key-file=/key', run.call_args.args[0])
+        self.assertIn('--ssh-flag=-i/key', run.call_args.args[0])
         self.assertIn('cutover-paused', run.call_args.args[0][-1])
 
     def test_pause_check_requires_loaded_gate_and_idle_writer(self):
