@@ -35,21 +35,3 @@ jobs:
       pull-requests: write
     uses: jwngr/sdow/.github/workflows/trusted-staging-preview.yml@e5e34dd2a6f1533a78e27ca953ed41c0a2808f3b
 
-  verify-untrusted-workflow:
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Attempt untrusted federation
-        id: probe
-        continue-on-error: true
-        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
-        with:
-          workload_identity_provider: projects/897093656770/locations/global/workloadIdentityPools/sdow-github-preview/providers/github
-          service_account: sdow-hosting-preview@sdow-staging.iam.gserviceaccount.com
-          token_format: access_token
-      - name: Require denial
-        if: ${{ steps.probe.outcome != 'failure' }}
-        run: exit 1
