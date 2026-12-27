@@ -150,7 +150,7 @@ class RustSearch:
       raise
     return p
 
-  def search(self, source, target):
+  def search(self, source, target, timings=None):
     if os.getpid() != self.owner_pid:
       raise RustSearchError('Rust search cannot be used after fork')
     if self.closed:
@@ -160,6 +160,7 @@ class RustSearch:
     if source == target:
       return [[source]]
     deadline = time.monotonic() + self.timeout
+    queue_started = time.monotonic()
     if not self.waiting.acquire(blocking=False):
       raise RustSearchError('Rust search queue is full')
     try:
@@ -169,6 +170,9 @@ class RustSearch:
         raise RustSearchError('Rust search queue deadline exceeded') from error
     finally:
       self.waiting.release()
+      if timings is not None:
+        timings['worker_queue_ms'] = round((time.monotonic() - queue_started) * 1000, 3)
+    graph_started = time.monotonic()
     try:
       if self.closed:
         raise RustSearchError('Rust search is closed')
@@ -210,6 +214,8 @@ class RustSearch:
         raise RustSearchError('Rust graph worker failed') from error
       raise
     finally:
+      if timings is not None:
+        timings['graph_search_ms'] = round((time.monotonic() - graph_started) * 1000, 3)
       self.available.put(p)
 
   def close(self):

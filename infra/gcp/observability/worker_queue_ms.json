@@ -1,0 +1,17 @@
+{
+  "description": "Distribution of SDOW search worker_queue_ms in milliseconds",
+  "filter": "logName=\"projects/sdow-prod/logs/python\" AND jsonPayload.event=\"search_timing\" AND jsonPayload.worker_queue_ms:*",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "ms"
+  },
+  "valueExtractor": "EXTRACT(jsonPayload.worker_queue_ms)",
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 20,
+      "growthFactor": 2,
+      "scale": 1
+    }
+  }
+}

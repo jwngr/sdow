@@ -9,7 +9,7 @@ import google.cloud.logging
 
 from flask_cors import CORS
 from flask_compress import Compress
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, g
 from werkzeug.exceptions import HTTPException
 
 from sdow.database import Database
@@ -117,6 +117,24 @@ def ok_endpoint():
   })
 
 
+@app.before_request
+def start_search_timing():
+  if request.endpoint == 'shortest_paths_route':
+    g.search_started = time.monotonic()
+    g.search_timing = {'event': 'search_timing', **versions}
+
+
+@app.after_request
+def log_search_timing(response):
+  timing = getattr(g, 'search_timing', None)
+  if timing is not None:
+    timing['total_ms'] = round((time.monotonic() - g.search_started) * 1000, 3)
+    timing['status_code'] = response.status_code
+    timing.setdefault('outcome', 'error' if response.status_code >= 400 else 'success')
+    logging.info(timing)
+  return response
+
+
 @app.route('/paths', methods=['POST'])
 def shortest_paths_route():
   """Endpoint which returns a list of shortest paths between two Wikipedia pages.
@@ -138,6 +156,7 @@ def shortest_paths_route():
     raise InvalidRequest('Request must contain source and target page titles.')
 
   # Look up the IDs for each page.
+  title_started = time.monotonic()
   try:
     (source_page_id, source_page_title,
      is_source_redirected) = database.fetch_page(body['source'])
@@ -152,8 +171,11 @@ def shortest_paths_route():
     raise InvalidRequest(
         'End page "{0}" does not exist. Please try another search.'.format(body['target']))
 
+  g.search_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
+
   # Compute the shortest paths.
-  paths = database.compute_shortest_paths(source_page_id, target_page_id)
+  paths = database.compute_shortest_paths(source_page_id, target_page_id, timings=g.search_timing)
+  g.search_timing['path_count'] = len(paths)
 
   response = {
       'sourcePageTitle': source_page_title,
@@ -167,6 +189,8 @@ def shortest_paths_route():
     logging.info({'event': 'no_path_found', 'duration_ms': round((time.time() - start_time) * 1000),
                   'source_redirected': is_source_redirected, 'target_redirected': is_target_redirected,
                   **versions})
+    g.search_timing['outcome'] = 'no_path'
+    g.search_timing['page_count'] = 0
     response['paths'] = []
     response['pages'] = []
   # Paths found
@@ -177,8 +201,13 @@ def shortest_paths_route():
       for page_id in path:
         page_ids_set.add(str(page_id))
 
+    g.search_timing['page_count'] = len(page_ids_set)
     response['paths'] = paths
-    response['pages'] = fetch_wikipedia_pages_info(list(page_ids_set), database)
+    details_started = time.monotonic()
+    try:
+      response['pages'] = fetch_wikipedia_pages_info(list(page_ids_set), database, timings=g.search_timing)
+    finally:
+      g.search_timing['wikipedia_details_ms'] = round((time.monotonic() - details_started) * 1000, 3)
 
 
   try:

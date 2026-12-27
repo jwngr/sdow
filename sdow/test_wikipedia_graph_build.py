@@ -280,7 +280,12 @@ class PipelineTest(unittest.TestCase):
                     with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'private-search', True), (2, 'other-private', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as info_log:
                         empty = client.post('/paths', json={'source': 'private-search', 'target': 'other-private'})
                     self.assertEqual(empty.status_code, 200)
-                    event = info_log.call_args.args[0]
+                    event = next(call.args[0] for call in info_log.call_args_list if call.args[0]['event'] == 'no_path_found')
+                    timing = info_log.call_args.args[0]
+                    self.assertEqual(timing['event'], 'search_timing')
+                    self.assertEqual(timing['outcome'], 'no_path')
+                    self.assertGreaterEqual(timing['total_ms'], 0)
+                    self.assertNotIn('private-search', str(timing))
                     self.assertEqual(event['event'], 'no_path_found')
                     self.assertTrue(event['source_redirected'])
                     self.assertFalse(event['target_redirected'])
@@ -289,6 +294,22 @@ class PipelineTest(unittest.TestCase):
                     self.assertNotIn('other-private', str(event))
                     self.assertNotIn('source_id', event)
                     self.assertNotIn('target_id', event)
+                    with mock.patch.object(server.logging, 'info') as timing_log, mock.patch.object(server, 'fetch_wikipedia_pages_info', return_value={'1': {}, '2': {}, '5': {}}):
+                        measured = client.post('/paths', json={'source': 'A', 'target': "O'Brien"})
+                    timing = timing_log.call_args.args[0]
+                    self.assertEqual(measured.status_code, 200)
+                    self.assertEqual(timing['event'], 'search_timing')
+                    self.assertEqual(timing['outcome'], 'success')
+                    self.assertEqual(timing['path_count'], 1)
+                    self.assertEqual(timing['page_count'], 3)
+                    for key in ('total_ms', 'title_lookup_ms', 'worker_queue_ms', 'graph_search_ms', 'wikipedia_details_ms'):
+                        self.assertGreaterEqual(timing[key], 0)
+                    self.assertNotIn("O'Brien", str(timing))
+                    with mock.patch.object(server.logging, 'info') as timing_log:
+                        invalid = client.post('/paths', json={'source': 'private-title'})
+                    self.assertEqual(invalid.status_code, 400)
+                    self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
+                    self.assertNotIn('private-title', str(timing_log.call_args))
                     with mock.patch.object(server, 'fetch_wikipedia_pages_info', return_value={'1': {}, '2': {}, '5': {}}):
                         response = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
                         def request(_):
