@@ -1,6 +1,12 @@
 name: Deploy frontend preview on PR
 
-on: pull_request
+on:
+  pull_request:
+    paths:
+      - 'website/**'
+      - 'firebase.json'
+      - '.firebaserc'
+      - '.github/workflows/firebase-hosting-pull-request.yml'
 
 permissions:
   checks: write
