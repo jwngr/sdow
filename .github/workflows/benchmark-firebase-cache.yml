@@ -34,3 +34,17 @@ jobs:
           npx --yes firebase-tools@15.11.0 --version
           end=$(date +%s%3N)
           echo "warm_ms=$((end - start))"
+  standalone:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify pinned Firebase CLI
+        run: |
+          start=$(date +%s%3N)
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/firebase/firebase-tools/releases/download/v15.11.0/firebase-tools-linux \
+            --output "$RUNNER_TEMP/firebase"
+          printf '%s  %s\n' 80d4f590957b96b00731ed0ab9f2e8ffc425404654d886c22c850bd37edf1624 "$RUNNER_TEMP/firebase" | sha256sum --check --status
+          chmod +x "$RUNNER_TEMP/firebase"
+          "$RUNNER_TEMP/firebase" --version
+          end=$(date +%s%3N)
+          echo "standalone_ms=$((end - start))"
