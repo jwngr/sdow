@@ -10,6 +10,7 @@ def main():
         'changed_hostname': {'candidate': ['delete', 'create']},
         'changed_backup': {'candidate': ['delete', 'create']},
         'changed_worker_mode': {'candidate': ['delete', 'create']},
+        'changed_gunicorn_threads': {'candidate': ['delete', 'create']},
         'changed_machine': {'candidate': ['delete', 'create']},
         'changed_app': {'candidate': ['delete', 'create']},
         'changed_ssh_key': {'candidate': ['delete', 'create']},

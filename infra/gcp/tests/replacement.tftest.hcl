@@ -16,6 +16,10 @@ variables {
 
 run "initial" {
   command = apply
+  assert {
+    condition     = strcontains(local.startup, "--workers 1 --worker-class gthread --threads 3 ")
+    error_message = "New candidates need a spare thread beyond the nginx search limit."
+  }
 }
 
 run "unchanged" {
@@ -35,6 +39,15 @@ run "changed_backup" {
 run "changed_worker_mode" {
   command = plan
   variables { offline = true }
+}
+
+run "changed_gunicorn_threads" {
+  command = plan
+  variables { gunicorn_threads = 2 }
+  assert {
+    condition     = strcontains(local.startup, "--worker-class gthread --threads 2 ")
+    error_message = "The serving VM must retain its original Gunicorn command."
+  }
 }
 
 run "changed_machine" {

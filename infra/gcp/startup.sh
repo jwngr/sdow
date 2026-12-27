@@ -93,7 +93,7 @@ Environment=SDOW_RUST_MAX_POOL_MIB=384
 Environment=SDOW_RUST_TIMEOUT_SECONDS=30
 ExecStartPre=/usr/bin/test -f /opt/sdow/.ready
 ExecStartPre=/usr/bin/test -s /var/lib/sdow/searches.sqlite
-ExecStart=/opt/sdow/venv/bin/gunicorn 'sdow.server:load_app("prod")' --access-logfile - --error-logfile - --workers 1 --worker-class gthread --threads 2 --bind 127.0.0.1:8000 --timeout 60
+ExecStart=/opt/sdow/venv/bin/gunicorn 'sdow.server:load_app("prod")' --access-logfile - --error-logfile - --workers 1 --worker-class gthread --threads __GUNICORN_THREADS__ --bind 127.0.0.1:8000 --timeout 60
 Restart=on-failure
 TimeoutStopSec=75
 [Install]
