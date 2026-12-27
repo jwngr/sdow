@@ -202,15 +202,10 @@ export const Home: React.FC = () => {
       if (error instanceof ResultsLoadError) {
         setErrorMessage('Could not load the results. Please reload the page and try again.');
       } else if (error instanceof TypeError) {
-        // This can happen when the server is down, the Flask app is not running, or when the
-        // FLASK_DEBUG environment variable is set to 1 and there is a 5xx server error (see
-        // https://github.com/corydolphin/flask-cors/issues/67 for details).
         setErrorMessage(
           'Whoops... Six Degrees of Wikipedia is temporarily unavailable. Please try again in a few seconds.'
         );
       } else {
-        // This can happen when there is a 4xx or 5xx error (except for the case noted in the
-        // comment above).
         const defaultErrorMessage =
           'Whoops... something is broken and has been reported. In the mean time, please try a different search.';
 
@@ -267,6 +262,15 @@ export const Home: React.FC = () => {
     <div>
       <Logo
         onClick={(event) => {
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey ||
+            event.shiftKey
+          ) {
+            return;
+          }
           event.preventDefault();
           requestIdRef.current += 1;
           abortControllerRef.current?.abort();
