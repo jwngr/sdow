@@ -1,0 +1,83 @@
+name: Trusted staging preview deployment
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  id-token: write
+  checks: write
+  pull-requests: write
+
+jobs:
+  deploy:
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download this run's frontend build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdow-preview-${{ github.run_id }}
+          path: ${{ runner.temp }}/sdow-preview/site
+
+      - name: Validate assets and write trusted Hosting configuration
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import stat
+          root = Path(os.environ['RUNNER_TEMP']) / 'sdow-preview' / 'site'
+          count = total = 0
+          if not root.is_dir() or root.is_symlink() or not (root / 'index.html').is_file():
+              raise SystemExit('Invalid frontend artifact')
+          for path in root.rglob('*'):
+              info = path.lstat()
+              if stat.S_ISLNK(info.st_mode) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                  raise SystemExit('Unsupported artifact entry')
+              if stat.S_ISREG(info.st_mode):
+                  count += 1
+                  total += info.st_size
+              if count > 10000 or total > 150 * 1024 * 1024:
+                  raise SystemExit('Frontend artifact exceeds size limits')
+          PY
+          cat > "$RUNNER_TEMP/sdow-preview/firebase.json" <<'JSON'
+          {"hosting":{"site":"sdow-staging","public":"site","ignore":["firebase.json","**/.*","**/node_modules/**"],"headers":[{"source":"/service-worker.js","headers":[{"key":"Cache-Control","value":"no-cache"}]}],"rewrites":[{"source":"**","destination":"/index.html"}]}}
+          JSON
+
+      - name: Authenticate to staging
+        id: staging_auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/897093656770/locations/global/workloadIdentityPools/sdow-github-preview/providers/github
+          service_account: sdow-hosting-preview@sdow-staging.iam.gserviceaccount.com
+          token_format: access_token
+
+      - name: Verify staging identity cannot read production deployments
+        env:
+          STAGING_ACCESS_TOKEN: ${{ steps.staging_auth.outputs.access_token }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+          request = Request('https://storage.googleapis.com/storage/v1/b/sdow-prod-deployments',
+                            headers={'Authorization': 'Bearer ' + os.environ['STAGING_ACCESS_TOKEN']})
+          try:
+              with urlopen(request, timeout=20):
+                  raise SystemExit('Staging identity unexpectedly accessed the production bucket')
+          except HTTPError as error:
+              if error.code != 403:
+                  raise SystemExit('Production access check returned an unexpected status')
+          print('Staging identity was denied access to the production deployment bucket')
+          PY
+
+      - name: Deploy staging preview
+        uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
+        with:
+          repoToken: ${{ secrets.GITHUB_TOKEN }}
+          projectId: sdow-staging
+          channelId: pr-${{ github.event.pull_request.number }}
+          entryPoint: ${{ runner.temp }}/sdow-preview
+          firebaseToolsVersion: 15.11.0
+          expires: 7d
