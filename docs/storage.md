@@ -4,7 +4,7 @@
 | --- | --- | --- | --- |
 | `sdow-prod-datasets` | `us-central1` | Published graphs, metadata, and historical datasets | Public object read, restricted publishing, Requester Pays |
 | `/var/lib/sdow/searches.sqlite` | Production VM | [Live search history](#live-search-history) | Private |
-| [Production backup bucket](../infra/gcp/production/main.tf) | `US` multi-region | Active search backups and cutover recovery files | Private |
+| [`sdow-prod-backups-20261227-03`](../infra/gcp/production/main.tf) | `US` multi-region | Active search backups and cutover recovery files | Private |
 | `sdow-prod-deployments` | `us-central1` | Application, graph, and metadata for each retained deployment | Private |
 | `sdow-prod-tfstate-1e99c77d` | `us-central1` | Terraform state | Private, infrastructure administrators |
 | Cloud Logging | Managed logging | Application logs | Restricted through Cloud Logging IAM |
