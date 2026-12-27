@@ -13,8 +13,11 @@ resource "google_storage_bucket_iam_member" "artifacts" {
 locals {
   cutover_bucket   = var.cutover_bucket == "" ? var.backup_bucket : var.cutover_bucket
   cutover_acl_mode = var.cutover_acl_mode == "" ? var.backup_acl_mode : var.cutover_acl_mode
-  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
+  startup = replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(replace(
     file("${path.module}/startup.sh"),
+    "__OPS_CONFIG_BASE64__", filebase64("${path.module}/ops-agent-config.yaml")),
+    "__OPS_SETUP_BASE64__", filebase64("${path.module}/install-ops-agent.sh")),
+    "__OPS_REPO_BASE64__", filebase64("${path.module}/google-ops-agent-repo.sh")),
     "__DOWNLOAD_ARTIFACTS_BASE64__", filebase64("${path.module}/download_artifacts.py")),
     "__ARTIFACT_BUCKET__", var.artifact_bucket),
     "__ARTIFACT_PREFIX__", var.artifact_prefix),
@@ -83,7 +86,7 @@ resource "google_compute_instance" "app" {
 
   service_account {
     email  = google_service_account.app.email
-    scopes = [var.backup_bucket == "" ? "https://www.googleapis.com/auth/devstorage.read_only" : "https://www.googleapis.com/auth/devstorage.read_write", "https://www.googleapis.com/auth/logging.write"]
+    scopes = [var.backup_bucket == "" ? "https://www.googleapis.com/auth/devstorage.read_only" : "https://www.googleapis.com/auth/devstorage.read_write", "https://www.googleapis.com/auth/logging.write", "https://www.googleapis.com/auth/monitoring.write"]
   }
 
   scheduling {
@@ -110,6 +113,7 @@ resource "google_compute_instance" "app" {
     google_storage_bucket_iam_member.cutover_reader,
     google_project_iam_member.billing,
     google_project_iam_member.log_writer,
+    google_project_iam_member.metric_writer,
   ]
 }
 
@@ -220,6 +224,13 @@ resource "google_project_iam_member" "billing" {
 resource "google_project_iam_member" "log_writer" {
   project = var.project_id
   role    = "roles/logging.logWriter"
+  member  = "serviceAccount:${google_service_account.app.email}"
+}
+
+# The Ops Agent needs permission to write host metrics for this deployment.
+resource "google_project_iam_member" "metric_writer" {
+  project = var.project_id
+  role    = "roles/monitoring.metricWriter"
   member  = "serviceAccount:${google_service_account.app.email}"
 }
 

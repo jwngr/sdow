@@ -17,6 +17,32 @@ export SDOW_BACKUP_BUCKET='__BACKUP_BUCKET__'
 export SDOW_BACKUP_BILLING_PROJECT='__BACKUP_BILLING_PROJECT__'
 export SDOW_BACKUP_ACL_MODE='__BACKUP_ACL_MODE__'
 started=$(date +%s)
+# Set up asynchronously and retry failures; monitoring must not block the app.
+configure_monitoring() {
+install -d -m 755 /etc/google-cloud-ops-agent /usr/local/lib/sdow || return 1
+printf '%s' '__OPS_CONFIG_BASE64__' | base64 -d > /etc/google-cloud-ops-agent/config.yaml || return 1
+printf '%s' '__OPS_SETUP_BASE64__' | base64 -d > /usr/local/lib/sdow/install-ops-agent.sh || return 1
+printf '%s' '__OPS_REPO_BASE64__' | base64 -d > /usr/local/lib/sdow/google-ops-agent-repo.sh || return 1
+chmod 644 /etc/google-cloud-ops-agent/config.yaml /usr/local/lib/sdow/*.sh || return 1
+cat > /etc/systemd/system/sdow-ops-agent-setup.service <<'UNIT' || return 1
+[Unit]
+Description=Install SDOW host metrics agent
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /usr/local/lib/sdow/install-ops-agent.sh
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=60
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl daemon-reload || return 1
+systemctl enable sdow-ops-agent-setup.service || return 1
+systemctl start --no-block sdow-ops-agent-setup.service || return 1
+}
 # A completed install contains checksum-verified immutable files. On reboot, check
 # identity and size without transferring or reading the full graph from storage.
 if python3 - <<'PY'
@@ -34,6 +60,7 @@ except (OSError,ValueError,KeyError,AssertionError):
 PY
 then
  echo "DATASET_REUSED $(date -u +%FT%TZ)"
+ configure_monitoring || echo "OPS_AGENT_SETUP_FAILED; service continues"
  if [ -s /var/lib/sdow/searches.sqlite ]; then
   systemctl reset-failed sdow-trial.service || true
   systemctl start sdow-trial.service
@@ -164,4 +191,5 @@ if [ -s /var/lib/sdow/searches.sqlite ]; then
 else
  echo "HISTORY_RESTORE_REQUIRED"
 fi
+configure_monitoring || echo 'OPS_AGENT_SETUP_FAILED; service continues'
 printf 'BOOTSTRAP_COMPLETE seconds=%s\n' "$(( $(date +%s)-started ))"

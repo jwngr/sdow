@@ -1,0 +1,14 @@
+# Keep stock host metrics, but do not collect syslog or per-process details.
+logging:
+  service:
+    pipelines:
+      default_pipeline:
+        receivers: []
+metrics:
+  processors:
+    metrics_filter:
+      type: exclude_metrics
+      metrics_pattern:
+      - agent.googleapis.com/processes/*
+global:
+  default_self_log_file_collection: false

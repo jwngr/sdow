@@ -25,6 +25,14 @@ run "without_cutover_access" {
     condition     = length(google_storage_bucket_iam_member.cutover_reader) == 0
     error_message = "Cutover read access must be disabled by default."
   }
+  assert {
+    condition     = google_project_iam_member.metric_writer.role == "roles/monitoring.metricWriter"
+    error_message = "The VM identity needs the Monitoring metric writer role."
+  }
+  assert {
+    condition     = contains(google_compute_instance.app["candidate"].service_account[0].scopes, "https://www.googleapis.com/auth/monitoring.write")
+    error_message = "The VM needs the Monitoring write access scope."
+  }
 }
 
 run "grant_cutover_access" {
