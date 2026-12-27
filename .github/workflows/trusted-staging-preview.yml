@@ -45,6 +45,15 @@ jobs:
           {"hosting":{"site":"sdow-staging","public":"site","ignore":["firebase.json","**/.*","**/node_modules/**"],"headers":[{"source":"/service-worker.js","headers":[{"key":"Cache-Control","value":"no-cache"}]}],"rewrites":[{"source":"**","destination":"/index.html"}]}}
           JSON
 
+      - name: Download and verify Firebase CLI
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/firebase/firebase-tools/releases/download/v15.11.0/firebase-tools-linux \
+            --output "$RUNNER_TEMP/firebase"
+          printf '%s  %s\n' 80d4f590957b96b00731ed0ab9f2e8ffc425404654d886c22c850bd37edf1624 "$RUNNER_TEMP/firebase" | sha256sum --check --status
+          chmod +x "$RUNNER_TEMP/firebase"
+
       - name: Authenticate to staging
         id: staging_auth
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
@@ -73,11 +82,55 @@ jobs:
           PY
 
       - name: Deploy staging preview
-        uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
+        id: preview
+        working-directory: ${{ runner.temp }}/sdow-preview
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          response=$("$RUNNER_TEMP/firebase" hosting:channel:deploy "pr-$PR_NUMBER" --expires 2d --project sdow-staging --non-interactive --json)
+          url=$(jq -er 'select(.status == "success") | .result["sdow-staging"].url' <<< "$response")
+          expires=$(jq -er '.result["sdow-staging"].expireTime' <<< "$response")
+          [[ "$url" =~ ^https://sdow-staging--pr-${PR_NUMBER}-[a-z0-9-]+\.web\.app$ ]]
+          [[ "$expires" =~ ^[0-9TZ:.-]+$ ]]
+          printf 'url=%s\nexpires=%s\n' "$url" "$expires" >> "$GITHUB_OUTPUT"
+          printf '[Staging preview](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report preview to the pull request
+        if: ${{ !cancelled() }}
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PREVIEW_OUTCOME: ${{ steps.preview.outcome }}
+          PREVIEW_URL: ${{ steps.preview.outputs.url }}
+          PREVIEW_EXPIRES: ${{ steps.preview.outputs.expires }}
         with:
-          repoToken: ${{ secrets.GITHUB_TOKEN }}
-          projectId: sdow-staging
-          channelId: pr-${{ github.event.pull_request.number }}
-          entryPoint: ${{ runner.temp }}/sdow-preview
-          firebaseToolsVersion: 15.11.0
-          expires: 2d
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const success = process.env.PREVIEW_OUTCOME === 'success';
+            const url = process.env.PREVIEW_URL;
+            const summary = success ? `[Staging preview](${url})` : 'Staging preview deployment failed.';
+            await github.rest.checks.create({
+              owner, repo, name: 'Deploy Preview', head_sha: pr.head.sha,
+              status: 'completed', conclusion: success ? 'success' : 'failure',
+              ...(success ? { details_url: url } : {}),
+              output: { title: success ? 'Deploy preview succeeded' : 'Deploy preview failed', summary },
+            });
+            if (success) {
+              const marker = '<!-- sdow-staging-preview -->';
+              const body = `Visit the preview URL for this PR (updated for commit ${pr.head.sha.slice(0, 7)}):\n\n${url}\n\nExpires ${process.env.PREVIEW_EXPIRES}\n\n${marker}`;
+              try {
+                const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: pr.number, per_page: 100 });
+                const old = comments.findLast(comment => comment.user?.type === 'Bot' &&
+                  (comment.body?.includes(marker) ||
+                   (comment.body?.includes('via [Firebase Hosting GitHub Action]') && comment.body?.includes(`https://sdow-staging--pr-${pr.number}-`))));
+                if (old) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+                } else {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+                }
+              } catch (error) {
+                core.warning(`Could not update the preview comment: ${error.message}`);
+              }
+            }
