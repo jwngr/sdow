@@ -18,6 +18,8 @@ else:
     from _test_support import search_worker
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 
 class PipelineTest(unittest.TestCase):
@@ -33,7 +35,6 @@ class PipelineTest(unittest.TestCase):
 
     def test_binary_external_sort_multirun_and_truncation(self):
         import random
-        sys.path.insert(0, str(ROOT))
         from sdow.edge_sort import executable, sort_process
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -55,7 +56,6 @@ class PipelineTest(unittest.TestCase):
 
     def test_binary_packer_matches_text_on_larger_graph(self):
         import random, sqlite3
-        sys.path.insert(0, str(ROOT))
         from sdow.pack_graph import pack, pack_binary
         rng = random.Random(712)
         keys = sorted({(rng.randrange(1, 5000) << 32) | rng.randrange(1, 5000) for _ in range(30000)})
@@ -98,7 +98,6 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(factory.call_count, 2)
 
     def test_remote_details_failure_falls_back_for_remaining_batches(self):
-        sys.path.insert(0, str(ROOT))
         from sdow.helpers import fetch_wikipedia_pages_info
         import requests
         database = mock.Mock()
@@ -114,7 +113,6 @@ class PipelineTest(unittest.TestCase):
         self.assertEqual(pages[52]['title'], 'Local 52')
 
     def test_packed_graph_rejects_truncation_and_bad_offsets(self):
-        sys.path.insert(0, str(ROOT))
         from sdow.packed_graph import PackedGraph
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / 'graph.bin'
@@ -257,7 +255,6 @@ class PipelineTest(unittest.TestCase):
             subprocess.run([sys.executable, str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(artifact)], check=True, stdout=subprocess.DEVNULL)
             self.assertTrue((artifact/'build_stats.json').is_file())
             self.assertGreater(json.loads((artifact/'manifest.json').read_text())['sampled_edges_verified'], 0)
-            sys.path.insert(0, str(ROOT))
             from sdow.database import Database
             with mock.patch.dict(os.environ, {'SDOW_RUST_SEARCH_BINARY': ''}):
                 with self.assertRaisesRegex(ValueError, 'Rust worker'):
