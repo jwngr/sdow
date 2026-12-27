@@ -18,7 +18,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p50"
+              "legendTemplate": "p50 \u00b7 ${resource.labels.instance_id}"
             },
             {
               "timeSeriesQuery": {
@@ -31,7 +31,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p95"
+              "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "timeshiftDuration": "0s",
@@ -56,7 +56,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p50"
+              "legendTemplate": "p50 \u00b7 ${resource.labels.instance_id}"
             },
             {
               "timeSeriesQuery": {
@@ -69,7 +69,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p95"
+              "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "timeshiftDuration": "0s",
@@ -94,7 +94,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p50"
+              "legendTemplate": "p50 \u00b7 ${resource.labels.instance_id}"
             },
             {
               "timeSeriesQuery": {
@@ -107,7 +107,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p95"
+              "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "timeshiftDuration": "0s",
@@ -132,7 +132,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p50"
+              "legendTemplate": "p50 \u00b7 ${resource.labels.instance_id}"
             },
             {
               "timeSeriesQuery": {
@@ -145,7 +145,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p95"
+              "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "timeshiftDuration": "0s",
@@ -170,7 +170,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p50"
+              "legendTemplate": "p50 \u00b7 ${resource.labels.instance_id}"
             },
             {
               "timeSeriesQuery": {
@@ -183,7 +183,7 @@
                 }
               },
               "plotType": "LINE",
-              "legendTemplate": "p95"
+              "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "timeshiftDuration": "0s",
@@ -197,7 +197,7 @@
         "title": "How to read this dashboard",
         "text": {
           "format": "MARKDOWN",
-          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total ends before response transmission. Graph includes worker IPC and processing; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits."
+          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total ends before response transmission. Graph includes worker IPC, processing, and any worker startup or cleanup; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits."
         }
       }
     ]

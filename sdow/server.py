@@ -119,7 +119,7 @@ def ok_endpoint():
 
 @app.before_request
 def start_search_timing():
-  if request.endpoint == 'shortest_paths_route':
+  if request.endpoint == 'shortest_paths_route' and request.method == 'POST':
     g.search_started = time.monotonic()
     g.search_timing = {'event': 'search_timing', **versions}
 
@@ -155,23 +155,24 @@ def shortest_paths_route():
   if not isinstance(body, dict) or not isinstance(body.get('source'), str) or not isinstance(body.get('target'), str):
     raise InvalidRequest('Request must contain source and target page titles.')
 
-  # Look up the IDs for each page.
+  # Look up the IDs for each page, including time spent on failed lookups.
   title_started = time.monotonic()
   try:
-    (source_page_id, source_page_title,
-     is_source_redirected) = database.fetch_page(body['source'])
-  except ValueError:
-    raise InvalidRequest(
-        'Start page "{0}" does not exist. Please try another search.'.format(body['source']))
+    try:
+      (source_page_id, source_page_title,
+       is_source_redirected) = database.fetch_page(body['source'])
+    except ValueError:
+      raise InvalidRequest(
+          'Start page "{0}" does not exist. Please try another search.'.format(body['source']))
 
-  try:
-    (target_page_id, target_page_title,
-     is_target_redirected) = database.fetch_page(body['target'])
-  except ValueError:
-    raise InvalidRequest(
-        'End page "{0}" does not exist. Please try another search.'.format(body['target']))
-
-  g.search_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
+    try:
+      (target_page_id, target_page_title,
+       is_target_redirected) = database.fetch_page(body['target'])
+    except ValueError:
+      raise InvalidRequest(
+          'End page "{0}" does not exist. Please try another search.'.format(body['target']))
+  finally:
+    g.search_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
 
   # Compute the shortest paths.
   paths = database.compute_shortest_paths(source_page_id, target_page_id, timings=g.search_timing)

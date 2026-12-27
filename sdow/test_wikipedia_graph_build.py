@@ -306,6 +306,16 @@ class PipelineTest(unittest.TestCase):
                         self.assertGreaterEqual(timing[key], 0)
                     self.assertNotIn("O'Brien", str(timing))
                     with mock.patch.object(server.logging, 'info') as timing_log:
+                        preflight = client.options('/paths', headers={'Origin': 'https://example.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'})
+                    self.assertEqual(preflight.status_code, 200)
+                    timing_log.assert_not_called()
+                    with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), ValueError('private-title')]), mock.patch.object(server.logging, 'info') as timing_log:
+                        missing_title = client.post('/paths', json={'source': 'A', 'target': 'private-title'})
+                    self.assertEqual(missing_title.status_code, 400)
+                    self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
+                    self.assertGreaterEqual(timing_log.call_args.args[0]['title_lookup_ms'], 0)
+                    self.assertNotIn('private-title', str(timing_log.call_args))
+                    with mock.patch.object(server.logging, 'info') as timing_log:
                         invalid = client.post('/paths', json={'source': 'private-title'})
                     self.assertEqual(invalid.status_code, 400)
                     self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
