@@ -105,16 +105,9 @@ export const PageInput: React.FC<{
   readonly setPlaceholderText: (placeholderText: string) => void;
 }> = ({title, setTitle, placeholderText, setPlaceholderText}) => {
   const [suggestions, setSuggestions] = useState<readonly PageSuggestion[]>([]);
-  const requestId = useRef(0);
   const requestController = useRef<AbortController | null>(null);
   const renderedTitle = useRef(title);
   const titleChangedByInput = useRef<string | null>(null);
-
-  const cancelSuggestions = useCallback(() => {
-    requestId.current += 1;
-    requestController.current?.abort();
-    requestController.current = null;
-  }, []);
 
   // Update placeholder text every 5 seconds when the title is empty.
   useEffect(() => {
@@ -127,9 +120,8 @@ export const PageInput: React.FC<{
     return () => clearInterval(intervalId);
   }, [setPlaceholderText, title]);
 
-  const loadSuggestions = useCallback(async (query: string, id: number) => {
-    const controller = new AbortController();
-    requestController.current = controller;
+  const loadSuggestions = useCallback(async (query: string, signal: AbortSignal) => {
+    if (signal.aborted) return;
     const url = new URL(WIKIPEDIA_API_URL);
     url.search = new URLSearchParams({
       action: 'query',
@@ -152,12 +144,12 @@ export const PageInput: React.FC<{
       const response = await fetch(url, {
         method: 'GET',
         headers: {'Api-User-Agent': SDOW_USER_AGENT},
-        signal: controller.signal,
+        signal,
       });
-      if (!response.ok) return;
+      if (!response.ok || signal.aborted) return;
 
       const data = await response.json();
-      if (id !== requestId.current || controller.signal.aborted) return;
+      if (signal.aborted) return;
 
       const pageResults = get(data, 'query.pages', {});
       if (pageResults === null || typeof pageResults !== 'object') {
@@ -174,19 +166,24 @@ export const PageInput: React.FC<{
           newSuggestions.push({title, description, thumbnailUrl: get(thumbnail, 'source')});
         }
       });
-      if (id === requestId.current && !controller.signal.aborted) {
+      if (!signal.aborted) {
         setSuggestions(filter(newSuggestions));
       }
     } catch {
       // Network errors and invalid JSON should leave the input usable and quiet.
-    } finally {
-      if (requestController.current === controller) requestController.current = null;
     }
   }, []);
 
-  // The debounced callback intentionally reads request refs only when it executes.
-  // eslint-disable-next-line react-hooks/refs
   const debouncedLoadSuggestions = useMemo(() => debounce(loadSuggestions, 300), [loadSuggestions]);
+  const cancelSuggestions = useCallback(() => {
+    debouncedLoadSuggestions.cancel();
+    requestController.current?.abort();
+    requestController.current = null;
+  }, [debouncedLoadSuggestions]);
+  const clearSuggestions = useCallback(() => {
+    cancelSuggestions();
+    setSuggestions([]);
+  }, [cancelSuggestions]);
 
   useEffect(() => {
     if (renderedTitle.current !== title) {
@@ -194,50 +191,42 @@ export const PageInput: React.FC<{
       if (titleChangedByInput.current === title) {
         titleChangedByInput.current = null;
       } else {
-        debouncedLoadSuggestions.cancel();
-        cancelSuggestions();
-        setSuggestions([]);
+        clearSuggestions();
       }
     }
-  }, [cancelSuggestions, debouncedLoadSuggestions, title]);
+  }, [clearSuggestions, title]);
 
   useEffect(
     () => () => {
-      debouncedLoadSuggestions.cancel();
       cancelSuggestions();
     },
-    [cancelSuggestions, debouncedLoadSuggestions]
+    [cancelSuggestions]
   );
 
   const handleInputChange = useCallback(
     (_: React.FormEvent<HTMLElement>, {newValue}: {newValue: string}) => {
       titleChangedByInput.current = newValue;
-      debouncedLoadSuggestions.cancel();
-      cancelSuggestions();
       setTitle(newValue);
     },
-    [cancelSuggestions, debouncedLoadSuggestions, setTitle]
+    [setTitle]
   );
 
   const handleSuggestionsFetchRequested = useCallback(
-    ({value}: {value: string}) => {
-      debouncedLoadSuggestions.cancel();
-      cancelSuggestions();
-      const id = requestId.current;
+    ({value, reason}: {value: string; reason: string}) => {
+      if (reason === 'input-changed') clearSuggestions();
+      else cancelSuggestions();
+      const controller = new AbortController();
+      requestController.current = controller;
       if (value.trim() === '') {
-        setSuggestions([]);
+        clearSuggestions();
         return;
       }
-      debouncedLoadSuggestions(value, id);
+      debouncedLoadSuggestions(value, controller.signal);
     },
-    [cancelSuggestions, debouncedLoadSuggestions]
+    [cancelSuggestions, clearSuggestions, debouncedLoadSuggestions]
   );
 
-  const handleSuggestionsClearRequested = useCallback(() => {
-    debouncedLoadSuggestions.cancel();
-    cancelSuggestions();
-    setSuggestions([]);
-  }, [cancelSuggestions, debouncedLoadSuggestions]);
+  const handleSuggestionsClearRequested = clearSuggestions;
 
   return (
     <AutosuggestWrapper>
@@ -256,11 +245,7 @@ export const PageInput: React.FC<{
         inputProps={{
           placeholder: placeholderText,
           onChange: handleInputChange,
-          onBlur: () => {
-            debouncedLoadSuggestions.cancel();
-            cancelSuggestions();
-            setSuggestions([]);
-          },
+          onBlur: clearSuggestions,
           value: title,
         }}
       />
