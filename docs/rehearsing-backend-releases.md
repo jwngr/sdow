@@ -1,13 +1,38 @@
 # Rehearse backend releases
 
-This test deliberately interrupts searches and creates synthetic history. Run it only on a disposable staging VM. Never copy user data, production keys, deployment logs or private target files into the repository.
+Run this on a disposable VM in `sdow-staging` with synthetic data and private test storage. The rehearsal deliberately interrupts the backend. Keep keys and target files outside Git.
 
-## Set up an isolated host
+## Connect through IAP
 
-1. Use an isolated network in `sdow-staging` with only IAP SSH ingress, an expiring `sdow-rehearse-` VM, a dedicated identity and private test storage. Use the same Debian image, machine class and disk size as the target. Give the identity access only to the test artifacts, test backup destination and log writing. Do not give it a service account key.
-2. Use the existing [bootstrap](../infra/gcp/startup.sh) with a synthetic packed graph, matching metadata, the original application bundle, empty history enabled, offline search enabled and hostname `lab.invalid`. Set up a private test certificate. Keep the backup timer disabled. Reserve an isolated staging address and write it to `/etc/sdow/active-backup-ip` on the first VM only. Verify the firewall and avoid public DNS or traffic changes.
-3. Follow the [release runbook](deploying-backend-code.md) with an isolated target file and synthetic probe. Record the VM ID, dataset file identity, bootstrap download count, free memory and disk. Verify a manual history backup by restoring into a separate SQLite database and checking integrity and row count. Set up a loopback monitor to sample `/ok` during preparation and restarts.
-4. Publish the initial release. Adopt the original bundle using `deploy --artifact`, then deploy a compatible reviewed revision. Confirm two different managed releases appear as active and previous. Verify HTTPS and start `sdow-health.service`. The harness expects a nonempty synthetic history of at most 1,000 rows.
+Use an isolated VPC and auto-deleting `sdow-rehearse-*` VMs with separate keyless service accounts. Set `VPC` to the rehearsal network name and `VM_ACCOUNTS` to both service account emails, separated by a comma. Create the rehearsal’s only ingress rule. [Google’s IAP setup guide](https://docs.cloud.google.com/iap/docs/using-tcp-forwarding)
+
+```sh
+gcloud compute firewall-rules create "${VPC}-iap-ssh" \
+  --project=sdow-staging --network="$VPC" --direction=INGRESS \
+  --action=ALLOW --rules=tcp:22 --source-ranges=35.235.240.0/20 \
+  --target-service-accounts="$VM_ACCOUNTS"
+```
+
+Enable OS Login and guest attributes on the VM with `enable-oslogin=TRUE,enable-guest-attributes=TRUE,block-project-ssh-keys=TRUE`. The operator needs IAP tunnel access and OS Admin Login for `sudo`. For a private VM that needs outbound package downloads, use Cloud NAT.
+
+Set `VM` to the rehearsal VM name, `ZONE` to its zone, and `KEY` to a private local key path reserved for this rehearsal. After the guest finishes booting, run:
+
+```sh
+gcloud compute ssh "$VM" --project=sdow-staging --zone="$ZONE" \
+  --tunnel-through-iap --strict-host-key-checking=yes \
+  --ssh-key-file="$KEY" --ssh-key-expire-after=2h \
+  --command='hostname && whoami && sudo -n true'
+```
+
+The command should print the rehearsal VM’s hostname and your OS Login username. A successful exit also verifies passwordless sudo. The CLI saves the verified host key in `~/.ssh/google_compute_known_hosts`. If IAP can’t find a newly created VM yet, wait for guest startup and retry. Use the same IAP path for interactive SSH and file transfers.
+
+## Prepare the release rehearsal
+
+1. Match production’s Debian image, machine class, and disk size. Use a shared private artifact bucket and a separate private backup bucket per VM. Give each VM’s service account read access to the artifacts, write access to its backups, and Cloud Logging access.
+2. Bootstrap the first VM with a synthetic packed graph and metadata, the original application bundle, `allow_empty_history = true`, offline search, and hostname `lab.invalid`. Render the [startup script](../infra/gcp/startup.sh) with the substitutions in the [GCP module](../infra/gcp/main.tf). Wait for `BOOTSTRAP_COMPLETE` and leave the backup timer off. Trust a private test certificate for `lab.invalid` on the VM and install it with `/opt/sdow/deploy/install_tls.sh`.
+3. Attach a reserved staging external IP to the first VM and record it in `/etc/sdow/active-backup-ip`. The release tooling checks address ownership. Keep IAP-only ingress throughout and leave public DNS alone.
+4. Create a [private release target file](deploying-backend-code.md#prepare) with the VM ID, an offline probe with a known path, and the OS Login username, SSH key, and verified host entry from your IAP connection. Run a synthetic search and start `sdow-backup.service` manually. Restore the backup into a separate SQLite database and check its integrity and row count. Start `sdow-health.service` and verify HTTPS from the VM with `curl --fail --resolve lab.invalid:443:127.0.0.1 https://lab.invalid/ok`.
+5. Publish the bootstrap release, adopt its bundle with `deploy --artifact`, then deploy a compatible revision. Check `status` for two distinct managed releases. Keep a loopback `/ok` probe running during activation. The fault harness expects 1–1,000 synthetic history rows.
 
 ## Exercise failures
 
@@ -21,11 +46,15 @@ The harness checks the instance metadata, backup marker, release state and pause
 
 The first two cases must leave the serving release alone. Every switch failure must return to the original active release with the same release record, intact earlier history rows, unchanged dataset and bootstrap marker, and a working search. If interrupted, inspect `status` and use the documented recovery procedure before retrying.
 
-## Finish
+## Verify rollback and the cutover
 
-- Restore the staging marker on the isolated address holder. Run explicit rollback in both directions. Verify the running directory after each change. Restore a new backup independently and compare history.
-- Reboot the guest. Confirm `DATASET_REUSED`, no increase in `ARTIFACT_DOWNLOADED` events, unchanged dataset files, expected release, a successful search and HTTPS health. Exercise `bootstrap` and verify that the dedicated override disappears. Roll back to the reviewed upgrade and confirm its digest differs from the bootstrap before testing a stale cutover.
-- Start a fresh disposable VM with the same artifacts, a separate private backup bucket and `allow_empty_history = false`. Confirm the service is inactive with no history. Verify that it cannot publish. Follow [candidate initialization](deploying-backend-code.md#restore-a-candidate), confirm it refuses a second initialization and check its isolated backup. Verify that a stale cutover fails before the old VM stops. Run `restore` with both targets and no revision or artifact. Verify the record generation is unchanged. Reboot, check the release, transfer synthetic history and move the staging address using the [replacement procedure](deploying-a-new-server.md). Roll back on the replacement and verify that it selects the shared previous release. Confirm backups restore and earlier rows survive.
-- Remove the test instances, disks, temporary access, keys, network and test objects. Verify cleanup. Keep only sanitized measurements and limitations.
+1. Put the address marker back on the first VM. Roll back twice to verify both directions, then independently restore a fresh backup. Reboot and check `DATASET_REUSED`, unchanged artifact download count, the selected release, and HTTPS. Run `bootstrap` and check that the release override disappears. Roll back to a managed release whose digest differs from the bootstrap.
+2. Start a candidate with the same bootstrap artifacts, its own backup bucket, and `allow_empty_history = false`. Use a separate staging external IP during preparation. Confirm the VM boots with no history, `sdow-trial.service` stays inactive, and publication is rejected. Follow [candidate initialization](deploying-backend-code.md#restore-a-candidate). Confirm it rejects a second initialization and verify its disposable backup.
+3. Use the [replacement procedure](deploying-a-new-server.md#prepare-the-candidate) to set up the persistent pause and a private rehearsal transfer bucket with public access prevention enforced. Pause both writers and try the switch while the candidate is still on bootstrap. It must refuse the stale release before stopping the first VM or moving the address. Remove `/var/lib/sdow-control/cutover-paused` on both VMs and start `sdow-trial.service` on each. Leave both backup timers off.
+4. Run `restore` with both targets. Confirm the shared release record’s object generation is unchanged. Reboot the candidate and check the running release. Pause both writers, transfer the synthetic history, and move the staging address using the replacement procedure. Resume the candidate and verify HTTPS. Roll back on the new address holder and check that it selects the shared previous release. Take a fresh backup after rollback. If that bucket already has a backup from the current UTC minute, wait until the next minute. Restore the backup and confirm the transferred history is present.
+
+## Clean up
+
+Delete the test VMs, disks, reserved address and firewall rule. Remove Cloud NAT and its router if used, then delete the rehearsal network. Remove temporary access, test storage, and the rehearsal’s local SSH key (`$KEY`) and public key (`$KEY.pub`). Verify cleanup and keep only sanitized results.
 
 Treat small-graph timings as functional evidence. They cannot predict page-cache residency or latency on the live dataset.
