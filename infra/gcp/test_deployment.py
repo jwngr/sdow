@@ -44,7 +44,9 @@ class DeploymentTest(unittest.TestCase):
 
     def test_tls_config_limits_only_search_and_has_security_headers(self):
         conf = (GCP / 'nginx-https.conf').read_text()
-        self.assertIn('POST $binary_remote_addr;', conf)
+        self.assertIn('map $request_method $sdow_client { default ""; POST $binary_remote_addr; }',
+                      ' '.join(conf.split()))
+        self.assertIn('limit_req_zone $sdow_client zone=sdow_search:1m rate=1r/s;', conf)
         self.assertIn('POST $server_name;', conf)
         self.assertIn('http2 on;', conf)
         self.assertIn('X-Content-Type-Options "nosniff" always', conf)
@@ -85,6 +87,7 @@ class DeploymentTest(unittest.TestCase):
                 self.send_response(200)
                 self.send_header('Access-Control-Allow-Origin', 'https://example.org')
                 self.send_header('Access-Control-Allow-Methods', 'POST')
+                self.send_header('Access-Control-Allow-Headers', 'Content-Type')
                 self.end_headers()
 
             def log_message(self, *args):
@@ -105,7 +108,9 @@ class DeploymentTest(unittest.TestCase):
                 sock.bind(('127.0.0.1', 0))
                 port = sock.getsockname()[1]
             conf = (GCP / 'nginx-https.conf').read_text()
-            conf = conf.replace('listen 443 ssl;', f'listen 127.0.0.1:{port} ssl;')
+            # Expose the rate decision only in the fixture so the test needs no timing threshold.
+            conf = conf.replace('listen 443 ssl;', f'listen 127.0.0.1:{port} ssl;\n'
+                                '    add_header X-Test-Rate-Limit $limit_req_status always;')
             conf = conf.replace('__HOST_PLACEHOLDER__', 'localhost')
             conf = conf.replace('/etc/sdow/tls/current/fullchain.pem', str(cert))
             conf = conf.replace('/etc/sdow/tls/current/privkey.pem', str(key))
@@ -140,12 +145,15 @@ class DeploymentTest(unittest.TestCase):
             self.addCleanup(stop_nginx)
             context = ssl._create_unverified_context()
 
-            def request(path, body=None, client='default', method=None):
+            def request(path, body=None, client='default', method=None, expected_limit=None):
                 conn = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=6)
                 try:
                     headers = {'Origin': 'https://example.org', 'X-Test-Client': client}
                     if method == 'OPTIONS':
                         headers['Access-Control-Request-Method'] = 'POST'
+                        headers['Access-Control-Request-Headers'] = 'content-type'
+                    elif path == '/paths':
+                        headers['Content-Type'] = 'application/json'
                     conn.request(method or ('POST' if path == '/paths' else 'GET'), path, body, headers)
                     response = conn.getresponse()
                     data = response.read()
@@ -158,12 +166,16 @@ class DeploymentTest(unittest.TestCase):
                                      'https://example.org' if upstream else '*')
                     if method == 'OPTIONS':
                         self.assertIn('POST', response.getheader('Access-Control-Allow-Methods'))
+                        self.assertIn('content-type', response.getheader('Access-Control-Allow-Headers').lower())
+                        self.assertIsNone(response.getheader('X-Test-Rate-Limit'))
                     elif response.status >= 400:
                         self.assertEqual(response.getheader('Content-Type'), 'application/json')
                         error = json.loads(data)['error']
                         self.assertTrue(error)
                         if upstream:
                             self.assertEqual(error, 'upstream')
+                    if expected_limit is not None:
+                        self.assertEqual(response.getheader('X-Test-Rate-Limit'), expected_limit)
                     return response.status
                 finally:
                     conn.close()
@@ -184,6 +196,11 @@ class DeploymentTest(unittest.TestCase):
             self.assertEqual(request('/paths', [b'x' * 4096, b'x'], 'chunked'), 413)
             self.assertEqual(received, [b'x' * 4096])
             self.assertEqual(request('/paths', b'unavailable', 'upstream'), 503)
+
+            # A preflight and its JSON POST should spend just one search token.
+            self.assertEqual(request('/paths', client='browser', method='OPTIONS'), 200)
+            search_body = b'{"source":"A","target":"B"}'
+            self.assertEqual(request('/paths', search_body, 'browser', expected_limit='PASSED'), 200)
 
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
                 held = [pool.submit(request, '/paths', b'hold', client) for client in ('a', 'b')]
