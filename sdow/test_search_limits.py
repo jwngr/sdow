@@ -154,3 +154,27 @@ class SearchLimitsTest(unittest.TestCase):
         self.assertIn('wikipedia_details_ms', timings[0])
         self.assertNotIn('wikipedia_details_ms', timings[1])
         get.assert_called_once()
+
+    @mock.patch.object(helpers, '_wikipedia_next_start', 0)
+    @mock.patch.object(helpers, '_wikipedia_paused_until', 0)
+    @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'})
+    @mock.patch('sdow.helpers.requests.get')
+    def test_slow_success_tells_next_request_when_to_retry(self, get):
+        now = 100.0
+        get.return_value.json.return_value = {'query': {'pages': {}}}
+
+        def wikipedia_reply(*args, **kwargs):
+            nonlocal now
+            now += 1.25
+            return get.return_value
+
+        get.side_effect = wikipedia_reply
+        with mock.patch.object(helpers, 'monotonic', side_effect=lambda: now):
+            self.assertEqual(self.client.post('/details', json={'ids': [1]}).status_code, 200)
+            paused = self.client.post('/details', json={'ids': [2]})
+            self.assertEqual(paused.status_code, 503)
+            self.assertEqual(paused.json['retryAfterMs'], 5000)
+            get.assert_called_once()
+            now += paused.json['retryAfterMs'] / 1000
+            self.assertEqual(self.client.post('/details', json={'ids': [2]}).status_code, 200)
+        self.assertEqual(get.call_count, 2)

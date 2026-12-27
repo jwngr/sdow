@@ -4,6 +4,7 @@ Helper classes and methods.
 
 import logging
 import os
+from math import ceil
 from threading import Lock
 from time import monotonic, sleep
 from urllib.parse import quote
@@ -21,6 +22,7 @@ WIKIPEDIA_BATCH_SIZE = 50
 _wikipedia_slot = Lock()
 _wikipedia_next_start = 0
 _wikipedia_paused_until = 0
+WIKIPEDIA_COOLDOWN_SECONDS = 5
 
 
 def local_pages_info(page_ids, database):
@@ -50,7 +52,8 @@ def fetch_wikipedia_details(page_ids, database, timing):
   try:
     now = monotonic()
     if now < _wikipedia_paused_until:
-      raise InvalidRequest('Page details are temporarily unavailable.', status_code=503)
+      raise InvalidRequest('Page details are temporarily unavailable.', status_code=503,
+                           payload={'retryAfterMs': ceil((_wikipedia_paused_until - now) * 1000)})
     sleep(max(0, _wikipedia_next_start - now))
     started = monotonic()
     _wikipedia_next_start = started + 0.35
@@ -58,7 +61,7 @@ def fetch_wikipedia_details(page_ids, database, timing):
     try:
       return _fetch_wikipedia_details(page_ids, database.wikipedia_base)
     except (requests.RequestException, ValueError) as error:
-      _wikipedia_paused_until = monotonic() + 5
+      _wikipedia_paused_until = monotonic() + WIKIPEDIA_COOLDOWN_SECONDS
       if isinstance(error, requests.HTTPError) and error.response is not None:
         try:
           retry_after = Retry().get_retry_after(error.response)
@@ -72,7 +75,7 @@ def fetch_wikipedia_details(page_ids, database, timing):
       finished = monotonic()
       timing['wikipedia_details_ms'] = round((finished - started) * 1000, 3)
       if finished - started > 1:
-        _wikipedia_paused_until = max(_wikipedia_paused_until, finished + 5)
+        _wikipedia_paused_until = max(_wikipedia_paused_until, finished + WIKIPEDIA_COOLDOWN_SECONDS)
   finally:
     _wikipedia_slot.release()
 
