@@ -77,7 +77,7 @@ variable "ssh_username" {
 # More worker processes would also create additional Rust worker pools.
 variable "gunicorn_threads" {
   type    = number
-  default = 3
+  default = 4
   validation {
     condition     = var.gunicorn_threads > 0 && floor(var.gunicorn_threads) == var.gunicorn_threads
     error_message = "gunicorn_threads must be a positive integer"

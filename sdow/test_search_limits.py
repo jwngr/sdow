@@ -64,31 +64,117 @@ class SearchLimitsTest(unittest.TestCase):
                     self.assertIn('error', response.json)
         self.database.fetch_page.assert_not_called()
 
-    @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'})
-    @mock.patch('sdow.helpers.requests.Session.get')
-    def test_enrichment_limits_keep_paths_and_completed_details(self, get):
-        self.database.compute_shortest_paths.return_value = [[1, i, 2] for i in range(3, 104)]
+    @mock.patch('sdow.helpers.requests.get')
+    def test_paths_use_only_local_pages(self, get):
+        paths = [[1, i, 2] for i in range(3, 104)]
+        self.database.compute_shortest_paths.return_value = paths
         self.database.fetch_page_titles.side_effect = lambda ids: {i: f'Local {i}' for i in ids}
+        response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json['paths'], paths)
+        self.assertEqual(set(response.json['pages']), {str(i) for i in range(1, 104)})
+        self.assertEqual(response.json['pages']['1'], {
+            'title': 'Local 1', 'url': 'https://en.wikipedia.org/wiki/Local_1',
+        })
+        self.database.insert_result.assert_called_once()
+        get.assert_not_called()
 
-        def remote_batch(url, params, **kwargs):
-            response = mock.Mock()
-            pages = {i: {'title': f'Remote {i}', 'fullurl': '/' + i} for i in params['pageids'].split('|')}
-            response.json.return_value = {'query': {'pages': pages}}
-            return response
+    @mock.patch('sdow.helpers.requests.get')
+    def test_detail_request_limits(self, get):
+        for ids in (None, [], [1] * 51, ['1'], [True], [0], [-1], [2**32], [1.5]):
+            with self.subTest(ids=ids):
+                self.assertEqual(self.client.post('/details', json={'ids': ids}).status_code, 400)
+        self.assertEqual(self.client.post('/details', json={'ids': [1], 'extra': 'x' * 4096}).status_code, 413)
+        get.assert_not_called()
 
-        get.side_effect = remote_batch
-        for reason, batches, elapsed in [('batch_count', 2, 6), ('time', 3, 10)]:
-            with self.subTest(reason=reason), mock.patch.object(helpers, 'MAX_WIKIPEDIA_BATCHES', batches), \
-                    mock.patch.object(helpers, 'monotonic', side_effect=[0, 0, 4, elapsed]), \
-                    mock.patch('logging.info') as log:
-                get.reset_mock()
-                response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.json['paths'], self.database.compute_shortest_paths.return_value)
-                pages = response.json['pages']
-                self.assertEqual(set(pages), {str(i) for i in range(1, 104)})
-                self.assertEqual(sum(p['title'].startswith('Local ') for p in pages.values()), 3)
-                self.assertEqual([call.kwargs['timeout'].total for call in get.call_args_list], [10, 6])
-                timing = log.call_args.args[0]
-                self.assertEqual(timing['wikipedia_batches'], 2)
-                self.assertEqual(timing['wikipedia_limit'], reason)
+    @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '1'})
+    @mock.patch('sdow.helpers.requests.get')
+    def test_details_offline(self, get):
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/details', json={'ids': [1]})
+        self.assertEqual(response.json, {'pages': {}})
+        timing = logs.records[-1].msg
+        self.assertEqual(timing['event'], 'wikipedia_details_timing')
+        self.assertEqual(timing['wikipedia_batches'], 0)
+        self.assertNotIn('wikipedia_details_ms', timing)
+        get.assert_not_called()
+        self.database.insert_result.assert_not_called()
+
+    @mock.patch.object(helpers, '_wikipedia_next_start', 0)
+    @mock.patch.object(helpers, '_wikipedia_paused_until', 0)
+    @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'})
+    @mock.patch('sdow.helpers.requests.get')
+    def test_details_include_only_requested_optional_fields(self, get):
+        get.return_value.json.return_value = {'query': {'pages': {
+            '1': {'title': 'Moved', 'terms': {'description': ['description']},
+                  'thumbnail': {'source': 'https://thumb.wikimedia.org/example.jpg'}},
+            '2': {'missing': ''},
+            '4': {'terms': {'description': ['unrequested']}},
+        }}}
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/details', json={'ids': [1, 1, 2, 3]})
+        self.assertEqual(response.status_code, 200)
+        timing = logs.records[-1].msg
+        self.assertEqual(timing['wikipedia_batches'], 1)
+        self.assertGreaterEqual(timing['wikipedia_details_ms'], 0)
+        self.assertEqual(timing['page_count'], 3)
+        self.assertEqual(response.json, {'pages': {'1': {
+            'description': 'Description', 'thumbnailUrl': 'https://thumb.wikimedia.org/example.jpg',
+        }}})
+        self.assertEqual(get.call_args.kwargs['params']['pageids'], '1|2|3')
+        user_agent = get.call_args.kwargs['headers']['User-Agent']
+        self.assertTrue(user_agent.startswith('Six Degrees of Wikipedia/'))
+        self.assertIn('@', user_agent)
+        self.assertFalse(get.call_args.kwargs['allow_redirects'])
+        self.assertEqual(get.call_args.kwargs['timeout'].total, 10)
+        self.database.insert_result.assert_not_called()
+
+    @mock.patch.object(helpers, '_wikipedia_next_start', 0)
+    @mock.patch.object(helpers, '_wikipedia_paused_until', 0)
+    @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'})
+    @mock.patch('sdow.helpers.requests.get')
+    def test_busy_and_throttled_details_do_not_queue(self, get):
+        import requests
+
+        with helpers._wikipedia_slot:
+            self.assertEqual(self.client.post('/details', json={'ids': [1]}).status_code, 503)
+        get.assert_not_called()
+
+        response = requests.Response()
+        response.status_code = 429
+        response.headers['Retry-After'] = '120'
+        get.return_value.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with self.assertLogs(level='INFO') as logs:
+            self.assertEqual(self.client.post('/details', json={'ids': [1]}).status_code, 503)
+            self.assertGreater(helpers._wikipedia_paused_until - helpers.monotonic(), 100)
+            self.assertEqual(self.client.post('/details', json={'ids': [2]}).status_code, 503)
+        timings = [record.msg for record in logs.records
+                   if record.msg['event'] == 'wikipedia_details_timing']
+        self.assertEqual([timing['wikipedia_batches'] for timing in timings], [1, 0])
+        self.assertIn('wikipedia_details_ms', timings[0])
+        self.assertNotIn('wikipedia_details_ms', timings[1])
+        get.assert_called_once()
+
+    @mock.patch.object(helpers, '_wikipedia_next_start', 0)
+    @mock.patch.object(helpers, '_wikipedia_paused_until', 0)
+    @mock.patch.dict(os.environ, {'SDOW_OFFLINE': '0'})
+    @mock.patch('sdow.helpers.requests.get')
+    def test_slow_success_tells_next_request_when_to_retry(self, get):
+        now = 100.0
+        get.return_value.json.return_value = {'query': {'pages': {}}}
+
+        def wikipedia_reply(*args, **kwargs):
+            nonlocal now
+            now += 1.25
+            return get.return_value
+
+        get.side_effect = wikipedia_reply
+        with mock.patch.object(helpers, 'monotonic', side_effect=lambda: now):
+            self.assertEqual(self.client.post('/details', json={'ids': [1]}).status_code, 200)
+            paused = self.client.post('/details', json={'ids': [2]})
+            self.assertEqual(paused.status_code, 503)
+            self.assertEqual(paused.json['retryAfterMs'], 5000)
+            get.assert_called_once()
+            now += paused.json['retryAfterMs'] / 1000
+            self.assertEqual(self.client.post('/details', json={'ids': [2]}).status_code, 200)
+        self.assertEqual(get.call_count, 2)

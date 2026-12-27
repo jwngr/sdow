@@ -1,0 +1,9 @@
+{
+  "description": "Number of Wikimedia Action API batches attempted by SDOW",
+  "filter": "logName=\"projects/sdow-prod/logs/python\" AND jsonPayload.event=\"wikipedia_details_timing\" AND jsonPayload.wikipedia_batches=1",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "INT64",
+    "unit": "1"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "description": "Distribution of SDOW search page_titles_ms in milliseconds",
+  "filter": "logName=\"projects/sdow-prod/logs/python\" AND jsonPayload.event=\"search_timing\" AND jsonPayload.page_titles_ms:*",
+  "metricDescriptor": {
+    "metricKind": "DELTA",
+    "valueType": "DISTRIBUTION",
+    "unit": "ms"
+  },
+  "valueExtractor": "EXTRACT(jsonPayload.page_titles_ms)",
+  "bucketOptions": {
+    "exponentialBuckets": {
+      "numFiniteBuckets": 195,
+      "growthFactor": 1.1,
+      "scale": 0.001
+    }
+  }
+}

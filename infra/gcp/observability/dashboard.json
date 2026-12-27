@@ -49,7 +49,7 @@
             {
               "timeSeriesQuery": {
                 "timeSeriesFilter": {
-                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_page_titles_ms\" AND resource.type=\"gce_instance\"",
                   "aggregation": {
                     "alignmentPeriod": "300s",
                     "perSeriesAligner": "ALIGN_PERCENTILE_50"
@@ -57,7 +57,7 @@
                 }
               },
               "plotType": "STACKED_AREA",
-              "legendTemplate": "Wikipedia details \u00b7 ${resource.labels.instance_id}"
+              "legendTemplate": "Result titles \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "yAxis": {
@@ -112,7 +112,7 @@
             {
               "timeSeriesQuery": {
                 "timeSeriesFilter": {
-                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_page_titles_ms\" AND resource.type=\"gce_instance\"",
                   "aggregation": {
                     "alignmentPeriod": "300s",
                     "perSeriesAligner": "ALIGN_PERCENTILE_95"
@@ -120,7 +120,7 @@
                 }
               },
               "plotType": "STACKED_AREA",
-              "legendTemplate": "Wikipedia details \u00b7 ${resource.labels.instance_id}"
+              "legendTemplate": "Result titles \u00b7 ${resource.labels.instance_id}"
             }
           ],
           "yAxis": {
@@ -244,13 +244,13 @@
         }
       },
       {
-        "title": "Wikipedia Details (ms)",
+        "title": "Result Titles (ms)",
         "xyChart": {
           "dataSets": [
             {
               "timeSeriesQuery": {
                 "timeSeriesFilter": {
-                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_page_titles_ms\" AND resource.type=\"gce_instance\"",
                   "aggregation": {
                     "alignmentPeriod": "300s",
                     "perSeriesAligner": "ALIGN_PERCENTILE_50"
@@ -263,7 +263,7 @@
             {
               "timeSeriesQuery": {
                 "timeSeriesFilter": {
-                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_search_page_titles_ms\" AND resource.type=\"gce_instance\"",
                   "aggregation": {
                     "alignmentPeriod": "300s",
                     "perSeriesAligner": "ALIGN_PERCENTILE_95"
@@ -320,10 +320,73 @@
         }
       },
       {
+        "title": "Wikipedia Batch Time (ms)",
+        "xyChart": {
+          "dataSets": [
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_50"
+                  }
+                }
+              },
+              "plotType": "LINE",
+              "legendTemplate": "p50 \u00b7 ${resource.labels.instance_id}"
+            },
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_wikipedia_details_ms\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_PERCENTILE_95"
+                  }
+                }
+              },
+              "plotType": "LINE",
+              "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
+            }
+          ],
+          "timeshiftDuration": "0s",
+          "yAxis": {
+            "label": "Milliseconds",
+            "scale": "LINEAR"
+          }
+        }
+      },
+      {
+        "title": "Wikipedia Batches Attempted (per 5 min)",
+        "xyChart": {
+          "dataSets": [
+            {
+              "timeSeriesQuery": {
+                "timeSeriesFilter": {
+                  "filter": "metric.type=\"logging.googleapis.com/user/sdow_wikipedia_batches\" AND resource.type=\"gce_instance\"",
+                  "aggregation": {
+                    "alignmentPeriod": "300s",
+                    "perSeriesAligner": "ALIGN_SUM"
+                  }
+                }
+              },
+              "plotType": "LINE",
+              "legendTemplate": "Batches \u00b7 ${resource.labels.instance_id}"
+            }
+          ],
+          "timeshiftDuration": "0s",
+          "yAxis": {
+            "label": "Batches",
+            "scale": "LINEAR"
+          }
+        }
+      },
+      {
         "title": "How to read this dashboard",
         "text": {
           "format": "MARKDOWN",
-          "content": "Search timings appear after the instrumented backend is deployed. Times are server-side; total includes response compression and ends before response transmission. Graph includes worker IPC, processing, and any worker startup or cleanup; Wikipedia details can include several sequential requests. Filter the `search_timing` events in Logs Explorer by outcome, path count, page count, or Wikipedia batch count. These timings do not directly measure cache hits. The stacked charts show each stage\u2019s independently calculated percentile; their sum is not the percentile of total search duration."
+          "content": "Search stages measure /paths inside Flask, including IPC for graph search and response compression in the total. Each stage percentile is computed separately. Their sum differs from the percentile of total search duration. Wikipedia charts measure the time and number of upstream attempts made by /details. Filter search_timing and wikipedia_details_timing in Logs Explorer to inspect the outcome and page counts."
         }
       }
     ]
