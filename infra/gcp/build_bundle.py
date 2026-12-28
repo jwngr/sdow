@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Create the application artifact consumed by the GCP startup script."""
 import argparse
-import gzip
+import io
 import hashlib
+import struct
 import tarfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,19 +24,34 @@ def entries(root):
     return entries
 
 
+def write_gzip(source, output):
+    """Write a gzip member with fixed stored-block boundaries."""
+    # The gzip header specifies DEFLATE, zero mtime, and an unspecified OS.
+    output.write(bytes.fromhex('1f8b08000000000000ff'))
+    crc = size = 0
+    while block := source.read(65_535):
+        length = len(block)
+        output.write(struct.pack('<BHH', 0, length, length ^ 0xffff))
+        output.write(block)
+        crc = zlib.crc32(block, crc)
+        size += length
+    # An empty final stored block terminates any number of full data blocks.
+    output.write(struct.pack('<BHHII', 1, 0, 0xffff, crc, size % 2**32))
+
+
 def build(destination, root=ROOT):
-    # Store the small tar payload in the gzip container without compressor-specific output.
-    with (destination.open('xb') as output,
-          gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0, compresslevel=0) as compressed,
-          tarfile.open(fileobj=compressed, mode='w') as archive):
-        for source, name in entries(root):
-            if not source.is_file():
-                raise FileNotFoundError(source)
-            info = tarfile.TarInfo(name)
-            info.size = source.stat().st_size
-            info.mode = 0o755 if source.suffix == '.sh' else 0o644
-            with source.open('rb') as stream:
-                archive.addfile(info, stream)
+    with destination.open('xb') as output, io.BytesIO() as payload:
+        with tarfile.open(fileobj=payload, mode='w') as archive:
+            for source, name in entries(root):
+                if not source.is_file():
+                    raise FileNotFoundError(source)
+                info = tarfile.TarInfo(name)
+                info.size = source.stat().st_size
+                info.mode = 0o755 if source.suffix == '.sh' else 0o644
+                with source.open('rb') as stream:
+                    archive.addfile(info, stream)
+        payload.seek(0)
+        write_gzip(payload, output)
     with destination.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 

@@ -25,7 +25,7 @@ class BundleTest(unittest.TestCase):
             root = Path(directory)
             for source, name in entries(root):
                 source.parent.mkdir(parents=True, exist_ok=True)
-                source.write_text(name)
+                source.write_text(name if name != 'requirements.lock' else 'x' * 65_536)
                 os.utime(source, (12, 12))
             first, second = root / 'first.tar.gz', root / 'second.tar.gz'
             digest = build(first, root)
@@ -35,7 +35,10 @@ class BundleTest(unittest.TestCase):
             self.assertEqual(first.read_bytes(), second.read_bytes())
             with tarfile.open(first) as archive:
                 self.assertTrue(all(member.mtime == 0 for member in archive.getmembers()))
-            self.assertEqual(first.read_bytes()[4:8], bytes(4))
+            bundle = first.read_bytes()
+            self.assertEqual(bundle[4:8], bytes(4))
+            self.assertEqual(bundle[10:15], bytes.fromhex('00ffff0000'))
+            self.assertEqual(bundle[-13:-8], bytes.fromhex('010000ffff'))
 
     def test_bundle_contains_only_the_application_and_deploy_files(self):
         with tempfile.TemporaryDirectory() as directory:
