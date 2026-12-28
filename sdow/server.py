@@ -42,6 +42,8 @@ app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
 app.json.sort_keys = False
 app.json.compact = True
 
+HISTORY_PROBE_HEADER = 'X-Sdow-History-Probe'
+
 
 # Gunicorn entry point.
 def load_app(environment='dev'):
@@ -247,6 +249,7 @@ def shortest_paths_route():
     response['pages'] = local_pages_info(page_ids, database)
     g.request_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
 
+  history_written = False
   try:
     database.insert_result({
       'source_id': source_page_id,
@@ -254,11 +257,16 @@ def shortest_paths_route():
       'duration': time.time() - start_time,
       'paths': paths,
     })
+    history_written = True
   except Exception as e:
     # Log the error and continue.
     logging.error({'event': 'history_write_failed', **safe_error(e)})
 
-  return jsonify(response)
+  reply = jsonify(response)
+  if (request.headers.get(HISTORY_PROBE_HEADER) == '1'
+      and request.remote_addr == '127.0.0.1' and 'X-Forwarded-For' not in request.headers):
+    reply.headers[HISTORY_PROBE_HEADER] = 'written' if history_written else 'failed'
+  return reply
 
 
 @app.post('/details')

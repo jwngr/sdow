@@ -47,6 +47,33 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual(self.build.call_count, 2)
 
+    def test_interruption_before_retry_marker_is_written_allows_retry(self):
+        with mock.patch.object(Path, 'write_text', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                app.prepare(self.uri, self.digest)
+        self.assertFalse((self.root / 'releases' / self.digest).exists())
+        self.assertTrue((app.prepare(self.uri, self.digest) / 'release.json').is_file())
+
+    def test_interruption_during_cleanup_of_failed_build_allows_retry(self):
+        self.build.side_effect = RuntimeError
+        with self.assertRaises(RuntimeError):
+            app.prepare(self.uri, self.digest)
+        release = self.root / 'releases' / self.digest
+        rmtree = app.shutil.rmtree
+
+        def interrupt(path, **kwargs):
+            if Path(path).name == 'interrupted':
+                (Path(path) / '.building').unlink()
+                raise KeyboardInterrupt
+            return rmtree(path, **kwargs)
+
+        with mock.patch.object(app.shutil, 'rmtree', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                app.prepare(self.uri, self.digest)
+        self.assertFalse(release.exists())
+        self.build.side_effect = self.compile
+        self.assertTrue((app.prepare(self.uri, self.digest) / 'release.json').is_file())
+
     def test_reuse_repairs_uri_only_after_verifying_new_copy(self):
         marker = app.prepare(self.uri, self.digest) / 'release.json'
         replacement = 'gs://example/other/app.tar.gz'

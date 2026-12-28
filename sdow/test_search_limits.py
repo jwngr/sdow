@@ -1,10 +1,17 @@
 """Search request and Wikipedia enrichment boundaries."""
+import concurrent.futures
 import os
 import runpy
+import sqlite3
+import tempfile
+import threading
 import unittest
+from contextlib import closing
+from pathlib import Path
 from unittest import mock
 
 from sdow import helpers
+from sdow.database import Database, _connect_searches_database
 
 
 class SearchLimitsTest(unittest.TestCase):
@@ -78,6 +85,52 @@ class SearchLimitsTest(unittest.TestCase):
         })
         self.database.insert_result.assert_called_once()
         get.assert_not_called()
+
+    def test_direct_loopback_probe_reports_its_own_history_commit(self):
+        header = 'X-Sdow-History-Probe'
+
+        def probe():
+            return self.client.post('/paths', json={'source': 'A', 'target': 'B'}, headers={header: '1'})
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        history = directory / 'searches.sqlite'
+        schema = Path(__file__).resolve().parents[1] / 'sql/createSearchesTable.sql'
+        reader = self.enterContext(closing(sqlite3.connect(history)))
+        reader.executescript(schema.read_text())
+        db = Database.__new__(Database)
+        db._history_lock = threading.RLock()
+        db.searches_conn = self.enterContext(closing(_connect_searches_database(history)))
+        self.database.insert_result.side_effect = db.insert_result
+
+        # Hold a reader open to block SQLite COMMIT while allowing INSERT.
+        reader.execute('BEGIN')
+        reader.execute('SELECT COUNT(*) FROM searches').fetchone()
+        with self.assertLogs(level='ERROR'):
+            blocked_commit = probe()
+        reader.rollback()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
+            with db._history_lock, self.assertLogs(level='ERROR'):
+                busy_writer = worker.submit(probe).result(timeout=2)
+        for reply in (blocked_commit, busy_writer):
+            self.assertEqual(reply.headers[header], 'failed')
+            self.assertEqual(reply.status_code, 200)
+            self.assertEqual(reply.json['paths'], [])
+        self.assertEqual(reader.execute('SELECT COUNT(*) FROM searches').fetchone(), (0,))
+
+        self.assertEqual(probe().headers[header], 'written')
+        self.assertEqual(reader.execute('SELECT source_id, target_id FROM searches').fetchall(), [(1, 2)])
+
+    def test_history_probe_acknowledgment_is_absent_from_regular_and_proxied_searches(self):
+        header = 'X-Sdow-History-Probe'
+        for headers, addr in (({}, '127.0.0.1'),
+                              ({header: '1'}, '192.0.2.10'),
+                              ({header: '1', 'X-Forwarded-For': '192.0.2.10'}, '127.0.0.1')):
+            with self.subTest(headers=headers, addr=addr):
+                reply = self.client.post('/paths', json={'source': 'A', 'target': 'B'}, headers=headers,
+                                         environ_overrides={'REMOTE_ADDR': addr})
+                self.assertEqual(reply.status_code, 200)
+                self.assertNotIn(header, reply.headers)
 
     @mock.patch('sdow.helpers.requests.get')
     def test_detail_request_limits(self, get):

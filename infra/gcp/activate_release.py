@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import time
 import urllib.request
+from contextlib import closing, nullcontext
 from pathlib import Path
 
 if __package__:
@@ -19,6 +20,7 @@ CONTROL = Path('/var/lib/sdow-control')
 STATE = CONTROL / 'application.json'
 HISTORY = Path('/var/lib/sdow/searches.sqlite')
 BOOTSTRAP = 'bootstrap'
+HISTORY_PROBE_HEADER = 'X-Sdow-History-Probe'
 
 
 def state():
@@ -95,20 +97,34 @@ def verify(release, probe):
         time.sleep(0.5)
     pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', SERVICE],
                                   text=True, timeout=10).strip()
-    if Path(f'/proc/{pid}/cwd').resolve() != directory(release):
+    root = directory(release)
+    if Path(f'/proc/{pid}/cwd').resolve() != root:
         raise RuntimeError('Unexpected running release')
-    with sqlite3.connect(HISTORY.as_uri() + '?mode=ro', uri=True) as db:
-        before = db.execute('SELECT coalesce(max(rowid),0) FROM searches').fetchone()[0]
-        body = json.dumps({'source': probe['source'], 'target': probe['target']}).encode()
-        request = urllib.request.Request('http://127.0.0.1:8000/paths', data=body,
-                                         headers={'Content-Type': 'application/json'})
+    body = json.dumps({'source': probe['source'], 'target': probe['target']}).encode()
+    headers = {'Content-Type': 'application/json'}
+    # Already-retained bundles have no history acknowledgement. Preserve
+    # their row-based check so bootstrap and emergency rollback still work.
+    supports_history_probe = HISTORY_PROBE_HEADER in (root / 'sdow/server.py').read_text()
+    db_context = nullcontext() if supports_history_probe else closing(
+        sqlite3.connect(HISTORY.as_uri() + '?mode=ro', uri=True))
+    with db_context as db:
+        if supports_history_probe:
+            headers[HISTORY_PROBE_HEADER] = '1'
+        else:
+            before = db.execute('SELECT coalesce(max(rowid),0) FROM searches').fetchone()[0]
+        request = urllib.request.Request('http://127.0.0.1:8000/paths', data=body, headers=headers)
         with urllib.request.urlopen(request, timeout=40) as response:
             paths = json.load(response)['paths']
+            history = response.headers.get(HISTORY_PROBE_HEADER)
         if probe['path'] not in paths:
             raise RuntimeError('Unexpected search result')
-        path = probe['path']
-        if not db.execute('SELECT 1 FROM searches WHERE rowid > ? AND source_id=? AND target_id=?',
-                          (before, path[0], path[-1])).fetchone():
+        if supports_history_probe:
+            written = history == 'written'
+        else:
+            path = probe['path']
+            written = db.execute('SELECT 1 FROM searches WHERE rowid > ? AND source_id=? AND target_id=?',
+                                 (before, path[0], path[-1])).fetchone() is not None
+        if not written:
             raise RuntimeError('Search history write failed')
 
 

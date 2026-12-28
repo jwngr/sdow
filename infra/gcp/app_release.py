@@ -103,6 +103,8 @@ def prepare(uri, digest):
     """Caller holds exclusive() through preparation and any subsequent activation."""
     directory = ROOT / 'releases' / checksum(digest)
     marker = directory / 'release.json'
+    if directory.is_symlink() or marker.is_symlink():
+        raise ValueError('Refusing to replace an unknown release directory')
     if marker.exists():
         directory = installed(digest)
         if json.loads(marker.read_text())['uri'] != uri:
@@ -117,17 +119,22 @@ def prepare(uri, digest):
         raise OSError('Insufficient space for release and reserve')
     directory.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory.parent) as temp:
-        bundle = Path(temp) / 'app.tar.gz'
+        scratch = Path(temp)
+        bundle = scratch / 'app.tar.gz'
         fetch(uri, digest, bundle)
-        # Virtualenv scripts embed absolute paths. Build in place and publish the
-        # completion marker last. Only an interrupted, unpublished build is retried.
+        # Publish the directory with its retry marker already inside. Move an
+        # interrupted build aside before deleting it, so partial cleanup is safe.
         pending = directory / '.building'
+        staged = scratch / 'building'
+        staged.mkdir()
+        (staged / pending.name).write_text(json.dumps({'uri': uri, 'sha256': digest}))
         if directory.exists():
-            if directory.is_symlink() or not pending.is_file():
+            if pending.is_symlink() or not pending.is_file():
                 raise ValueError('Refusing to replace an unknown release directory')
-            shutil.rmtree(directory)
-        directory.mkdir()
-        pending.write_text(json.dumps({'uri': uri, 'sha256': digest}))
+            interrupted = directory.rename(scratch / 'interrupted')
+            shutil.rmtree(interrupted)
+        staged.rename(directory)
+        # Virtualenv scripts embed absolute paths, so build in the final directory.
         unpack(bundle, directory)
         build(directory)
         if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
