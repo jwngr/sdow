@@ -42,7 +42,7 @@ python3 scripts/deploy_gcp_app.py deploy --target "$target" --revision HEAD --dr
 python3 scripts/deploy_gcp_app.py deploy --target "$target" --revision HEAD
 ```
 
-Dry run resolves the local revision without contacting the cloud. Review the resolved commit before releasing. The command reads tracked bundle inputs from Git, checks the VM and uploads an immutable bundle and revision record under `apps/SHA256/`. It prepares the new environment while the old API serves. Allow for CPU and page-cache pressure on small machines. Activation restarts the service and briefly interrupts searches. Check HTTPS, expected release, search history, resource use and the health service afterward.
+Dry run resolves the local revision without contacting the cloud. Review the resolved commit before releasing. The command reads tracked bundle inputs from Git, checks the VM and uploads an immutable bundle at `apps/SHA256/app.tar.gz` and records its commit at `apps/SHA256/revisions/COMMIT.json`. A retry reuses existing uploads after verifying their bytes. Commits with identical bundle inputs share the bundle and each keep their own revision record. It prepares the new environment while the old API serves. Allow for CPU and page-cache pressure on small machines. Activation restarts the service and briefly interrupts searches. Check HTTPS, expected release, search history, resource use and the health service afterward.
 
 To reuse a retained bundle, use `--artifact 'gs://BUCKET/PREFIX/app.tar.gz#SHA256'` instead of `--revision`. Here the suffix is the expected application checksum. Older bundles may still log the bootstrap checksum. Compare the running directory in `status` with the recorded active release.
 

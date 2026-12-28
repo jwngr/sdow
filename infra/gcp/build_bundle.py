@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create the application artifact consumed by the GCP startup script."""
 import argparse
+import gzip
 import hashlib
 import tarfile
 from pathlib import Path
@@ -22,13 +23,14 @@ def entries(root):
 
 
 def build(destination, root=ROOT):
-    with tarfile.open(destination, 'x:gz') as archive:
+    with (destination.open('xb') as output,
+          gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0) as compressed,
+          tarfile.open(fileobj=compressed, mode='w') as archive):
         for source, name in entries(root):
             if not source.is_file():
                 raise FileNotFoundError(source)
-            info = archive.gettarinfo(str(source), arcname=name)
-            info.uid = info.gid = 0
-            info.uname = info.gname = ''
+            info = tarfile.TarInfo(name)
+            info.size = source.stat().st_size
             info.mode = 0o755 if source.suffix == '.sh' else 0o644
             with source.open('rb') as stream:
                 archive.addfile(info, stream)

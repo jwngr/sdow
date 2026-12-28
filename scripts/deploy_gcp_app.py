@@ -12,6 +12,8 @@ import sys
 import tempfile
 import zipfile
 
+from google.api_core.exceptions import PreconditionFailed
+
 ROOT = Path(__file__).resolve().parents[1]
 GCP = ROOT / 'infra/gcp'
 sys.path.insert(0, str(ROOT))
@@ -92,9 +94,24 @@ def bundle(revision, temp):
     return build_bundle.build(temp / 'app.tar.gz', source)
 
 
-def upload(target, path, uri):
-    subprocess.run(['gcloud', 'storage', 'cp', '--project=' + target['project'],
-                    '--if-generation-match=0', str(path), uri], check=True)
+def upload(bucket, path, name):
+    try:
+        bucket.blob(name).upload_from_filename(str(path), if_generation_match=0)
+    except PreconditionFailed as error:
+        existing = bucket.get_blob(name)
+        if existing is None or existing.download_as_bytes(if_generation_match=existing.generation) != path.read_bytes():
+            raise RuntimeError(f'Existing release object could not be verified: {name}') from error
+
+
+def revision_artifact(bucket, revision, temp):
+    digest = bundle(revision, temp)
+    prefix = f'apps/{digest}'
+    uri = f'gs://{bucket.name}/{prefix}/app.tar.gz'
+    upload(bucket, temp / 'app.tar.gz', f'{prefix}/app.tar.gz')
+    revision_file = temp / 'revision.json'
+    revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
+    upload(bucket, revision_file, f'{prefix}/revisions/{revision}.json')
+    return uri, digest
 
 
 CANDIDATE_ACTIONS = ('init-candidate', 'restore')
@@ -190,13 +207,7 @@ def main():
         if args.action == 'deploy':
             if revision:
                 with tempfile.TemporaryDirectory() as tmp:
-                    temp = Path(tmp)
-                    digest = bundle(revision, temp)
-                    uri = f"gs://{target['bucket']}/apps/{digest}/app.tar.gz"
-                    upload(target, temp / 'app.tar.gz', uri)
-                    revision_file = temp / 'revision.json'
-                    revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
-                    upload(target, revision_file, uri.replace('app.tar.gz', 'revision.json'))
+                    uri, digest = revision_artifact(bucket, revision, Path(tmp))
             print('Artifact', uri + '#' + digest, flush=True)
             new = releases.artifact(target['bucket'], uri, digest)
         result = change(target, args.action, bucket, record, generation, new, serving=serving)
