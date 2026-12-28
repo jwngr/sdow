@@ -54,33 +54,40 @@ def insert_value_lines(path):
         columns = []
         expected = SCHEMAS[path.name.split('.')[0]]
         for line in src:
+            line = line.lstrip()
             if line.startswith(b'CREATE TABLE '):
                 if in_values:
                     raise ValueError(f'Unterminated SQL INSERT in {path}')
+                if in_schema:
+                    raise ValueError(f'Unterminated SQL CREATE TABLE in {path}')
                 in_schema = True
                 columns = []
-                continue
-            if in_schema:
-                if line.startswith(b'  `'):
-                    columns.append(line.split(b'`', 2)[1])
-                elif line.startswith(b')'):
-                    in_schema = False
                 continue
             if line.startswith(b'INSERT INTO '):
                 if in_values:
                     raise ValueError(f'Unterminated SQL INSERT in {path}')
+                if in_schema:
+                    raise ValueError(f'Unterminated SQL CREATE TABLE in {path}')
                 if tuple(columns[:len(expected)]) != expected:
                     raise ValueError(f'Unexpected schema in {path}: {columns}')
                 _, keyword, line = line.partition(b'VALUES')
                 if not keyword:
                     raise ValueError(f'Missing VALUES in SQL INSERT in {path}')
                 in_values = True
+            if in_schema:
+                if line.startswith(b'`'):
+                    columns.append(line.split(b'`', 2)[1])
+                elif line.startswith(b')'):
+                    in_schema = False
+                continue
             if in_values:
                 yield line
                 if line.rstrip().endswith(b';'):
                     in_values = False
         if in_values:
             raise ValueError(f'Unterminated SQL INSERT in {path}')
+        if in_schema:
+            raise ValueError(f'Unterminated SQL CREATE TABLE in {path}')
 
 
 def rows(path):

@@ -230,7 +230,10 @@ class PipelineTest(unittest.TestCase):
                 with gzip.open(source / f'{name}.sql.gz', 'wt') as f:
                     f.write(f'CREATE TABLE `{name}` (\n')
                     for column in schemas[name]: f.write(f'  `{column}` integer,\n')
-                    f.write(') ENGINE=InnoDB;\n')
+                    # A pagelinks schema with an indented closing parenthesis must still
+                    # yield all edges in both the regular and packed build paths.
+                    indent = '  ' if name == 'pagelinks' else ''
+                    f.write(f'{indent}) ENGINE=InnoDB;\n')
                     f.write(f'INSERT INTO `{name}` VALUES\n{data};\n')
             for mode in ('stream', 'fast'):
                 subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', mode, str(source), str(root / mode)], cwd=ROOT, check=True)
