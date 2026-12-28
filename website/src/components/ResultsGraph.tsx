@@ -8,8 +8,6 @@ import {WikipediaPage, WikipediaPageId} from '../types';
 import {getWikipediaPageUrl} from '../utils';
 import {Button} from './common/Button';
 
-const DEFAULT_CHART_HEIGHT = 600;
-
 const GraphWrapper = styled.div`
   width: 800px;
   max-width: 800px;
@@ -224,6 +222,12 @@ export const ResultsGraph: React.FC<{
     if (!graph || !wrapper) return;
 
     const zoomable = d3.select(graph).attr('width', '100%').attr('height', '100%');
+    // Keep the graph and the zoom origin at the viewport center as its size changes.
+    const updateViewport = () => {
+      const {clientWidth: width, clientHeight: height} = wrapper;
+      zoomable.attr('viewBox', `${-width / 2} ${-height / 2} ${width} ${height}`);
+    };
+    updateViewport();
     const graphSvg = zoomable.append('g');
     const zoom = d3
       .zoom<SVGSVGElement, unknown>()
@@ -283,8 +287,6 @@ export const ResultsGraph: React.FC<{
         d.target.id === targetPageId ? 'url(#arrow-end)' : 'url(#arrow)'
       );
 
-    let graphWidth = wrapper.clientWidth;
-    const center = d3.forceCenter(graphWidth / 2, DEFAULT_CHART_HEIGHT / 2);
     const simulation = d3
       .forceSimulation(nodesData)
       .force(
@@ -292,7 +294,7 @@ export const ResultsGraph: React.FC<{
         d3.forceLink<GraphNode, GraphLink>(linksData).id((d) => d.id)
       )
       .force('charge', d3.forceManyBody().strength(-300).distanceMax(500))
-      .force('center', center);
+      .force('center', d3.forceCenter(0, 0));
 
     // Draw nodes above the links.
     const nodes = graphSvg
@@ -341,18 +343,11 @@ export const ResultsGraph: React.FC<{
         .attr('y2', (d) => d.target.y ?? 0);
     });
 
-    const recenter = () => {
-      graphWidth = wrapper.clientWidth;
-      center.x(graphWidth / 2);
-      simulation.alpha(0.3).restart();
-    };
-    const resizeObserver = new ResizeObserver(() => {
-      if (wrapper.clientWidth !== graphWidth) recenter();
-    });
+    const resizeObserver = new ResizeObserver(updateViewport);
     resizeObserver.observe(wrapper);
 
     resetGraphRef.current = () => {
-      recenter();
+      simulation.alpha(0.3).restart();
       zoomable.interrupt().transition().duration(750).call(zoom.transform, d3.zoomIdentity);
     };
 
