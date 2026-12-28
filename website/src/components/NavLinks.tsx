@@ -36,7 +36,7 @@ const linkStyles = css`
     color: ${({theme}) => theme.colors.red};
   }
 
-  &:last-of-type {
+  &:last-child {
     border: none;
   }
 
@@ -45,20 +45,12 @@ const linkStyles = css`
     font-size: 20px;
     border-right: none;
     border-bottom: solid 2px ${({theme}) => theme.colors.darkGreen};
-
-    &:last-of-type {
-      border: none;
-    }
   }
 
   @media (max-width: 600px) {
     font-size: 16px;
     border-right: solid 2px ${({theme}) => theme.colors.darkGreen};
     border-bottom: none;
-
-    &:last-of-type {
-      border: none;
-    }
   }
 `;
 
@@ -70,12 +62,22 @@ const TextLinkInternal = styled(Link)`
   ${linkStyles}
 `;
 
+const AboutButton = styled.button`
+  appearance: none;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+
+  ${linkStyles}
+`;
+
 export const NavLinks: React.FC<{readonly handleOpenModal: () => void}> = ({handleOpenModal}) => {
   return (
     <Wrapper>
-      <TextLink href="#" onClick={() => handleOpenModal()}>
+      <AboutButton type="button" onClick={handleOpenModal}>
         About
-      </TextLink>
+      </AboutButton>
       <TextLinkInternal to="/blog">Blog</TextLinkInternal>
       <TextLink href="https://github.com/jwngr/sdow">GitHub</TextLink>
     </Wrapper>
