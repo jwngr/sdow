@@ -23,8 +23,9 @@ def entries(root):
 
 
 def build(destination, root=ROOT):
+    # Store the small tar payload in the gzip container without compressor-specific output.
     with (destination.open('xb') as output,
-          gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0) as compressed,
+          gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0, compresslevel=0) as compressed,
           tarfile.open(fileobj=compressed, mode='w') as archive):
         for source, name in entries(root):
             if not source.is_file():
