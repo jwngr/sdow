@@ -108,6 +108,46 @@ class PipelineTest(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Unexpected schema', result.stderr)
 
+    def test_unterminated_pagelinks_insert_is_rejected_by_each_build_mode(self):
+        from sdow.wikipedia_dump import SCHEMAS
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'input'
+            source.mkdir()
+            records = {
+                'page': "INSERT INTO `page` VALUES (1,0,'A',0),(2,0,'B',0);\n",
+                'redirect': '',
+                'linktarget': "INSERT INTO `linktarget` VALUES (1,0,'B');\n",
+            }
+            pagelinks_header = 'INSERT INTO `pagelinks` VALUES '
+            for case, tail in {
+                'end-of-file': '',
+                'next-insert': pagelinks_header + '(1,0,1);\n',
+            }.items():
+                with self.subTest(case=case):
+                    records['pagelinks'] = pagelinks_header + '(1,0,1),\n' + tail
+                    for table, data in records.items():
+                        with gzip.open(source / f'{table}.sql.gz', 'wt') as f:
+                            f.write(f'CREATE TABLE `{table}` (\n')
+                            for column in SCHEMAS[table]:
+                                f.write(f'  `{column.decode()}` integer,\n')
+                            f.write(') ENGINE=InnoDB;\n')
+                            f.write(data)
+
+                    for mode in ('stream', 'fast', 'binary'):
+                        with self.subTest(mode=mode):
+                            output = root / f'{case}-{mode}'
+                            if mode == 'binary':
+                                command = [str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(output), '--binary-edges']
+                            else:
+                                command = ['-m', 'sdow.wikipedia_dump', mode, str(source), str(output)]
+                            result = subprocess.run([sys.executable, *command], cwd=ROOT, capture_output=True, text=True)
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn('Unterminated SQL INSERT', result.stderr)
+                            self.assertIn('pagelinks.sql.gz', result.stderr)
+                            if mode == 'binary':
+                                self.assertFalse(output.exists())
+
     def test_interwiki_redirects_and_chains_are_not_local_graph_vertices(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
