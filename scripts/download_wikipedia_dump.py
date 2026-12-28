@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import urllib.error
@@ -66,6 +67,25 @@ def main():
     download_all(args)
 
 
+def write_manifest(path, provenance):
+  try:
+    existing = json.loads(path.read_text())
+  except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+    # Older downloaders could leave a truncated manifest. All data files
+    # are checked against the freshly downloaded Wikimedia checksums.
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f'.{path.name}.') as directory:
+      temporary = Path(directory) / path.name
+      with temporary.open('x') as out:
+        json.dump(provenance, out, indent=2)
+        out.write('\n')
+        out.flush()
+        os.fsync(out.fileno())
+      os.replace(temporary, path)
+  else:
+    if existing != provenance:
+      raise ValueError('Existing dump manifest does not match these inputs')
+
+
 def download_all(args):
   base = f'https://dumps.wikimedia.org/{args.wiki}/{args.date}'
   data_base = f'{args.mirror.rstrip("/")}/{args.wiki}/{args.date}'
@@ -81,14 +101,7 @@ def download_all(args):
       raise ValueError('Missing or invalid checksum for ' + remote)
     checksums[name] = expected
   provenance = {'format': 'sdow-dump-v1', 'wiki': args.wiki, 'date': args.date, 'sha1': checksums}
-  path = args.output / 'dump_manifest.json'
-  if path.exists():
-    if json.loads(path.read_text()) != provenance:
-      raise ValueError('Existing dump manifest does not match these inputs')
-  else:
-    with path.open('x') as out:
-      json.dump(provenance, out, indent=2)
-      out.write('\n')
+  write_manifest(args.output / 'dump_manifest.json', provenance)
   cancelled = threading.Event()
   def download(table):
     remote = f'{args.wiki}-{args.date}-{table}.sql.gz'
@@ -108,10 +121,26 @@ def download_all(args):
       with partial.open('rb') as existing:
         while chunk := existing.read(1024 * 1024): checksum.update(chunk)
     if checksum.hexdigest() != expected:
-      with open_url(f'{data_base}/{remote}', offset) as response:
+      url = f'{data_base}/{remote}'
+      mode = 'ab' if partial_exists else 'xb'
+      try:
+        response = open_url(url, offset)
+      except urllib.error.HTTPError as error:
+        if error.code != 416 or not offset:
+          raise
+        size = re.fullmatch(r'bytes \*/(\d+)', (error.headers or {}).get('Content-Range', ''))
+        if not size or offset < int(size[1]):
+          raise
+        error.close()
+        # There is nothing to append and the existing bytes failed the checksum.
+        response = open_url(url)
+        offset = 0
+        mode = 'wb'
+        checksum = hashlib.sha1()
+      with response:
         if offset and (response.status != 206 or not response.headers.get('Content-Range', '').startswith(f'bytes {offset}-')):
           raise ValueError('Server did not honor the requested resume position; partial file retained')
-        with partial.open('ab' if partial_exists else 'xb') as out:
+        with partial.open(mode) as out:
           chunks = 0
           while True:
             if cancelled.is_set():

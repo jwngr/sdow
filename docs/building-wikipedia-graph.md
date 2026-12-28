@@ -11,7 +11,9 @@ python scripts/download_wikipedia_dump.py YYYYMMDD /path/to/dumps
 python scripts/build_wikipedia_graph.py /path/to/dumps /path/to/new-dataset --binary-edges
 ```
 
-The output directory must not exist. The downloader checks Wikimedia's checksum manifest; the builder uses bounded-memory temporary files and publishes only after validation. Both commands reserve 2 GiB of free space by default. The December 2026 English build used about 32 GiB at its sampled peak including the downloaded inputs; allow at least 45–50 GiB free, plus normal system headroom. Future dumps can be larger. The packed format supports fewer than 2^32 page IDs and edges.
+The graph builder’s output directory must not exist. The downloader checks Wikimedia's checksum manifest; the builder uses bounded-memory temporary files and publishes only after validation. Both commands reserve 2 GiB of free space by default. The December 2026 English build used about 32 GiB at its sampled peak including the downloaded inputs; allow at least 45–50 GiB free, plus normal system headroom. Future dumps can be larger. The packed format supports fewer than 2^32 page IDs and edges.
+
+To resume an interrupted download, rerun the downloader with the same date, wiki, and directory. It keeps valid partial files and restarts a file if its checksum fails and the mirror confirms there are no more bytes to append. It also recreates a malformed local manifest from Wikimedia’s official checksums.
 
 For a resumable build, use `--prepare-only --binary-edges` with the same input and output paths; then pass the printed partial directory to `--resume-prepared PATH --binary-edges`. Keep the input dumps unchanged. An ordinary one-command build starts over after interruption and leaves its partial directory for inspection.
 
