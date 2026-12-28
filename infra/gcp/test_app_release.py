@@ -48,6 +48,26 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual(self.build.call_count, 2)
 
+    def test_retry_reclaims_unfinished_build_before_disk_check(self):
+        release = self.root / 'releases' / self.digest
+        leftover = release / 'leftover-build-output'
+        retired = release.with_suffix('.retired')
+        self.build.side_effect = RuntimeError
+        with self.assertRaises(RuntimeError):
+            app.prepare(self.uri, self.digest)
+        leftover.touch()
+
+        def disk_usage(_):
+            reserve = app.MIN_FREE_BYTES + 1024**3
+            unreclaimed = leftover.exists() or (retired / 'interrupted' / leftover.name).exists()
+            return mock.Mock(free=reserve - 1 if unreclaimed else reserve)
+
+        self.build.side_effect = self.compile
+        with mock.patch.object(app.shutil, 'disk_usage', side_effect=disk_usage):
+            self.assertEqual(app.prepare(self.uri, self.digest), release)
+        self.assertTrue((release / 'release.json').is_file())
+        self.assertFalse(leftover.exists())
+
     def test_interruption_before_retry_marker_is_written_allows_retry(self):
         with mock.patch.object(Path, 'write_text', side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
