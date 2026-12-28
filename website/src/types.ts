@@ -27,6 +27,5 @@ export interface BlogPostInfo {
   readonly id: string;
   readonly date: string;
   readonly title: string;
-  readonly author: string;
   readonly description: string;
 }

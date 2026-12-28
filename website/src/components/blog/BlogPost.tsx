@@ -17,11 +17,6 @@ export const BlogPost: React.FC = () => {
   const params = useParams<BlogPostRouteParams>();
   const {postId} = params;
 
-  if (!postId) {
-    // This is technically already handled by the router, but needed to ensure type safety.
-    return <Navigate to="/blog" replace />;
-  }
-
   let blogPostContent: React.ReactNode;
   switch (postId) {
     case 'search-results-analysis':

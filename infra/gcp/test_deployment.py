@@ -277,7 +277,6 @@ class DeploymentTest(unittest.TestCase):
             (root / 'unhealthy').unlink()
             self.assertEqual(request('/ok'), 200)
 
-    @unittest.skipUnless(shutil.which('openssl'), 'openssl is required')
     def test_certificate_failed_install_and_rotation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()

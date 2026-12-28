@@ -36,22 +36,15 @@ def main():
                   if change['type'] == 'google_compute_instance' and change['name'] == 'app'}
         if actual != expected[scenario]:
             raise ValueError(f'{scenario}: expected {expected[scenario]}, got {actual}')
-        if scenario in ('grant_cutover_access', 'revoke_cutover_access'):
+        if scenario in ('grant_cutover_access', 'revoke_cutover_access', 'uniform_grant_cutover_access'):
             changes = {change['address']: change['change']['actions']
                        for change in event['test_plan']['resource_changes']
                        if change['change']['actions'] != ['no-op']}
-            action = ['create'] if scenario == 'grant_cutover_access' else ['delete']
+            action = ['delete'] if scenario == 'revoke_cutover_access' else ['create']
             wanted = {'google_storage_bucket_iam_member.cutover_reader[0]': action,
                       'google_storage_bucket_iam_member.cutover_metadata[0]': action}
-            if changes != wanted:
-                raise ValueError(f'{scenario}: expected only {wanted}, got {changes}')
-        if scenario == 'uniform_grant_cutover_access':
-            changes = {change['address']: change['change']['actions']
-                       for change in event['test_plan']['resource_changes']
-                       if change['change']['actions'] != ['no-op']}
-            wanted = {'google_storage_bucket_iam_member.cutover_reader[0]': ['create'],
-                      'google_storage_bucket_iam_member.cutover_metadata[0]': ['create'],
-                      'google_storage_bucket_iam_member.cutover_writer[0]': ['create']}
+            if scenario == 'uniform_grant_cutover_access':
+                wanted['google_storage_bucket_iam_member.cutover_writer[0]'] = ['create']
             if changes != wanted:
                 raise ValueError(f'{scenario}: expected only {wanted}, got {changes}')
         seen.add(scenario)

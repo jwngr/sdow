@@ -63,7 +63,6 @@ export const App: React.FC = () => {
               </Suspense>
             }
           />
-          {/* Redirect unmatched routes to home page, replacing history stack. */}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

@@ -1,6 +1,3 @@
-"""
-Wrapper for reading from and writing to the SDOW database.
-"""
 
 import os.path
 import hashlib
@@ -43,7 +40,6 @@ def _connect_searches_database(path):
 
 
 class Database(object):
-  """Wrapper for connecting to the SDOW database."""
 
   def __init__(self, sdow_database, searches_database, graph_path):
     if not os.path.isfile(sdow_database):
@@ -60,8 +56,6 @@ class Database(object):
     self.sdow_cursor = self.sdow_conn.cursor()
     self.searches_cursor = self.searches_conn.cursor()
 
-    self.sdow_cursor.arraysize = 1000
-    self.searches_cursor.arraysize = 1000
     self.wikipedia_base = 'https://en.wikipedia.org'
     if not graph_path:
       self.sdow_conn.close()
@@ -146,25 +140,20 @@ class Database(object):
     query_bindings = (sanitized_page_title,)
     self.sdow_cursor.execute(query, query_bindings)
 
-    # Because the above query is case-insensitive (due to the COLLATE NOCASE), multiple articles
-    # can be matched.
     results = self.sdow_cursor.fetchall()
 
     if not results:
       raise ValueError(
           'Invalid page title {0} provided. Page title does not exist.'.format(page_title))
 
-    # First, look for a non-redirect page which has exact match with the page title.
     for current_page_id, current_page_title, current_page_is_redirect in results:
       if current_page_title == sanitized_page_title and not current_page_is_redirect:
         return (current_page_id, readable(current_page_title), False)
 
-    # Next, look for a match with a non-redirect page.
     for current_page_id, current_page_title, current_page_is_redirect in results:
       if not current_page_is_redirect:
         return (current_page_id, readable(current_page_title), False)
 
-    # If all the results are redirects, use the page to which the first result redirects.
     query = 'SELECT target_id, title FROM redirects INNER JOIN pages ON pages.id = target_id WHERE source_id = ?;'
     query_bindings = (results[0][0],)
     self.sdow_cursor.execute(query, query_bindings)
@@ -183,7 +172,7 @@ class Database(object):
     """Returns the page title corresponding to the provided page ID.
 
     Args:
-      page_id: The page ID whose ID to fetch.
+      page_id: The page ID whose title to fetch.
 
     Returns:
       str: The page title corresponding to the provided page ID.
@@ -193,17 +182,7 @@ class Database(object):
     """
     helpers.validate_page_id(page_id)
 
-    query = 'SELECT title FROM pages WHERE id = ?;'
-    query_bindings = (page_id,)
-    self.sdow_cursor.execute(query, query_bindings)
-
-    page_title = self.sdow_cursor.fetchone()
-
-    if not page_title:
-      raise ValueError(
-          'Invalid page ID "{0}" provided. Page ID does not exist.'.format(page_id))
-
-    return page_title[0].replace('_', ' ')
+    return self.fetch_page_titles((page_id,))[page_id]
 
   @synchronized
   def fetch_page_titles(self, page_ids):

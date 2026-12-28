@@ -22,7 +22,6 @@ class BatchTitleTest(unittest.TestCase):
         self.db.sdow_conn.close()
 
     def test_immutable_title_cache_avoids_repeated_sql(self):
-        self.db._title_cache = OrderedDict()
         statements=[]
         self.db.sdow_conn.set_trace_callback(statements.append)
         self.assertEqual(self.db.fetch_page_titles([1,2]),{1:'Page 1',2:'Page 2'})

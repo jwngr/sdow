@@ -228,114 +228,106 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(database.compute_shortest_paths(1, 5), [[1, 2, 5]])
             self.assertEqual(database.compute_shortest_paths(5, 1), [])
             self.assertEqual(database.compute_shortest_paths(1, 1), [[1]])
-            try:
-                import flask  # noqa: F401
-                import flask_compress  # noqa: F401
-                import google.cloud.logging  # noqa: F401
-            except ImportError:
-                pass
-            else:
-                with mock.patch.dict(os.environ, {'SDOW_DATABASE': str(artifact/'metadata.sqlite'), 'SDOW_SEARCHES_DATABASE': str(artifact/'searches.sqlite'), 'SDOW_GRAPH_PATH': str(artifact/'graph.bin')}):
-                    from sdow import server
-                    with mock.patch.object(server.google.cloud.logging, 'Client') as cloud_client, mock.patch.object(server.google.cloud.logging.handlers, 'setup_logging') as setup_logging:
-                        handler = cloud_client.return_value.get_default_handler.return_value
-                        handler.filters = []
-                        self.assertIs(server.load_app('prod'), server.app)
-                        setup_logging.assert_called_once_with(handler)
-                        self.assertIsInstance(handler.filters[0], server.RemoveRequestMetadata)
-                    from werkzeug.exceptions import BadRequest
-                    client = server.app.test_client()
-                    with mock.patch.object(server.logging, 'error') as error_log:
-                        missing = client.get('/missing')
-                        self.assertEqual(missing.status_code, 404)
-                        wrong_method = client.get('/paths')
-                        self.assertEqual(wrong_method.status_code, 405)
-                        self.assertIn('POST', wrong_method.headers['Allow'])
-                        self.assertEqual(wrong_method.json['error'], 'Method Not Allowed')
-                        with mock.patch.object(server.database, 'fetch_page', side_effect=BadRequest()):
-                            bad_request = client.post('/paths', json={'source': 'A', 'target': 'B'})
-                        self.assertEqual(bad_request.status_code, 400)
-                        error_log.assert_not_called()
-                    with mock.patch.object(server.database, 'fetch_page', side_effect=RuntimeError('synthetic failure private-search')), mock.patch.object(server.logging, 'error') as error_log:
-                        failed = server.app.test_client().post('/paths', json={'source': 'private-search', 'target': 'B'})
-                        self.assertEqual(failed.status_code, 500)
-                        self.assertEqual(error_log.call_args.args[0]['event'], 'internal_server_error')
-                        self.assertNotIn('private-search', str(error_log.call_args))
-                    with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'private-search', True), (2, 'other-private', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as info_log:
-                        empty = client.post('/paths', json={'source': 'private-search', 'target': 'other-private'})
-                    self.assertEqual(empty.status_code, 200)
-                    event = next(call.args[0] for call in info_log.call_args_list if call.args[0]['event'] == 'no_path_found')
-                    timing = info_log.call_args.args[0]
-                    self.assertEqual(timing['event'], 'search_timing')
-                    self.assertEqual(timing['outcome'], 'no_path')
-                    self.assertGreaterEqual(timing['total_ms'], 0)
-                    self.assertNotIn('private-search', str(timing))
-                    self.assertEqual(event['event'], 'no_path_found')
-                    self.assertTrue(event['source_redirected'])
-                    self.assertFalse(event['target_redirected'])
-                    self.assertGreaterEqual(event['duration_ms'], 0)
-                    self.assertNotIn('private-search', str(event))
-                    self.assertNotIn('other-private', str(event))
-                    self.assertNotIn('source_id', event)
-                    self.assertNotIn('target_id', event)
-                    with mock.patch.object(server.logging, 'info') as timing_log:
-                        measured = client.post('/paths', json={'source': 'A', 'target': "O'Brien"})
-                    timing = timing_log.call_args.args[0]
-                    self.assertEqual(measured.status_code, 200)
-                    self.assertEqual(timing['event'], 'search_timing')
-                    self.assertEqual(timing['outcome'], 'success')
-                    self.assertEqual(timing['path_count'], 1)
-                    self.assertEqual(timing['page_count'], 3)
-                    for key in ('total_ms', 'title_lookup_ms', 'worker_queue_ms', 'graph_search_ms', 'page_titles_ms'):
-                        self.assertGreaterEqual(timing[key], 0)
-                    self.assertNotIn("O'Brien", str(timing))
-                    with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), (2, 'B', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as timing_log, mock.patch('flask_compress.flask_compress._compress_data', side_effect=RuntimeError('compression failed')), mock.patch.dict(server.app.config, {'COMPRESS_MIN_SIZE': 0}):
-                        failed_response = client.post('/paths', json={'source': 'A', 'target': 'B'}, headers={'Accept-Encoding': 'gzip'})
-                    events = [call.args[0] for call in timing_log.call_args_list if call.args[0]['event'] == 'search_timing']
-                    self.assertEqual(failed_response.status_code, 500)
-                    self.assertEqual(len(events), 1)
-                    self.assertEqual(events[0]['status_code'], 500)
-                    self.assertEqual(events[0]['outcome'], 'error')
-                    with mock.patch.object(server.logging, 'info') as timing_log:
-                        preflight = client.options('/paths', headers={'Origin': 'https://example.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'})
-                    self.assertEqual(preflight.status_code, 200)
-                    timing_log.assert_not_called()
-                    with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), ValueError('private-title')]), mock.patch.object(server.logging, 'info') as timing_log:
-                        missing_title = client.post('/paths', json={'source': 'A', 'target': 'private-title'})
-                    self.assertEqual(missing_title.status_code, 400)
-                    self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
-                    self.assertGreaterEqual(timing_log.call_args.args[0]['title_lookup_ms'], 0)
-                    self.assertNotIn('private-title', str(timing_log.call_args))
-                    with mock.patch.object(server.logging, 'info') as timing_log:
-                        invalid = client.post('/paths', json={'source': 'private-title'})
-                    self.assertEqual(invalid.status_code, 400)
-                    self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
-                    self.assertNotIn('private-title', str(timing_log.call_args))
-                    with mock.patch('sdow.helpers.requests.get', side_effect=AssertionError('network used')):
-                        response = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
-                        def request(_):
-                            return server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
-                        with ThreadPoolExecutor(max_workers=4) as workers:
-                            responses = list(workers.map(request, range(12)))
-                    self.assertEqual(response.status_code, 200)
-                    self.assertEqual(response.json['paths'], [[1, 2, 5]])
-                    self.assertEqual(server.app.test_client().post('/paths', json={'source': 'A'}).status_code, 400)
-                    self.assertTrue(all(r.status_code == 200 and r.json['paths'] == [[1, 2, 5]] for r in responses))
-                    with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '1'}), mock.patch('requests.Session', side_effect=AssertionError('network used')):
-                        offline = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
-                    self.assertEqual(offline.status_code, 200)
-                    self.assertEqual(offline.json['paths'], [[1, 2, 5]])
-                    self.assertEqual(offline.json['pages']['5']['title'], "O'Brien")
-                    self.assertIn('%27', offline.json['pages']['5']['url'])
-                    server.database.rust_search.close()
-                    server.database.sdow_conn.close()
-                    server.database.searches_conn.close()
-                environment = os.environ.copy()
-                for key in ('SDOW_DATABASE', 'SDOW_GRAPH_PATH', 'SDOW_SEARCHES_DATABASE', 'SDOW_VERIFY_GRAPH'):
-                    environment.pop(key, None)
-                environment.update(SDOW_DATA_DIR=str(artifact), SDOW_OFFLINE='1')
-                command = "from sdow.server import app; r=app.test_client().post('/paths',json={'source':'A','target':\"O'Brien\"}); assert r.status_code==200 and r.json['paths']==[[1,2,5]]"
-                subprocess.run([sys.executable, '-c', command], cwd=ROOT, env=environment, check=True)
+            with mock.patch.dict(os.environ, {'SDOW_DATABASE': str(artifact/'metadata.sqlite'), 'SDOW_SEARCHES_DATABASE': str(artifact/'searches.sqlite'), 'SDOW_GRAPH_PATH': str(artifact/'graph.bin')}):
+                from sdow import server
+                with mock.patch.object(server.google.cloud.logging, 'Client') as cloud_client, mock.patch.object(server.google.cloud.logging.handlers, 'setup_logging') as setup_logging:
+                    handler = cloud_client.return_value.get_default_handler.return_value
+                    handler.filters = []
+                    self.assertIs(server.load_app('prod'), server.app)
+                    setup_logging.assert_called_once_with(handler)
+                    self.assertIsInstance(handler.filters[0], server.RemoveRequestMetadata)
+                from werkzeug.exceptions import BadRequest
+                client = server.app.test_client()
+                with mock.patch.object(server.logging, 'error') as error_log:
+                    missing = client.get('/missing')
+                    self.assertEqual(missing.status_code, 404)
+                    wrong_method = client.get('/paths')
+                    self.assertEqual(wrong_method.status_code, 405)
+                    self.assertIn('POST', wrong_method.headers['Allow'])
+                    self.assertEqual(wrong_method.json['error'], 'Method Not Allowed')
+                    with mock.patch.object(server.database, 'fetch_page', side_effect=BadRequest()):
+                        bad_request = client.post('/paths', json={'source': 'A', 'target': 'B'})
+                    self.assertEqual(bad_request.status_code, 400)
+                    error_log.assert_not_called()
+                with mock.patch.object(server.database, 'fetch_page', side_effect=RuntimeError('synthetic failure private-search')), mock.patch.object(server.logging, 'error') as error_log:
+                    failed = server.app.test_client().post('/paths', json={'source': 'private-search', 'target': 'B'})
+                    self.assertEqual(failed.status_code, 500)
+                    self.assertEqual(error_log.call_args.args[0]['event'], 'internal_server_error')
+                    self.assertNotIn('private-search', str(error_log.call_args))
+                with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'private-search', True), (2, 'other-private', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as info_log:
+                    empty = client.post('/paths', json={'source': 'private-search', 'target': 'other-private'})
+                self.assertEqual(empty.status_code, 200)
+                event = next(call.args[0] for call in info_log.call_args_list if call.args[0]['event'] == 'no_path_found')
+                timing = info_log.call_args.args[0]
+                self.assertEqual(timing['event'], 'search_timing')
+                self.assertEqual(timing['outcome'], 'no_path')
+                self.assertGreaterEqual(timing['total_ms'], 0)
+                self.assertNotIn('private-search', str(timing))
+                self.assertTrue(event['source_redirected'])
+                self.assertFalse(event['target_redirected'])
+                self.assertGreaterEqual(event['duration_ms'], 0)
+                self.assertNotIn('private-search', str(event))
+                self.assertNotIn('other-private', str(event))
+                self.assertNotIn('source_id', event)
+                self.assertNotIn('target_id', event)
+                with mock.patch.object(server.logging, 'info') as timing_log:
+                    measured = client.post('/paths', json={'source': 'A', 'target': "O'Brien"})
+                timing = timing_log.call_args.args[0]
+                self.assertEqual(measured.status_code, 200)
+                self.assertEqual(timing['event'], 'search_timing')
+                self.assertEqual(timing['outcome'], 'success')
+                self.assertEqual(timing['path_count'], 1)
+                self.assertEqual(timing['page_count'], 3)
+                for key in ('total_ms', 'title_lookup_ms', 'worker_queue_ms', 'graph_search_ms', 'page_titles_ms'):
+                    self.assertGreaterEqual(timing[key], 0)
+                self.assertNotIn("O'Brien", str(timing))
+                with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), (2, 'B', False)]), mock.patch.object(server.database, 'compute_shortest_paths', return_value=[]), mock.patch.object(server.database, 'insert_result'), mock.patch.object(server.logging, 'info') as timing_log, mock.patch('flask_compress.flask_compress._compress_data', side_effect=RuntimeError('compression failed')), mock.patch.dict(server.app.config, {'COMPRESS_MIN_SIZE': 0}):
+                    failed_response = client.post('/paths', json={'source': 'A', 'target': 'B'}, headers={'Accept-Encoding': 'gzip'})
+                events = [call.args[0] for call in timing_log.call_args_list if call.args[0]['event'] == 'search_timing']
+                self.assertEqual(failed_response.status_code, 500)
+                self.assertEqual(len(events), 1)
+                self.assertEqual(events[0]['status_code'], 500)
+                self.assertEqual(events[0]['outcome'], 'error')
+                with mock.patch.object(server.logging, 'info') as timing_log:
+                    preflight = client.options('/paths', headers={'Origin': 'https://example.com', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'})
+                self.assertEqual(preflight.status_code, 200)
+                timing_log.assert_not_called()
+                with mock.patch.object(server.database, 'fetch_page', side_effect=[(1, 'A', False), ValueError('private-title')]), mock.patch.object(server.logging, 'info') as timing_log:
+                    missing_title = client.post('/paths', json={'source': 'A', 'target': 'private-title'})
+                self.assertEqual(missing_title.status_code, 400)
+                self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
+                self.assertGreaterEqual(timing_log.call_args.args[0]['title_lookup_ms'], 0)
+                self.assertNotIn('private-title', str(timing_log.call_args))
+                with mock.patch.object(server.logging, 'info') as timing_log:
+                    invalid = client.post('/paths', json={'source': 'private-title'})
+                self.assertEqual(invalid.status_code, 400)
+                self.assertEqual(timing_log.call_args.args[0]['outcome'], 'error')
+                self.assertNotIn('private-title', str(timing_log.call_args))
+                with mock.patch('sdow.helpers.requests.get', side_effect=AssertionError('network used')):
+                    response = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
+                    def request(_):
+                        return server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
+                    with ThreadPoolExecutor(max_workers=4) as workers:
+                        responses = list(workers.map(request, range(12)))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json['paths'], [[1, 2, 5]])
+                self.assertEqual(server.app.test_client().post('/paths', json={'source': 'A'}).status_code, 400)
+                self.assertTrue(all(r.status_code == 200 and r.json['paths'] == [[1, 2, 5]] for r in responses))
+                with mock.patch.dict(os.environ, {'SDOW_OFFLINE': '1'}), mock.patch('requests.Session', side_effect=AssertionError('network used')):
+                    offline = server.app.test_client().post('/paths', json={'source': 'A', 'target': "O'Brien"})
+                self.assertEqual(offline.status_code, 200)
+                self.assertEqual(offline.json['paths'], [[1, 2, 5]])
+                self.assertEqual(offline.json['pages']['5']['title'], "O'Brien")
+                self.assertIn('%27', offline.json['pages']['5']['url'])
+                server.database.rust_search.close()
+                server.database.sdow_conn.close()
+                server.database.searches_conn.close()
+            environment = os.environ.copy()
+            for key in ('SDOW_DATABASE', 'SDOW_GRAPH_PATH', 'SDOW_SEARCHES_DATABASE', 'SDOW_VERIFY_GRAPH'):
+                environment.pop(key, None)
+            environment.update(SDOW_DATA_DIR=str(artifact), SDOW_OFFLINE='1')
+            command = "from sdow.server import app; r=app.test_client().post('/paths',json={'source':'A','target':\"O'Brien\"}); assert r.status_code==200 and r.json['paths']==[[1,2,5]]"
+            subprocess.run([sys.executable, '-c', command], cwd=ROOT, env=environment, check=True)
             database.rust_search.close()
             database.sdow_conn.close()
             database.searches_conn.close()
