@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -42,6 +43,11 @@ def digest(path):
     return hashlib.file_digest(source, 'sha1').hexdigest()
 
 
+def verify_existing(path, expected):
+  if digest(path) != expected:
+    raise ValueError('Existing file does not match the manifest: ' + str(path))
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('date', help='dump date in YYYYMMDD format')
@@ -68,11 +74,16 @@ def main():
 
 
 def write_manifest(path, provenance):
+  verified = set()
   try:
     existing = json.loads(path.read_text())
   except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
-    # Older downloaders could leave a truncated manifest. All data files
-    # are checked against the freshly downloaded Wikimedia checksums.
+    # Verify completed files before assigning provenance to this directory.
+    for table, expected in provenance['sha1'].items():
+      completed = path.parent / f'{table}.sql.gz'
+      if completed.exists():
+        verify_existing(completed, expected)
+        verified.add(completed)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=f'.{path.name}.') as directory:
       temporary = Path(directory) / path.name
       with temporary.open('x') as out:
@@ -84,6 +95,7 @@ def write_manifest(path, provenance):
   else:
     if existing != provenance:
       raise ValueError('Existing dump manifest does not match these inputs')
+  return verified
 
 
 def download_all(args):
@@ -101,18 +113,20 @@ def download_all(args):
       raise ValueError('Missing or invalid checksum for ' + remote)
     checksums[name] = expected
   provenance = {'format': 'sdow-dump-v1', 'wiki': args.wiki, 'date': args.date, 'sha1': checksums}
-  write_manifest(args.output / 'dump_manifest.json', provenance)
+  verified = write_manifest(args.output / 'dump_manifest.json', provenance)
   cancelled = threading.Event()
   def download(table):
     remote = f'{args.wiki}-{args.date}-{table}.sql.gz'
     expected = checksums[table]
     dest = args.output / (table + '.sql.gz')
     if dest.exists():
-      if digest(dest) != expected:
-        raise ValueError('Existing file does not match the manifest: ' + str(dest))
+      if dest not in verified:
+        verify_existing(dest, expected)
       print('Verified existing', dest, flush=True)
       return
     partial = args.output / (table + '.sql.gz.part')
+    restart = partial.with_name(f'.{partial.name}.restart')
+    restart.unlink(missing_ok=True)
     print('Downloading', remote, flush=True)
     checksum = hashlib.sha1()
     partial_exists = partial.exists()
@@ -122,41 +136,48 @@ def download_all(args):
         while chunk := existing.read(1024 * 1024): checksum.update(chunk)
     if checksum.hexdigest() != expected:
       url = f'{data_base}/{remote}'
-      mode = 'ab' if partial_exists else 'xb'
-      try:
-        response = open_url(url, offset)
-      except urllib.error.HTTPError as error:
-        if error.code != 416 or not offset:
-          raise
-        size = re.fullmatch(r'bytes \*/(\d+)', (error.headers or {}).get('Content-Range', ''))
-        if not size or offset < int(size[1]):
-          raise
-        error.close()
-        # There is nothing to append and the existing bytes failed the checksum.
-        response = open_url(url)
-        offset = 0
-        mode = 'wb'
-        checksum = hashlib.sha1()
-      with response:
-        if offset and (response.status != 206 or not response.headers.get('Content-Range', '').startswith(f'bytes {offset}-')):
-          raise ValueError('Server did not honor the requested resume position; partial file retained')
-        with partial.open(mode) as out:
-          chunks = 0
-          while True:
-            if cancelled.is_set():
-              raise RuntimeError('Another download failed; partial file retained')
-            if chunks % 64 == 0 and shutil.disk_usage(args.output).free < args.min_free_gib * 1024**3:
-              raise OSError('Low disk space; partial file retained for resumption')
-            chunk = response.read(1024 * 1024)
-            if not chunk:
-              break
-            checksum.update(chunk)
-            out.write(chunk)
-            chunks += 1
-            if chunks % 256 == 0:
-              print(f'{table}: {(offset + chunks * 1024 * 1024) // (1024 * 1024)} MiB transferred', flush=True)
-    if checksum.hexdigest() != expected:
-      raise ValueError('Checksum mismatch for ' + remote + '; partial file retained')
+      with ExitStack() as cleanup:
+        target = partial
+        mode = 'ab' if partial_exists else 'xb'
+        try:
+          response = open_url(url, offset)
+        except urllib.error.HTTPError as error:
+          if error.code != 416 or not offset:
+            raise
+          size = re.fullmatch(r'bytes \*/(\d+)', (error.headers or {}).get('Content-Range', ''))
+          if not size or offset < int(size[1]):
+            raise
+          error.close()
+          # A stale mirror could report a shorter file. Verify the replacement
+          # before discarding any resumable bytes from the original.
+          target = restart
+          cleanup.callback(restart.unlink, missing_ok=True)
+          response = open_url(url)
+          offset = 0
+          mode = 'xb'
+          checksum = hashlib.sha1()
+        with response:
+          if offset and (response.status != 206 or not response.headers.get('Content-Range', '').startswith(f'bytes {offset}-')):
+            raise ValueError('Server did not honor the requested resume position; partial file retained')
+          with target.open(mode) as out:
+            chunks = 0
+            while True:
+              if cancelled.is_set():
+                raise RuntimeError('Another download failed; partial file retained')
+              if chunks % 64 == 0 and shutil.disk_usage(args.output).free < args.min_free_gib * 1024**3:
+                raise OSError('Low disk space; partial file retained for resumption')
+              chunk = response.read(1024 * 1024)
+              if not chunk:
+                break
+              checksum.update(chunk)
+              out.write(chunk)
+              chunks += 1
+              if chunks % 256 == 0:
+                print(f'{table}: {(offset + chunks * 1024 * 1024) // (1024 * 1024)} MiB transferred', flush=True)
+        if checksum.hexdigest() != expected:
+          raise ValueError('Checksum mismatch for ' + remote + '; partial file retained')
+        if target != partial:
+          os.replace(target, partial)
     os.link(partial, dest)
     partial.unlink()
     print('Verified', dest, flush=True)
