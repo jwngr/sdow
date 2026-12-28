@@ -42,7 +42,7 @@ Remove the disposable staging promotion marker before fault injection. Keep the 
 sudo python3 rehearse_release.py --disposable-instance-id "$INSTANCE_ID"
 ```
 
-The harness checks the instance metadata, backup marker, release state and pause condition before injecting failures. It exercises a bad download checksum, a real compiler error in a scratch copy with dependency installation skipped, an incorrect expected path after a real search, a systemd start failure and an interruption immediately before verification. The interruption uses a Python exception. It does not simulate power loss.
+The harness checks the instance metadata, backup marker, release state and pause condition before injecting failures. It exercises a bad download checksum, a scratch release missing its Rust worker, an incorrect expected path after a real search, a systemd start failure and an interruption immediately before verification. The interruption uses a Python exception. It does not simulate power loss.
 
 The first two cases must leave the serving release alone. Every switch failure must return to the original active release with the same release record, intact earlier history rows, unchanged dataset and bootstrap marker, and a working search. If interrupted, inspect `status` and use the documented recovery procedure before retrying.
 

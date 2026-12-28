@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manually deploy a reviewed backend revision over an existing IAP SSH connection."""
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -15,7 +16,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 GCP = ROOT / 'infra/gcp'
 sys.path.insert(0, str(ROOT))
-from infra.gcp import build_bundle
+from google.api_core.exceptions import PreconditionFailed
+
 from scripts import release_record as releases
 
 
@@ -82,19 +84,33 @@ def ssh_command(target, command):
 
 
 def bundle(revision, temp):
-    # Materialize only the allowlisted files from Git, never untracked working files.
-    source = temp / 'source'
-    for path, _ in build_bundle.entries(ROOT):
-        relative = path.relative_to(ROOT)
-        output = source / relative
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_bytes(subprocess.check_output(['git', 'show', f'{revision}:{relative}'], cwd=ROOT))
-    return build_bundle.build(temp / 'app.tar.gz', source)
+    # Only a successful push build for this exact commit on canonical main
+    # can supply the production bundle. PR artifacts are never selected here.
+    github = ['gh', 'run']
+    repo = ['--repo', 'jwngr/sdow']
+    runs = json.loads(subprocess.check_output([
+        *github, 'list', *repo, '--workflow', 'backend-ci.yml', '--branch', 'main',
+        '--event', 'push', '--commit', revision, '--status', 'success',
+        '--limit', '1', '--json', 'databaseId,headSha',
+    ], cwd=ROOT))
+    if not runs or runs[0]['headSha'] != revision:
+        raise ValueError('No successful Backend CI build for this commit on main')
+    subprocess.run([
+        *github, 'download', str(runs[0]['databaseId']), *repo,
+        '--name', 'backend-app-' + revision, '--dir', str(temp),
+    ], cwd=ROOT, check=True)
+    with (temp / 'app.tar.gz').open('rb') as artifact:
+        return hashlib.file_digest(artifact, 'sha256').hexdigest()
 
 
-def upload(target, path, uri):
-    subprocess.run(['gcloud', 'storage', 'cp', '--project=' + target['project'],
-                    '--if-generation-match=0', str(path), uri], check=True)
+def upload(bucket, path, name):
+    blob = bucket.blob(name)
+    try:
+        blob.upload_from_filename(path, if_generation_match=0)
+    except PreconditionFailed:
+        # Reuse a byte-identical object after retrying the same CI release.
+        if blob.download_as_bytes() != path.read_bytes():
+            raise ValueError('Stored release file does not match the CI release') from None
 
 
 CANDIDATE_ACTIONS = ('init-candidate', 'restore')
@@ -192,11 +208,12 @@ def main():
                 with tempfile.TemporaryDirectory() as tmp:
                     temp = Path(tmp)
                     digest = bundle(revision, temp)
-                    uri = f"gs://{target['bucket']}/apps/{digest}/app.tar.gz"
-                    upload(target, temp / 'app.tar.gz', uri)
+                    prefix = f'apps/{digest}'
+                    uri = f"gs://{target['bucket']}/{prefix}/app.tar.gz"
+                    upload(bucket, temp / 'app.tar.gz', prefix + '/app.tar.gz')
                     revision_file = temp / 'revision.json'
                     revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
-                    upload(target, revision_file, uri.replace('app.tar.gz', 'revision.json'))
+                    upload(bucket, revision_file, prefix + '/revision.json')
             print('Artifact', uri + '#' + digest, flush=True)
             new = releases.artifact(target['bucket'], uri, digest)
         result = change(target, args.action, bucket, record, generation, new, serving=serving)

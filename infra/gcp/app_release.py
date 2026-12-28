@@ -64,22 +64,29 @@ def unpack(bundle, directory):
                 raise ValueError('Invalid application archive')
             if re.fullmatch(r'deploy/[a-z_-]+\.(sh|py|conf)|createSearchesTable\.sql', name):
                 continue
-            if not re.fullmatch(r'sdow/[a-z_]+\.py|requirements\.lock|rust_search\.rs', name):
+            if not re.fullmatch(r'sdow/[a-z_]+\.py|requirements\.lock|rust_search\.rs|rust-search', name):
                 raise ValueError('Unexpected application file')
             target = directory / name
             target.parent.mkdir(exist_ok=True)
             with archive.extractfile(member) as source, target.open('xb') as out:
                 shutil.copyfileobj(source, out)
+            if name == 'rust-search':
+                target.chmod(0o755)
 
 
 def build(directory):
     def run(*args):
         subprocess.run(args, cwd=directory, check=True, timeout=300)
 
+    prebuilt = (directory / 'rust-search').is_file()
+    if not prebuilt and not (directory / 'rust_search.rs').is_file():
+        raise ValueError('Application bundle is missing its Rust worker')
     run('python3', '-m', 'venv', 'venv')
     run('venv/bin/pip', '--disable-pip-version-check', 'install', '--no-cache-dir',
         '--require-hashes', '--only-binary=:all:', '-r', 'requirements.lock')
-    run('rustc', '--edition=2021', '-O', 'rust_search.rs', '-o', 'rust-search')
+    if not prebuilt:
+        # Historic bundles are still used for rollback and replacement recovery.
+        run('rustc', '--edition=2021', '-O', 'rust_search.rs', '-o', 'rust-search')
     run('venv/bin/python', '-I', '-c', 'import flask, gunicorn, google.cloud.logging')
     run('python3', '-I', '-m', 'compileall', '-q', 'sdow')
 

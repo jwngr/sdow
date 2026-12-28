@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 import tarfile
 import tempfile
 import unittest
@@ -22,6 +23,7 @@ class PreparationTest(unittest.TestCase):
         self.enterContext(mock.patch.object(app, 'ROOT', self.root))
         self.enterContext(mock.patch.object(app, 'LOCK', self.root / 'lock'))
         self.real_fetch = app.fetch
+        self.real_build = app.build
         self.fetch = self.enterContext(mock.patch.object(app, 'fetch', side_effect=self.copy))
         self.build = self.enterContext(mock.patch.object(app, 'build', side_effect=self.compile))
 
@@ -91,6 +93,28 @@ class PreparationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.prepare(self.uri, self.digest)
         self.assertFalse((self.root / 'releases' / self.digest / 'release.json').exists())
+
+    def test_prebuilt_worker_is_installed_without_a_compiler(self):
+        binary = self.root / 'worker'
+        binary.write_bytes(b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00')
+        self.bundle.unlink()
+        self.digest = build(self.bundle, worker=binary)
+        with mock.patch.object(app, 'build', self.real_build), \
+                mock.patch.object(app.subprocess, 'run') as run:
+            def install(args, *, cwd, **kwargs):
+                if args[:2] == ('venv/bin/pip', '--disable-pip-version-check'):
+                    gunicorn = cwd / 'venv/bin/gunicorn'
+                    gunicorn.parent.mkdir(parents=True)
+                    gunicorn.touch(mode=0o755)
+
+            run.side_effect = install
+            path = app.prepare(self.uri, self.digest)
+        worker = path / 'rust-search'
+        self.assertEqual(worker.read_bytes(), binary.read_bytes())
+        self.assertTrue(os.access(worker, os.X_OK))
+        self.assertFalse((path / 'rust_search.rs').exists())
+        self.assertEqual([call.args[0][0] for call in run.call_args_list],
+                         ['python3', 'venv/bin/pip', 'venv/bin/python', 'python3'])
 
     def test_bad_checksum_never_published(self):
         responses = [io.BytesIO(b'{"access_token":"test"}'), io.BytesIO(b'wrong')]

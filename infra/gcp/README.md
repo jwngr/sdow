@@ -38,7 +38,7 @@ These nginx limits and the four-thread Gunicorn configuration are current on the
 
 ## Prepare artifacts
 
-Build an application bundle from the intended source revision. Compress the matching graph and metadata, then calculate their uncompressed SHA-256 values:
+Build a source bundle from the intended bootstrap revision. The startup script compiles its worker when provisioning a fresh VM. For in-place releases, Backend CI provides a separate bundle with a prebuilt worker. Compress the matching graph and metadata, then calculate their uncompressed SHA-256 values:
 
 ```sh
 python3 infra/gcp/build_bundle.py /path/to/new/app.tar.gz

@@ -43,6 +43,21 @@ class BundleTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 build(path)
 
+    def test_bundle_packages_an_executable_linux_worker_without_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            binary = root / 'worker'
+            binary.write_bytes(b'\x7fELF\x02\x01' + bytes(12) + b'\x3e\x00')
+            path = root / 'app.tar.gz'
+            build(path, worker=binary)
+            with tarfile.open(path) as archive:
+                self.assertNotIn('rust_search.rs', archive.getnames())
+                self.assertEqual(archive.getmember('rust-search').mode, 0o755)
+                self.assertEqual(archive.extractfile('rust-search').read(), binary.read_bytes())
+            binary.write_bytes(b'not a Linux binary')
+            with self.assertRaisesRegex(ValueError, 'Linux x86-64'):
+                build(root / 'invalid.tar.gz', worker=binary)
+
 
 if __name__ == '__main__':
     unittest.main()
