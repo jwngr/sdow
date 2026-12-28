@@ -25,9 +25,21 @@ def synchronized(method):
 def synchronized_history(method):
   @wraps(method)
   def wrapped(self, *args, **kwargs):
-    with self._history_lock:
+    # Search history is best effort. Never make a successful search wait behind
+    # another history write; an unrecorded analytics row is preferable to a
+    # request stalled on SQLite contention.
+    if not self._history_lock.acquire(blocking=False):
+      raise sqlite3.OperationalError('search history writer is busy')
+    try:
       return method(self, *args, **kwargs)
+    finally:
+      self._history_lock.release()
   return wrapped
+
+
+def _connect_searches_database(path):
+  """Open the best-effort history connection without SQLite busy waiting."""
+  return sqlite3.connect(path, check_same_thread=False, timeout=0)
 
 
 class Database(object):
@@ -41,7 +53,9 @@ class Database(object):
       raise IOError('Specified SQLite file "{0}" does not exist.'.format(searches_database))
 
     self.sdow_conn = sqlite3.connect(sdow_database, check_same_thread=False)
-    self.searches_conn = sqlite3.connect(searches_database, check_same_thread=False)
+    # History writes must fail promptly when another process holds a SQLite
+    # lock; the request path logs and drops that best-effort write.
+    self.searches_conn = _connect_searches_database(searches_database)
 
     self.sdow_cursor = self.sdow_conn.cursor()
     self.searches_cursor = self.searches_conn.cursor()
@@ -267,5 +281,11 @@ class Database(object):
         degrees_count=degrees_count,
         paths_count=paths_count,
     )
-    self.searches_conn.execute(query)
-    self.searches_conn.commit()
+    try:
+      self.searches_conn.execute(query)
+      self.searches_conn.commit()
+    except Exception:
+      # A failed commit can leave SQLite's transaction open. Clear it before
+      # this shared connection is used by a later request.
+      self.searches_conn.rollback()
+      raise
