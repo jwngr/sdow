@@ -99,6 +99,22 @@ def validate(directory):
         raise ValueError('Incomplete application release')
 
 
+def finish_retirement(retired, digest):
+    marker = retired / '.retiring'
+    interrupted = retired / 'interrupted'
+    if (retired.is_symlink() or not retired.is_dir()
+            or marker.is_symlink() or not marker.is_file() or marker.read_text() != digest
+            or interrupted.is_symlink()
+            or set(retired.iterdir()) - {marker, interrupted}):
+        raise ValueError('Refusing to remove an unknown retirement directory')
+    if interrupted.exists():
+        shutil.rmtree(interrupted)
+    # Keep the marker throughout recursive cleanup. Detach the marker-only
+    # directory atomically before the temporary directory removes it.
+    with tempfile.TemporaryDirectory(dir=retired.parent) as temp:
+        retired.rename(Path(temp) / 'finished-retirement')
+
+
 def prepare(uri, digest):
     """Caller holds exclusive() through preparation and any subsequent activation."""
     directory = ROOT / 'releases' / checksum(digest)
@@ -115,6 +131,9 @@ def prepare(uri, digest):
                 replacement.write_text(json.dumps(dict(uri=uri, sha256=digest)))
                 replacement.replace(marker)
         return directory
+    retired = directory.with_suffix('.retired')
+    if retired.is_symlink() or retired.exists():
+        finish_retirement(retired, digest)
     if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES + 1024**3:
         raise OSError('Insufficient space for release and reserve')
     directory.parent.mkdir(exist_ok=True)
@@ -131,8 +150,12 @@ def prepare(uri, digest):
         if directory.exists():
             if pending.is_symlink() or not pending.is_file():
                 raise ValueError('Refusing to replace an unknown release directory')
-            interrupted = directory.rename(scratch / 'interrupted')
-            shutil.rmtree(interrupted)
+            retiring = scratch / 'retiring'
+            retiring.mkdir(mode=0o700)
+            (retiring / '.retiring').write_text(digest)
+            retiring.rename(retired)
+            directory.rename(retired / 'interrupted')
+            finish_retirement(retired, digest)
         staged.rename(directory)
         # Virtualenv scripts embed absolute paths, so build in the final directory.
         unpack(bundle, directory)

@@ -71,7 +71,7 @@ The tool selects the recorded bundle, installs it on the candidate, and verifies
 
 ## Reclaim disk space manually
 
-Each prepared release keeps its own virtual environment and Rust binary under `/opt/sdow/releases/`. Nothing prunes them automatically. Check `df -h /opt/sdow` and `sudo du -sh /opt/sdow/releases/*` before a release. Preparation requires at least 3 GiB free to start. After an interrupted preparation, verify release and lock status before retrying. The installer can retry a directory marked as unfinished. Allow extra space for builds and history backups.
+Each prepared release keeps its own virtual environment and Rust binary under `/opt/sdow/releases/`. Nothing prunes them automatically. Check `df -h /opt/sdow` and `sudo du -sh /opt/sdow/releases/*` before a release. Preparation requires at least 3 GiB free to start. After an interrupted preparation, verify release and lock status before retrying. The installer can retry a directory marked as unfinished and resume cleanup of that release before checking free space. Allow extra space for builds and history backups.
 
 1. Run `python3 scripts/deploy_gcp_app.py status --target "$target"`. Stop if an activation is pending, the running and active releases differ, or the result disagrees with the private receipt. Resolve any discrepancy before cleanup.
 2. Keep the active, running and previous releases, any additional rollback candidates, and all unfinished or unfamiliar directories. Select one retired release by its full 64-character digest. Check its `release.json` and confirm the matching artifact is retained off the VM.
