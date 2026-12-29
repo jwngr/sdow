@@ -23,7 +23,7 @@ class DatasetReleaseTest(unittest.TestCase):
         self.override = data.api.OVERRIDE.with_name('sdow-dataset.conf')
         self.new = root / 'datasets' / data.stage.identifier('e'*64, 'f'*64) / 'data'
         self.old = root / 'data'
-        self.running = self.enterContext(mock.patch.object(data, 'running', side_effect=self.live))
+        self.running = self.enterContext(mock.patch.object(data.api, 'running_dataset', side_effect=self.live))
         self.enterContext(mock.patch.object(command, 'inspect', return_value=dict(active='bootstrap')))
         self.ip = self.enterContext(mock.patch.object(command, 'serving_ip'))
         self.backup = self.enterContext(mock.patch.object(command, 'check_backup'))
@@ -45,12 +45,12 @@ class DatasetReleaseTest(unittest.TestCase):
         self.ip.assert_called_once_with('192.0.2.1')
         self.backup.assert_called_once()
         self.preflight.assert_called_once_with(data.app.ROOT, self.new, self.request['probe'])
-        self.restart.assert_called_once_with('bootstrap', self.request['probe'])
+        self.restart.assert_called_once_with('bootstrap', self.request['probe'], self.new)
         self.assertFalse(data.api.STATE.exists())
         rollback = dict(self.request, action='dataset-rollback', expected_selection=data.state(self.target))
         self.assertEqual(command.run(rollback)['running'], str(self.old))
         self.assertFalse(self.override.exists())
-        self.restart.assert_called_with('bootstrap', self.probe)
+        self.restart.assert_called_with('bootstrap', self.probe, self.old)
         self.assertEqual(command.run(dict(rollback, expected_selection=data.state(self.target))), result)
         self.assertEqual(self.prepare.call_count, 1)
 
@@ -90,7 +90,7 @@ class DatasetReleaseTest(unittest.TestCase):
         self.restart.side_effect = [RuntimeError('failed'), None]
         with self.assertRaisesRegex(RuntimeError, 'restored'):
             command.run(self.request)
-        self.restart.assert_called_with('bootstrap', self.probe)
+        self.restart.assert_called_with('bootstrap', self.probe, self.old)
         self.assertFalse(self.override.exists())
         self.assertEqual(data.state(self.target), self.original)
 

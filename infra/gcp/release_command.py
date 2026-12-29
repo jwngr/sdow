@@ -15,11 +15,12 @@ import zipfile
 from pathlib import Path
 
 if __package__:
-    from . import activate_release as api, app_release as app, dataset_release as dataset
+    from . import activate_release as api, app_release as app, dataset_release as dataset, dataset_stage as stage
 else:
     import activate_release as api
     import app_release as app
     import dataset_release as dataset
+    import dataset_stage as stage
 
 
 def metadata(key):
@@ -128,19 +129,11 @@ def running_release():
 def verify_cutover(current, paused, active):
     # Never start a paused service or insert a probe into transferred history.
     api.check_configuration(current)
-    properties = subprocess.check_output(
-        ['systemctl', 'show', api.SERVICE, '-p', 'WorkingDirectory', '-p', 'NeedDaemonReload',
-         '-p', 'ActiveState', '-p', 'Environment', '-p', 'EnvironmentFiles',
-         '-p', 'PassEnvironment', '-p', 'UnsetEnvironment'], text=True, timeout=10)
-    unit = dict(line.split('=', 1) for line in properties.splitlines())
+    unit = api.loaded_unit()
     if (unit['NeedDaemonReload'] != 'no'
             or unit['WorkingDirectory'] != str(api.directory(current['active']))):
         raise RuntimeError('Loaded service does not match the selected release')
-    # A later drop-in can override the recorded dataset even while the VM is paused.
-    env = dict(item.split('=', 1) for item in shlex.split(unit['Environment']))
-    indirect = any('SDOW_' in unit.get(key, '') for key in ('PassEnvironment', 'UnsetEnvironment'))
-    if indirect or unit.get('EnvironmentFiles') or dataset.selected_directory(env) != str(dataset.directory(active)):
-        raise RuntimeError('Loaded service does not match the selected dataset')
+    api.check_loaded_dataset(unit, stage.directory(active))
     if paused:
         if unit['ActiveState'] != 'inactive' or not (api.CONTROL / 'cutover-paused').exists():
             raise RuntimeError('Expected paused service')
@@ -171,8 +164,10 @@ def run(request):
     if action == 'check-cutover':
         active = data['active']
         verify_cutover(current, request['paused'], active)
-        if not request['paused'] and dataset.running() != str(dataset.directory(active)):
+        if not request['paused'] and api.running_dataset() != str(stage.directory(active)):
             raise RuntimeError('Unexpected running dataset')
+        if request['destination']:
+            dataset.verify_files(active)
         return dict(sha256=digest(current, target), dataset={k: active[k] for k in ('id', 'graph', 'metadata')})
     if action == 'recover':
         api.recover()

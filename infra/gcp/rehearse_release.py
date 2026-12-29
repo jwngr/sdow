@@ -88,13 +88,13 @@ def fault(current, failure):
             return text + 'ExecStart=\nExecStart=/usr/bin/false\nRestart=no\n'
         return text
 
-    def verify(release, probe):
+    def verify(release, probe, data_dir=None):
         if release == candidate:
             if failure == 'interrupt':
                 raise KeyboardInterrupt
             if failure == 'search':
                 probe = dict(probe, path=[-1, -2])
-        original_verify(release, probe)
+        original_verify(release, probe, data_dir)
 
     start = time.monotonic()
     with mock.patch.object(api, 'override', config), mock.patch.object(api, 'verify', verify):

@@ -68,12 +68,12 @@ def verify_pause(target):
         raise ValueError('Could not verify the persistent history pause') from None
 
 
-def verify_release(target, vm, digest, paused):
+def verify_release(target, vm, digest, paused, *, destination):
     if target['id'] != vm['id']:
         raise ValueError('Unexpected VM identity')
     if paused:
         verify_pause(target)
-    release = deploy.remote(target, 'check-cutover', paused=paused)
+    release = deploy.remote(target, 'check-cutover', paused=paused, destination=destination)
     if release['sha256'] != digest:
         raise ValueError('Release mismatch on ' + target['instance'] + '. Refusing cutover.')
     return release['dataset']
@@ -184,13 +184,13 @@ def guarded_switch(args):
 
         def verify(source, candidate):
             digest = record['active']['sha256']
-            after = verify_release(new, candidate, digest, args.writes_paused)
+            after = verify_release(new, candidate, digest, args.writes_paused, destination=True)
             # A retained rollback VM may select a newer pair than its immutable bootstrap.
             expected = args.allow_dataset_change
             if expected and [after['graph'], after['metadata']] != expected:
                 raise ValueError('Candidate differs from the explicitly requested dataset.')
             if source['status'] == 'RUNNING':
-                before = verify_release(old, source, digest, args.writes_paused)
+                before = verify_release(old, source, digest, args.writes_paused, destination=False)
                 if not expected and any(before[k] != after[k] for k in ('graph', 'metadata')):
                     raise ValueError('Selected datasets differ. Prepare the candidate with the active dataset.')
 

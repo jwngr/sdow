@@ -14,6 +14,8 @@ A, B = 'a' * 64, 'b' * 64
 class VerificationTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(mock.patch.object(api, 'loaded_unit', return_value={'Environment': 'SDOW_DATA_DIR=/opt/sdow/data'}))
+        self.running = self.enterContext(mock.patch.object(api, 'running_dataset', return_value='/opt/sdow/data'))
         self.supported = True
         self.probe = dict(source='A', target='B', path=[1, 2])
         self.enterContext(mock.patch.object(api, 'directory', return_value=self.root))
@@ -39,6 +41,13 @@ class VerificationTest(unittest.TestCase):
         api.verify(A, self.probe)
         request = self.urlopen.call_args.args[0]
         self.assertEqual(request.headers[api.HISTORY_PROBE_HEADER.capitalize()], '1')
+
+    def test_same_search_cannot_mask_an_unexpected_running_dataset(self):
+        self.responses('written')
+        self.running.return_value = '/opt/sdow/data'
+        with self.assertRaisesRegex(RuntimeError, 'Unexpected running dataset'):
+            api.verify(A, self.probe, self.root / 'managed')
+        self.assertEqual(self.urlopen.call_count, 1)
 
     def insert_row_during_probe(self, acknowledgment):
         self.responses(acknowledgment)
@@ -78,6 +87,7 @@ class ActivationTest(unittest.TestCase):
         api.UNIT.write_text('ExecStart=/opt/sdow/venv/bin/gunicorn server --threads 2\n')
         self.enterContext(mock.patch.object(api.app, 'installed', side_effect=lambda name: root / name))
         self.enterContext(mock.patch.object(api.subprocess, 'run'))
+        self.unit = self.enterContext(mock.patch.object(api, 'loaded_unit', return_value={'Environment': 'SDOW_DATA_DIR=/opt/sdow/data'}))
         self.verify = self.enterContext(mock.patch.object(api, 'verify'))
 
     def test_switch_and_restore_bootstrap(self):
@@ -89,6 +99,17 @@ class ActivationTest(unittest.TestCase):
         self.assertEqual(api.state()['active'], A)
         api.activate(api.BOOTSTRAP, {})
         self.assertFalse(api.OVERRIDE.exists())
+
+    def test_conflicting_dataset_drop_in_blocks_restart(self):
+        self.unit.return_value = {'Environment': 'SDOW_DATA_DIR=/wrong'}
+        with self.assertRaisesRegex(RuntimeError, 'Rollback unverified'):
+            api.activate(A, {}, rollback=True)
+        self.assertIn('pending', api.state())
+        self.assertTrue(all(call.args[0] == ['systemctl', 'daemon-reload']
+                            for call in api.subprocess.run.call_args_list))
+        self.unit.return_value = {'Environment': 'SDOW_DATA_DIR=/opt/sdow/data'}
+        api.recover()
+        self.assertNotIn('pending', api.state())
 
     def test_failed_search_restores_old_service(self):
         api.activate(A, {})
@@ -134,4 +155,4 @@ class ActivationTest(unittest.TestCase):
         api.app.installed.side_effect = FileNotFoundError
         self.verify.reset_mock()
         api.activate(api.BOOTSTRAP, {'invalid': True}, rollback=True)
-        self.verify.assert_called_once_with(api.BOOTSTRAP, {})
+        self.verify.assert_called_once_with(api.BOOTSTRAP, {}, api.app.ROOT / 'data')

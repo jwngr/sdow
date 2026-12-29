@@ -154,7 +154,7 @@ class SwitchTest(unittest.TestCase):
                     sha256='a'*64, dataset=dict(id='bootstrap', graph='b'*64, metadata='c'*64))) as remote:
             self.assertEqual(self.cli(), 0)
         self.assertEqual([call.args[0]['id'] for call in verify.call_args_list], ['2', '1'])
-        self.assertEqual(remote.call_count, 2)
+        self.assertEqual([call.kwargs['destination'] for call in remote.call_args_list], [True, False])
         self.assertEqual(self.cloud.old['status'], 'TERMINATED')
 
     def test_stale_dataset_blocks_cutover_before_stopping_vm(self):

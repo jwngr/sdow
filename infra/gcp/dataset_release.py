@@ -1,7 +1,5 @@
 """Switch a complete dataset under the shared VM and deployment locks."""
 import json
-import subprocess
-from pathlib import Path
 
 if __package__:
     from . import activate_release as api, app_release as app, dataset_stage as stage
@@ -19,41 +17,14 @@ def state(target):
                             metadata=target['digests']['metadata'], probe=target['probe']), previous=None)
 
 
-def directory(item):
-    if item['id'] == api.BOOTSTRAP:
-        return app.ROOT / 'data'
-    if item['id'] != stage.identifier(item['graph'], item['metadata']):
-        raise ValueError('Unexpected dataset ID')
-    return app.ROOT / 'datasets' / item['id'] / 'data'
-
-
 def override(item):
     if item['id'] == api.BOOTSTRAP:
         return None
-    return f"[Service]\nEnvironment=SDOW_DATA_DIR={directory(item)}\n"
-
-
-def selected_directory(env):
-    # The server accepts per-file overrides, but a release must select one pair.
-    if 'SDOW_DATABASE' in env or 'SDOW_GRAPH_PATH' in env:
-        return None
-    return env.get('SDOW_DATA_DIR')
-
-
-def running():
-    pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', api.SERVICE],
-                                  text=True, timeout=10).strip()
-    if pid == '0':
-        return None
-    try:
-        env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-    return selected_directory(dict(s.decode().split('=', 1) for s in env if s.startswith(b'SDOW_') and b'=' in s))
+    return f"[Service]\nEnvironment=SDOW_DATA_DIR={stage.directory(item)}\n"
 
 
 def status(data):
-    return dict(data, running=running())
+    return dict(data, running=api.running_dataset())
 
 
 def check_configuration(data):
@@ -62,6 +33,10 @@ def check_configuration(data):
     path = api.OVERRIDE.with_name('sdow-dataset.conf')
     if (path.read_text() if path.exists() else None) != override(data['active']):
         raise RuntimeError('Dataset override differs from recorded installation')
+
+
+def verify_files(item):
+    stage.verify(stage.directory(item), item['graph'], item['metadata'], bootstrap=item['id'] == api.BOOTSTRAP)
 
 
 def switch(item, release):
@@ -73,9 +48,7 @@ def switch(item, release):
     elif path.exists():
         path.unlink()
         api.sync_parent(path)
-    api.restart(release, item['probe'])
-    if running() != str(directory(item)):
-        raise RuntimeError('Unexpected running dataset')
+    api.restart(release, item['probe'], stage.directory(item))
 
 
 def change(request, data, release):
@@ -94,8 +67,6 @@ def change(request, data, release):
 
     check_configuration(data)
     if action == 'dataset-deploy':
-        if running() != str(directory(current)):
-            raise RuntimeError('Unexpected running dataset')
         api.verify(release, current['probe'])
         graph, metadata = request['graph'], request['metadata']
         new = dict(id=stage.identifier(graph, metadata), prefix=request['prefix'],
@@ -107,11 +78,11 @@ def change(request, data, release):
         new = data['previous']
         if not new:
             raise ValueError('No previous dataset')
-        stage.verify(directory(new), new['graph'], new['metadata'], bootstrap=new['id'] == api.BOOTSTRAP)
+        verify_files(new)
     else:
         raise ValueError('Unknown dataset action')
 
-    stage.preflight(api.directory(release), directory(new), new['probe'])
+    stage.preflight(api.directory(release), stage.directory(new), new['probe'])
     api.check_pause()
     api.atomic(record, json.dumps(dict(data, pending=new)))
     try:

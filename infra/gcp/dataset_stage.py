@@ -20,6 +20,14 @@ def identifier(graph, metadata):
     return hashlib.sha256((app.checksum(graph) + app.checksum(metadata)).encode()).hexdigest()
 
 
+def directory(item):
+    if item['id'] == 'bootstrap':
+        return app.ROOT / 'data'
+    if item['id'] != identifier(item['graph'], item['metadata']):
+        raise ValueError('Unexpected dataset ID')
+    return app.ROOT / 'datasets' / item['id'] / 'data'
+
+
 def verify(directory, graph, metadata, *, bootstrap=False):
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError('Invalid dataset directory')
