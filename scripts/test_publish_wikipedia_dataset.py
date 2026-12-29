@@ -32,6 +32,11 @@ class PublishDatasetTest(unittest.TestCase):
                 INSERT INTO packed_dataset_info VALUES ('enwiki');''')
             db.execute('INSERT INTO packed_graph_info VALUES (1, 0, ?)', (digest,))
 
+    def test_compact_metadata_is_accepted(self):
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.executescript("DROP TABLE pages; DROP TABLE redirects; CREATE TABLE pages(id INTEGER, title TEXT, target_id INTEGER);")
+        self.assertEqual(publisher.validate(self.root)[0], '20261201')
+
     def test_manifest_must_match_graph_format(self):
         path = self.root / 'manifest.json'
         manifest = json.loads(path.read_bytes())

@@ -63,6 +63,9 @@ def validate(dataset):
         with contextlib.closing(sqlite3.connect(metadata.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")}
             expected = TABLES.copy()
+            if 'redirects' not in tables:
+                expected = {**expected, 'pages': ['id', 'title', 'target_id']}
+                del expected['redirects']
             if 'unicode_title_keys' in tables:
                 expected['unicode_title_keys'] = ['title_key', 'page_id']
             if tables != set(expected):

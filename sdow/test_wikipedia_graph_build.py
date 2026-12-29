@@ -269,6 +269,8 @@ class PipelineTest(unittest.TestCase):
             from sdow.database import Database
             database = Database(str(output / 'metadata.sqlite'), str(output / 'searches.sqlite'), str(output / 'graph.bin'))
             try:
+                self.assertEqual(database.sdow_conn.execute('SELECT target_id FROM pages WHERE title = ?', ('External',)).fetchone(), (-1,))
+                self.assertEqual(database.sdow_conn.execute('SELECT target_id FROM pages WHERE title = ?', ('Local',)).fetchone(), (5,))
                 self.assertEqual(database.fetch_page('Local'), (5, 'Good', True))
                 for title in ('External', 'Via external', 'Deep external', 'External missing', 'Chain 116'):
                     with self.subTest(title=title), self.assertRaises(ValueError):

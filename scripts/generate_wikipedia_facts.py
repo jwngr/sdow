@@ -24,21 +24,23 @@ def generate(dataset):
                 digest = hashlib.file_digest(source, 'sha256').hexdigest()
             if info != [(graph.nodes, graph.edges, digest)]:
                 raise ValueError('Graph and metadata do not match')
-            total = db.execute('SELECT COUNT(*) FROM pages WHERE is_redirect = 0').fetchone()[0]
+            compact = 'target_id' in {row[1] for row in db.execute('PRAGMA table_info(pages)')}
+            article = 'target_id IS NULL' if compact else 'is_redirect = 0'
+            total = db.execute(f'SELECT COUNT(*) FROM pages WHERE {article}').fetchone()[0]
             if not total:
                 raise ValueError('Dataset has no articles')
-            redirects = db.execute('SELECT COUNT(*) FROM redirects').fetchone()[0]
-            first, last = db.execute('SELECT MIN(title), MAX(title) FROM pages WHERE is_redirect = 0').fetchone()
-            title_counts = db.execute('''SELECT
+            redirects = db.execute('SELECT COUNT(*) FROM pages WHERE target_id >= 0' if compact else 'SELECT COUNT(*) FROM redirects').fetchone()[0]
+            first, last = db.execute(f'SELECT MIN(title), MAX(title) FROM pages WHERE {article}').fetchone()
+            title_counts = db.execute(f'''SELECT
                 SUM(LENGTH(title)=1), SUM(INSTR(title, '!')>0), SUM(INSTR(title, '?')>0),
                 SUM(INSTR(title, '_')>0), SUM(INSTR(title, char(34))>0 OR INSTR(title, char(39))>0),
                 SUM(SUBSTR(title, 1, 1)='!'), SUM(SUBSTR(title, 1, 1)='?')
-                FROM pages WHERE is_redirect=0''').fetchone()
-            longest = db.execute('SELECT title FROM pages WHERE is_redirect=0 ORDER BY LENGTH(title) DESC, title LIMIT 1').fetchone()[0]
-            longest_unspaced = db.execute("SELECT title FROM pages WHERE is_redirect=0 AND INSTR(title, '_')=0 ORDER BY LENGTH(title) DESC, title LIMIT 3").fetchall()
+                FROM pages WHERE {article}''').fetchone()
+            longest = db.execute(f'SELECT title FROM pages WHERE {article} ORDER BY LENGTH(title) DESC, title LIMIT 1').fetchone()[0]
+            longest_unspaced = db.execute(f"SELECT title FROM pages WHERE {article} AND INSTR(title, '_')=0 ORDER BY LENGTH(title) DESC, title LIMIT 3").fetchall()
             outgoing, incoming = [], []
             no_outgoing = no_incoming = isolated = 0
-            for (page_id,) in db.execute('SELECT id FROM pages WHERE is_redirect=0'):
+            for (page_id,) in db.execute(f'SELECT id FROM pages WHERE {article}'):
                 out_count = graph.fetch_outgoing_links_count((page_id,))
                 in_count = graph.fetch_incoming_links_count((page_id,))
                 no_outgoing += out_count == 0

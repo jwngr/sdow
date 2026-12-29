@@ -8,10 +8,13 @@ The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/
 
 A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. The graph contains forward and reverse adjacency arrays indexed by Wikipedia page ID. The metadata database contains:
 
-- `pages`: `id`, sanitized `title`, and `is_redirect` (0 or 1).
-- `redirects`: `source_id` and resolved local `target_id`; excluded interwiki redirects have no resolved entry.
+- `pages` stores the page ID, sanitized title and `target_id`. Articles use `NULL`, resolved redirects store the destination page ID, and unresolved redirects use `-1`.
+- `pages_title_hash_index` stores a signed CRC32 of each UTF-8 title with ASCII letters lowercased. Lookups recheck candidates using SQLite `NOCASE` to handle collisions.
+- `unicode_title_keys` indexes non-ASCII titles for Unicode case folding.
 - `packed_dataset_info`: the Wikimedia wiki identifier.
 - `packed_graph_info`: the graph's ID range (`nodes`), edge count (`edges`), and SHA-256 (`sha256`).
+
+Deploy the updated backend before switching datasets. It registers the deterministic SQLite function `title_hash` and can still read older metadata with `is_redirect`, a separate `redirects` table and a `NOCASE` index. Keep the original metadata with its graph for rollback. Register `title_hash` before rebuilding the index or running an integrity check manually.
 
 The manifest records the dump date and input checksums as well as graph information. The graph and metadata must come from the same build. To deploy updated data and preserve search history, follow [deploying a replacement server](deploying-a-new-server.md).
 
