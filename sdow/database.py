@@ -137,27 +137,21 @@ class Database(object):
     def readable(title):
       return title.strip().replace('_', ' ')
 
-    if self._has_unicode_title_keys:
-      title_match = '''id IN (
-          SELECT id FROM pages WHERE title COLLATE NOCASE IN (?, ?)
-          UNION
-          SELECT page_id FROM unicode_title_keys WHERE title_key = ?
-      )'''
+    # Exclude unresolved redirects and preserve matches from the original
+    # index before looking for additional Unicode case variants.
+    query = '''SELECT * FROM pages WHERE {} AND
+               (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id))
+               ORDER BY id;'''
+    results = self.sdow_cursor.execute(
+        query.format('title = ? COLLATE NOCASE'), (sanitized_page_title,)
+    ).fetchall()
+    if not results and self._has_unicode_title_keys:
       folded_title = sanitized_page_title.casefold()
-      # Builder and server Python versions may use different Unicode tables.
-      query_bindings = (sanitized_page_title, folded_title, folded_title)
-    else:
-      title_match = 'title = ? COLLATE NOCASE'
-      query_bindings = (sanitized_page_title,)
-
-    # Exclude unresolved redirects and prefer the original NOCASE matches
-    # when a Unicode fold introduces additional matches.
-    query = f'''SELECT * FROM pages WHERE {title_match} AND
-                (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id))
-                ORDER BY title = ? COLLATE NOCASE DESC, id;'''
-    self.sdow_cursor.execute(query, (*query_bindings, sanitized_page_title))
-
-    results = self.sdow_cursor.fetchall()
+      results = self.sdow_cursor.execute(query.format('''id IN (
+          SELECT id FROM pages WHERE title = ? COLLATE NOCASE
+          UNION ALL
+          SELECT page_id FROM unicode_title_keys WHERE title_key = ?
+      )'''), (folded_title, folded_title)).fetchall()
 
     if not results:
       raise ValueError(

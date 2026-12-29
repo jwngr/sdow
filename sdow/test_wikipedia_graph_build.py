@@ -213,7 +213,7 @@ class PipelineTest(unittest.TestCase):
                 stage.executescript('''
                     CREATE TABLE pages (id INTEGER PRIMARY KEY, title BLOB, is_redirect INTEGER);
                     CREATE TABLE redirects (src INTEGER PRIMARY KEY, dst INTEGER);
-                    INSERT INTO redirects VALUES (5, 1);
+                    INSERT INTO redirects VALUES (5, 1), (8, 1);
                 ''')
                 stage.executemany('INSERT INTO pages VALUES (?, ?, ?)', [
                     (1, 'École'.encode(), 0),
@@ -223,6 +223,8 @@ class PipelineTest(unittest.TestCase):
                     (5, 'Établissement_scolaire'.encode(), 1),
                     (6, 'Öffentlich'.encode(), 1),
                     (7, 'Fußweg'.encode(), 0),
+                    (8, 'Maße'.encode(), 1),
+                    (9, b'Masse', 0),
                 ])
             (work / 'edges.tsv').write_text('1\t2\n')
             pack(work)
@@ -233,7 +235,7 @@ class PipelineTest(unittest.TestCase):
             metadata_path = work / 'metadata.sqlite'
             with sqlite3.connect(metadata_path) as metadata:
                 metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER, edges INTEGER)')
-                metadata.execute('INSERT INTO packed_graph_info VALUES (8, 1)')
+                metadata.execute('INSERT INTO packed_graph_info VALUES (10, 1)')
                 plan = metadata.execute(
                     'EXPLAIN QUERY PLAN SELECT page_id FROM unicode_title_keys WHERE title_key = ?',
                     ('école',),
@@ -252,6 +254,7 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(database.fetch_page('ÉCOLE'), (1, 'École', False))
             self.assertEqual(database.fetch_page('STRASSE'), (4, 'Strasse', False))
             self.assertEqual(database.fetch_page('Straße'), (3, 'Straße', False))
+            self.assertEqual(database.fetch_page('Maße'), (1, 'École', True))
             self.assertEqual(database.fetch_page('FUSSWEG'), (7, 'Fußweg', False))
             self.assertEqual(database.fetch_page('établissement scolaire'), (1, 'École', True))
             with self.assertRaises(ValueError):
