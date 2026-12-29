@@ -2,6 +2,8 @@
 
 The packed backend keeps the graph in memory-mapped files and uses a supervised Rust worker to find all shortest paths. Each dataset consists of an immutable `graph.bin` and matching `metadata.sqlite`; publish a new directory rather than editing a live graph. Search history remains in a separate SQLite database.
 
+New builds store adjacency offsets as 32-bit integers, saving 8 bytes per possible page ID across the forward and reverse graphs compared with the previous 64-bit format. Readers accept both formats, so existing datasets remain usable. Older application versions cannot read newly built graphs; update the application before deploying a new dataset, and retain an older dataset if rolling back.
+
 ## Build a dataset
 
 Install the repository's Python dependencies, Python 3.11 or newer, and `rustc`. From the repository root, select an available [English Wikipedia dump date](https://dumps.wikimedia.org/enwiki/) and run:

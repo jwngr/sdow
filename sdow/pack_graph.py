@@ -39,7 +39,7 @@ def pack(work):
       env = dict(os.environ, LC_ALL='C')
       start = out.tell()
       out.flush()
-      out.seek(start + 8 * (nodes + 1))
+      out.seek(start + 4 * (nodes + 1))
       sorter = subprocess.Popen(['sort', '-S', '64M', '-T', str(work), '-t', '\t', *keys, str(edges_file)], stdout=subprocess.PIPE, env=env, bufsize=1024 * 1024)
       try:
         with packed.open('r+b', buffering=1024 * 1024) as offsets:
@@ -51,12 +51,12 @@ def pack(work):
             if node < 0 or neighbor < 0 or node >= nodes or neighbor >= nodes:
               raise ValueError('Edge has an unknown page ID')
             while current <= node:
-              offsets.write(struct.pack('<Q', emitted))
+              offsets.write(struct.pack('<I', emitted))
               current += 1
             out.write(struct.pack('<I', neighbor))
             emitted += 1
           while current <= nodes:
-            offsets.write(struct.pack('<Q', emitted))
+            offsets.write(struct.pack('<I', emitted))
             current += 1
           if emitted != count:
             raise ValueError('Edge count changed')
@@ -99,7 +99,7 @@ def pack_binary(work):
     for direction in (0, 1):
       start = out.tell()
       out.flush()
-      out.seek(start + 8 * (nodes + 1))
+      out.seek(start + 4 * (nodes + 1))
       source = edges.open('rb', buffering=1024 * 1024)
       sorter = None
       if direction:
@@ -116,7 +116,7 @@ def pack_binary(work):
           neighbors = bytearray()
           def fill_offsets(end):
             nonlocal current
-            block = struct.pack('<Q', emitted)
+            block = struct.pack('<I', emitted)
             while current <= end:
               take = min(end - current + 1, 65536)
               offsets.write(block * take)
