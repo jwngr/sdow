@@ -2,7 +2,8 @@
 
 The packed backend keeps the graph in memory-mapped files and uses a supervised Rust worker to find all shortest paths. Each dataset consists of an immutable `graph.bin` and matching `metadata.sqlite`; publish a new directory rather than editing a live graph. Search history remains in a separate SQLite database.
 
-New builds use `sdow-packed-v3`. Deploy the Python reader and Rust worker together before switching to v3 data. Both readers also accept v2 graphs and both v1 offset widths. Keep the previous dataset and its matching metadata for rollback to an older application.
+New builds use `sdow-packed-v3`. Deploy the Python reader and Rust worker together before switching to v3 data. Both readers also accept v2 graphs and both v1 offset widths.
+For production, use the [replacement server procedure](deploying-a-new-server.md). Keep the previous VM and its matching dataset for rollback. An application rollback alone leaves the graph and metadata in place, so use it only if the previous release supports both formats on the serving VM.
 
 ### Packed graph layout
 
