@@ -1,7 +1,7 @@
 import React, {lazy, Suspense, useEffect, useRef} from 'react';
-import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom';
 
 import {GOOGLE_ANALYTICS_MEASUREMENT_ID} from '../analytics';
+import {Redirect, useLocation} from '../navigation';
 import {Home} from './Home';
 
 const AsyncBlog = lazy(() => import('./blog/Blog').then((module) => ({default: module.Blog})));
@@ -15,8 +15,7 @@ declare global {
   }
 }
 
-const AnalyticsPageViews: React.FC = () => {
-  const {pathname} = useLocation();
+function usePageViews(pathname: string) {
   const previousPathname = useRef(pathname);
 
   useEffect(() => {
@@ -34,34 +33,27 @@ const AnalyticsPageViews: React.FC = () => {
     });
     window.gtag?.('event', 'page_view', {page_location: pageLocation, page_referrer: pageReferrer});
   }, [pathname]);
-
-  return null;
-};
+}
 
 export const App: React.FC = () => {
+  const location = useLocation();
+  usePageViews(location.pathname);
+
+  let path = location.pathname.replace(/\/+$/, '') || '/';
+  try {
+    path = decodeURI(path);
+  } catch {
+    // Match malformed URLs literally so they still take the normal fallback.
+  }
+  if (path === '/') return <Home location={location} />;
+
+  const blog = /^\/blog(?:\/([^/]+))?$/i.exec(path);
+  if (!blog) return <Redirect to="/" />;
+
+  const postId = blog[1];
   return (
-    <BrowserRouter>
-      <AnalyticsPageViews />
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route
-          path="/blog"
-          element={
-            <Suspense fallback={null}>
-              <AsyncBlog />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/blog/:postId"
-          element={
-            <Suspense fallback={null}>
-              <AsyncBlogPost />
-            </Suspense>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
+    <Suspense fallback={null}>
+      {postId ? <AsyncBlogPost postId={postId} /> : <AsyncBlog />}
+    </Suspense>
   );
 };

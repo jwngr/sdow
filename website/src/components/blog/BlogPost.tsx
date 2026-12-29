@@ -1,7 +1,8 @@
 import {lazy, Suspense} from 'react';
-import {Navigate, Params, useParams} from 'react-router-dom';
 
+import {Redirect} from '../../navigation';
 import {Logo} from '../common/Logo';
+import {SEARCH_RESULTS_ANALYSIS_POST} from './posts/data';
 
 const AsyncSearchResultsAnalysisPost = lazy(() =>
   import('./posts/searchResultsAnalysis/SearchResultsAnalysisPost').then((module) => ({
@@ -9,34 +10,15 @@ const AsyncSearchResultsAnalysisPost = lazy(() =>
   }))
 );
 
-interface BlogPostRouteParams extends Params {
-  readonly postId: string;
-}
-
-export const BlogPost: React.FC = () => {
-  const params = useParams<BlogPostRouteParams>();
-  const {postId} = params;
-
-  let blogPostContent: React.ReactNode;
-  switch (postId) {
-    case 'search-results-analysis':
-      blogPostContent = (
-        <Suspense fallback={null}>
-          <AsyncSearchResultsAnalysisPost />
-        </Suspense>
-      );
-      break;
-    default:
-      // Since the post ID comes from an arbitrary URL, it may not match a valid blog post ID. If
-      // this happens, redirect to the home page, replacing the current history stack.
-      // TODO: Make `postId` an typesafe enum of all blog post IDs.
-      return <Navigate to="/blog" replace />;
-  }
+export const BlogPost: React.FC<{postId: string}> = ({postId}) => {
+  if (postId !== SEARCH_RESULTS_ANALYSIS_POST.id) return <Redirect to="/blog" />;
 
   return (
     <>
       <Logo />
-      {blogPostContent}
+      <Suspense fallback={null}>
+        <AsyncSearchResultsAnalysisPost />
+      </Suspense>
     </>
   );
 };

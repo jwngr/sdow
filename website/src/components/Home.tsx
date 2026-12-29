@@ -1,7 +1,7 @@
-import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate} from 'react-router-dom';
+import React, {FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {fetchShortestPaths} from '../api';
+import {submitSearch, type AppLocation} from '../navigation';
 import {getRandomPageTitle} from '../utils';
 import {Button} from './common/Button';
 import {Logo} from './common/Logo';
@@ -36,15 +36,11 @@ const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
   );
 };
 
-export const Home: React.FC = () => {
-  const navigate = useNavigate();
-  const location = useLocation();
-
+export const Home: React.FC<{location: AppLocation}> = ({location}) => {
   const aboutDialog = useRef<HTMLDialogElement>(null);
 
-  const searchParamsFromUrl = new URLSearchParams(location.search);
-  const [sourcePageTitle, setSourcePageTitle] = useState(searchParamsFromUrl.get('source') || '');
-  const [targetPageTitle, setTargetPageTitle] = useState(searchParamsFromUrl.get('target') || '');
+  const [sourcePageTitle, setSourcePageTitle] = useState(location.source);
+  const [targetPageTitle, setTargetPageTitle] = useState(location.target);
 
   const [sourcePagePlaceholderText, setSourcePagePlaceholderText] = useState(getRandomPageTitle());
   const [targetPagePlaceholderText, setTargetPagePlaceholderText] = useState(getRandomPageTitle());
@@ -102,27 +98,13 @@ export const Home: React.FC = () => {
     }
   }, []);
 
-  const submitSearch = useCallback(
-    (sourceValue: string, targetValue: string) => {
-      const source = sourceValue.trim() || sourcePagePlaceholderText;
-      const target = targetValue.trim() || targetPagePlaceholderText;
-      requestIdRef.current += 1;
-      abortControllerRef.current?.abort();
-      const searchParams = new URLSearchParams({source, target});
-      navigate({search: searchParams.toString()}, {state: {sdowSearch: true}});
-    },
-    [navigate, sourcePagePlaceholderText, targetPagePlaceholderText]
-  );
-
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const source = params.get('source') ?? '';
-    const target = params.get('target') ?? '';
+  useLayoutEffect(() => {
+    const {source, target, submitted} = location;
     // URL history navigation is the external event that restores these controlled input values.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSourcePageTitle(source);
     setTargetPageTitle(target);
-    if ((location.state as {sdowSearch?: unknown} | null)?.sdowSearch === true) {
+    if (submitted) {
       const requestId = ++requestIdRef.current;
       void runSearch(source, target, requestId);
       return;
@@ -134,7 +116,7 @@ export const Home: React.FC = () => {
     setShortestPathsState(null);
     setIsFetchingResults(false);
     setErrorMessage(null);
-  }, [location.key, location.search, location.state, runSearch]);
+  }, [location, runSearch]);
 
   useEffect(
     () => () => {
@@ -146,30 +128,7 @@ export const Home: React.FC = () => {
 
   return (
     <div>
-      <Logo
-        onClick={(event) => {
-          if (
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.shiftKey
-          ) {
-            return;
-          }
-          event.preventDefault();
-          requestIdRef.current += 1;
-          abortControllerRef.current?.abort();
-          abortControllerRef.current = null;
-          setSourcePageTitle('');
-          setTargetPageTitle('');
-
-          setShortestPathsState(null);
-          setIsFetchingResults(false);
-          setErrorMessage(null);
-          navigate({search: ''}, {replace: true, state: null});
-        }}
-      />
+      <Logo replace />
 
       <NavLinks handleOpenModal={() => aboutDialog.current?.showModal()} />
 
@@ -210,7 +169,10 @@ export const Home: React.FC = () => {
       <form
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
-          submitSearch(sourcePageTitle, targetPageTitle);
+          submitSearch(
+            sourcePageTitle.trim() || sourcePagePlaceholderText,
+            targetPageTitle.trim() || targetPagePlaceholderText
+          );
         }}
       >
         <div className={styles.inputFlexContainer}>
