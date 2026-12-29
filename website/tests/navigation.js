@@ -127,12 +127,6 @@ async function testNavigation(page) {
     await tab.goto(origin + '/missing');
     await tab.waitForURL(origin + '/');
     await fields.first().waitFor();
-    // Reload a history entry written by the previously deployed React Router app.
-    await tab.evaluate(() =>
-      history.replaceState({usr: {sdowSearch: true}}, '', '/?source=London&target=Paris')
-    );
-    await tab.reload();
-    await expectSearch('London', 'Paris', 10);
     check(!errors.length, 'Uncaught page errors');
     return 'Navigation passed';
   } finally {

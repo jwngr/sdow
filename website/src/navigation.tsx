@@ -3,13 +3,11 @@ import {useEffect, useLayoutEffect, useState} from 'react';
 function readLocation() {
   const {pathname, search} = window.location;
   const params = new URLSearchParams(search);
-  // React Router stored submitted searches under usr in existing browser tabs.
-  const state = history.state;
   return {
     pathname,
     source: params.get('source') ?? '',
     target: params.get('target') ?? '',
-    submitted: state?.sdowSearch === true || state?.usr?.sdowSearch === true,
+    submitted: history.state === 'search',
   };
 }
 
@@ -33,7 +31,7 @@ type Page = '/' | '/blog';
 
 function navigate(
   url: string,
-  {replace, state = null}: {replace?: boolean; state?: {sdowSearch: true} | null}
+  {replace, state = null}: {replace?: boolean; state?: 'search' | null}
 ) {
   if (replace) history.replaceState(state, '', url);
   else history.pushState(state, '', url);
@@ -42,7 +40,7 @@ function navigate(
 }
 
 export function submitSearch(source: string, target: string) {
-  navigate('/?' + new URLSearchParams({source, target}), {state: {sdowSearch: true}});
+  navigate('/?' + new URLSearchParams({source, target}), {state: 'search'});
 }
 
 export function Redirect({to}: {to: Page}) {
