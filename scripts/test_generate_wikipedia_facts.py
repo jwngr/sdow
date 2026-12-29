@@ -31,6 +31,17 @@ class FactsTest(unittest.TestCase):
             self.assertIn('1 Wikipedia pages (33.333%) have no incoming or outgoing links.', result)
             self.assertIn('"Alpha" has 1 outgoing links.', result)
             with sqlite3.connect(root / 'metadata.sqlite') as db:
+                from sdow.title_hash import register_title_hash
+                register_title_hash(db)
+                db.executescript("""
+                    DROP TABLE redirects;
+                    ALTER TABLE pages ADD COLUMN target_id INTEGER;
+                    UPDATE pages SET target_id = 1 WHERE id = 4;
+                    INSERT INTO pages VALUES (5, 'Unresolved', 1, NULL);
+                    CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
+                """)
+            self.assertEqual(facts.generate(root), result)
+            with sqlite3.connect(root / 'metadata.sqlite') as db:
                 db.execute("UPDATE packed_graph_info SET sha256='wrong'")
             with self.assertRaisesRegex(ValueError, 'do not match'):
                 facts.generate(root)

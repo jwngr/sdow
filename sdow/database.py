@@ -9,6 +9,7 @@ from collections import OrderedDict
 
 import sdow.helpers as helpers
 from sdow.packed_graph import PackedGraph
+from sdow.title_hash import register_title_hash, require_title_index
 
 
 def synchronized(method):
@@ -49,6 +50,7 @@ class Database(object):
       raise IOError('Specified SQLite file "{0}" does not exist.'.format(searches_database))
 
     self.sdow_conn = sqlite3.connect(sdow_database, check_same_thread=False)
+    register_title_hash(self.sdow_conn)
     # History writes must fail promptly when another process holds a SQLite
     # lock; the request path logs and drops that best-effort write.
     self.searches_conn = _connect_searches_database(searches_database)
@@ -81,6 +83,9 @@ class Database(object):
         if len(datasets) != 1 or not isinstance(datasets[0][0], str) or not re.fullmatch(r'[a-z0-9_]+wiki', datasets[0][0]):
           raise ValueError('Packed dataset has an invalid wiki identifier')
         self.wikipedia_base = 'https://' + datasets[0][0][:-4].replace('_', '-') + '.wikipedia.org'
+      self._compact_pages = 'target_id' in {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(pages)')}
+      if self._compact_pages:
+        require_title_index(self.sdow_conn)
       self._has_unicode_title_keys = self.sdow_conn.execute(
           "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'unicode_title_keys'"
       ).fetchone() is not None
@@ -137,21 +142,22 @@ class Database(object):
     def readable(title):
       return title.strip().replace('_', ' ')
 
-    # Exclude unresolved redirects and preserve matches from the original
-    # index before looking for additional Unicode case variants.
-    query = '''SELECT * FROM pages WHERE {} AND
-               (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id))
-               ORDER BY id;'''
-    results = self.sdow_cursor.execute(
-        query.format('title = ? COLLATE NOCASE'), (sanitized_page_title,)
-    ).fetchall()
+    # Hash narrows candidates; NOCASE is still required to reject collisions.
+    if self._compact_pages:
+      query = "SELECT id, title, is_redirect FROM pages WHERE {} AND (is_redirect = 0 OR target_id IS NOT NULL) ORDER BY id"
+      title_match = 'title_hash(title) = title_hash(?1) AND title = ?1 COLLATE NOCASE'
+    else:
+      query = """SELECT id, title, is_redirect FROM pages WHERE {} AND
+                 (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id)) ORDER BY id"""
+      title_match = 'title = ?1 COLLATE NOCASE'
+    results = self.sdow_cursor.execute(query.format(title_match), (sanitized_page_title,)).fetchall()
     if not results and self._has_unicode_title_keys:
       folded_title = sanitized_page_title.casefold()
-      results = self.sdow_cursor.execute(query.format('''id IN (
-          SELECT id FROM pages WHERE title = ? COLLATE NOCASE
+      results = self.sdow_cursor.execute(query.format(f'''id IN (
+          SELECT id FROM pages WHERE {title_match}
           UNION ALL
-          SELECT page_id FROM unicode_title_keys WHERE title_key = ?
-      )'''), (folded_title, folded_title)).fetchall()
+          SELECT page_id FROM unicode_title_keys WHERE title_key = ?1
+      )'''), (folded_title,)).fetchall()
 
     if not results:
       raise ValueError(
@@ -165,7 +171,10 @@ class Database(object):
       if not current_page_is_redirect:
         return (current_page_id, readable(current_page_title), False)
 
-    query = 'SELECT target_id, title FROM redirects INNER JOIN pages ON pages.id = target_id WHERE source_id = ?;'
+    if self._compact_pages:
+      query = 'SELECT target.id, target.title FROM pages source JOIN pages target ON target.id = source.target_id WHERE source.id = ?'
+    else:
+      query = 'SELECT target_id, title FROM redirects INNER JOIN pages ON pages.id = target_id WHERE source_id = ?;'
     query_bindings = (results[0][0],)
     self.sdow_cursor.execute(query, query_bindings)
 

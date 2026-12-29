@@ -1,5 +1,5 @@
 import {autocompleteLite, useCombobox} from '@szhsin/react-autocomplete';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {SDOW_USER_AGENT, WIKIPEDIA_API_URL} from '../resources/constants';
 import {WikipediaPage} from '../types';
@@ -25,7 +25,12 @@ export const PageInput: React.FC<{
   readonly setPlaceholderText: (placeholderText: string) => void;
 }> = ({title, setTitle, placeholderText, setPlaceholderText}) => {
   const [suggestions, setSuggestions] = useState<PageSuggestion[]>([]);
+  const [resultsQuery, setResultsQuery] = useState('');
+  const [pending, setPending] = useState(false);
+  const [showSpinner, setShowSpinner] = useState(false);
+  const [message, setMessage] = useState('');
   const suggestionTimer = useRef<number | undefined>(undefined);
+  const spinnerTimer = useRef<number | undefined>(undefined);
   const requestController = useRef<AbortController | null>(null);
   const renderedTitle = useRef(title);
   const titleChangedByInput = useRef<string | null>(null);
@@ -67,7 +72,8 @@ export const PageInput: React.FC<{
         headers: {'Api-User-Agent': SDOW_USER_AGENT},
         signal,
       });
-      if (!response.ok || signal.aborted) return;
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error('Suggestion request failed');
 
       const data: {query?: {pages?: Record<string, SearchResult>}} = await response.json();
       if (signal.aborted) return;
@@ -75,6 +81,8 @@ export const PageInput: React.FC<{
       const pageResults = data?.query?.pages;
       if (!pageResults || typeof pageResults !== 'object') {
         setSuggestions([]);
+        setResultsQuery(query);
+        setMessage('No suggestions found');
         return;
       }
       const newSuggestions: PageSuggestion[] = [];
@@ -95,22 +103,34 @@ export const PageInput: React.FC<{
         }
       }
       setSuggestions(newSuggestions);
+      setResultsQuery(query);
+      setMessage(newSuggestions.length ? '' : 'No suggestions found');
     } catch {
-      // Network errors and invalid JSON should leave the input usable and quiet.
+      if (!signal.aborted) setMessage('Suggestions unavailable');
+    } finally {
+      if (!signal.aborted) {
+        window.clearTimeout(spinnerTimer.current);
+        setPending(false);
+        setShowSpinner(false);
+      }
     }
   }, []);
 
   const cancelSuggestions = useCallback(() => {
     window.clearTimeout(suggestionTimer.current);
+    window.clearTimeout(spinnerTimer.current);
+    setPending(false);
+    setShowSpinner(false);
     requestController.current?.abort();
     requestController.current = null;
   }, []);
   const clearSuggestions = useCallback(() => {
     cancelSuggestions();
     setSuggestions([]);
+    setMessage('');
   }, [cancelSuggestions]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (renderedTitle.current !== title) {
       renderedTitle.current = title;
       if (titleChangedByInput.current === title) {
@@ -130,20 +150,38 @@ export const PageInput: React.FC<{
 
   const requestSuggestions = useCallback(
     (value: string) => {
-      clearSuggestions();
-      if (value.trim() === '') return;
+      cancelSuggestions();
+      const query = value.trim();
+      if (!query) {
+        setSuggestions([]);
+        setMessage('');
+        return;
+      }
+      setMessage('');
+      setPending(true);
       const controller = new AbortController();
       requestController.current = controller;
+      spinnerTimer.current = window.setTimeout(() => setShowSpinner(true), 500);
       suggestionTimer.current = window.setTimeout(
-        () => loadSuggestions(value, controller.signal),
-        300
+        () => loadSuggestions(query, controller.signal),
+        200
       );
     },
-    [clearSuggestions, loadSuggestions]
+    [cancelSuggestions, loadSuggestions]
   );
 
+  const normalizedTitle = title.trim().toLocaleLowerCase();
+  const visibleSuggestions =
+    normalizedTitle === resultsQuery.toLocaleLowerCase()
+      ? suggestions
+      : normalizedTitle
+        ? suggestions.filter((suggestion) =>
+            suggestion.title.toLocaleLowerCase().startsWith(normalizedTitle)
+          )
+        : [];
+
   const {getInputProps, getListProps, getItemProps, open, focusIndex} = useCombobox({
-    items: suggestions,
+    items: visibleSuggestions,
     value: title,
     onChange: (value) => {
       titleChangedByInput.current = value ?? '';
@@ -174,14 +212,14 @@ export const PageInput: React.FC<{
         }}
       />
       <div
-        className={`react-autosuggest__suggestions-container${open && suggestions.length ? ' react-autosuggest__suggestions-container--open' : ''}`}
+        className={`react-autosuggest__suggestions-container${open && normalizedTitle && (pending || message || visibleSuggestions.length) ? ' react-autosuggest__suggestions-container--open' : ''}`}
       >
         <ul
           {...(getListProps() as unknown as React.HTMLAttributes<HTMLUListElement>)}
           className="react-autosuggest__suggestions-list"
           onMouseDown={(event) => event.preventDefault()}
         >
-          {suggestions.map((suggestion, index) => (
+          {visibleSuggestions.map((suggestion, index) => (
             <li
               {...(getItemProps({
                 item: suggestion,
@@ -194,6 +232,12 @@ export const PageInput: React.FC<{
             </li>
           ))}
         </ul>
+        {(showSpinner || (pending && !visibleSuggestions.length) || (!pending && message)) && (
+          <div className={styles.suggestionStatus} role="status" aria-live="polite">
+            {showSpinner && <span className={styles.spinner} aria-hidden="true" />}
+            {pending ? 'Searching Wikipedia…' : message}
+          </div>
+        )}
       </div>
     </div>
   );

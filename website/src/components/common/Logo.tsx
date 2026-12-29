@@ -9,8 +9,8 @@ export const Logo: React.FC<{readonly replace?: boolean}> = ({replace}) => (
   <Link to="/" replace={replace}>
     <img
       className={styles.logoImg}
-      srcSet={`${logo} 462w, ${logo2x} 924w`}
-      sizes="(max-width: 600px) 280px, 800px"
+      srcSet={`${logo} 443w, ${logo2x} 886w`}
+      sizes="(max-width: 600px) calc(70vw - 40px), (max-width: 1200px) 360px, 420px"
       src={logo2x}
       alt="Six Degrees of Wikipedia Logo"
     />

@@ -32,6 +32,26 @@ class PublishDatasetTest(unittest.TestCase):
                 INSERT INTO packed_dataset_info VALUES ('enwiki');''')
             db.execute('INSERT INTO packed_graph_info VALUES (1, 0, ?)', (digest,))
 
+    def test_compact_metadata_is_accepted(self):
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            from sdow.title_hash import register_title_hash
+            register_title_hash(db)
+            db.executescript("""
+                DROP TABLE pages;
+                DROP TABLE redirects;
+                CREATE TABLE pages(id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_redirect INTEGER NOT NULL, target_id INTEGER);
+                CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
+            """)
+        self.assertEqual(publisher.validate(self.root)[0], '20261201')
+
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.executescript('''
+                DROP INDEX pages_title_hash_index;
+                CREATE INDEX pages_title_hash_index ON pages(title);
+            ''')
+        with self.assertRaisesRegex(ValueError, 'compact title index'):
+            publisher.validate(self.root)
+
     def test_manifest_must_match_graph_format(self):
         path = self.root / 'manifest.json'
         manifest = json.loads(path.read_bytes())

@@ -27,7 +27,9 @@ def generate(dataset):
             total = db.execute('SELECT COUNT(*) FROM pages WHERE is_redirect = 0').fetchone()[0]
             if not total:
                 raise ValueError('Dataset has no articles')
-            redirects = db.execute('SELECT COUNT(*) FROM redirects').fetchone()[0]
+            compact = 'target_id' in {row[1] for row in db.execute('PRAGMA table_info(pages)')}
+            redirects = db.execute('SELECT COUNT(target_id) FROM pages' if compact else
+                                   'SELECT COUNT(*) FROM redirects').fetchone()[0]
             first, last = db.execute('SELECT MIN(title), MAX(title) FROM pages WHERE is_redirect = 0').fetchone()
             title_counts = db.execute('''SELECT
                 SUM(LENGTH(title)=1), SUM(INSTR(title, '!')>0), SUM(INSTR(title, '?')>0),
