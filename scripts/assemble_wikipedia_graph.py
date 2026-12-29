@@ -204,8 +204,6 @@ def main():
         with (work / name).open('rb') as completed: os.fsync(completed.fileno())
       print('Prepared', work, flush=True)
       return
-    print('Building title and redirect database', flush=True)
-    create_metadata(work, source_info.get('wiki', 'enwiki') if source_info else 'enwiki')
     print('Packing forward and reverse graph', flush=True)
     subprocess.run([sys.executable, str(ROOT / 'sdow/pack_graph.py'), str(work)], check=True)
     graph = PackedGraph(work / 'graph.bin')
@@ -214,6 +212,8 @@ def main():
     graph.close()
     print('Checksumming graph', flush=True)
     manifest['graph_sha256'] = file_hash(work / 'graph.bin')
+    print('Building title and redirect database', flush=True)
+    create_metadata(work, source_info.get('wiki', 'enwiki') if source_info else 'enwiki')
     metadata = sqlite3.connect(work / 'metadata.sqlite')
     register_title_hash(metadata)
     metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER NOT NULL, edges INTEGER NOT NULL, sha256 TEXT NOT NULL)')

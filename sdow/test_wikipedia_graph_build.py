@@ -23,6 +23,28 @@ if str(ROOT) not in sys.path:
 
 
 class PipelineTest(unittest.TestCase):
+    def test_fast_lookup_resolution_and_missing_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'input'
+            source.mkdir()
+            records = {
+                'page': "(1,0,'A',0),(2,0,'B',0),(3,0,'R',1),(4,0,'S',1),(5,0,'Cycle1',1),(6,0,'Cycle2',1),(7,0,'Broken',1),(8,0,'External',1),(9,0,'ViaExternal',1)",
+                'redirect': "(3,0,'S',NULL),(4,0,'B',NULL),(5,0,'Cycle2',NULL),(6,0,'Cycle1',NULL),(7,0,'Missing',NULL),(8,0,'B','wikt'),(9,0,'External',NULL)",
+                'linktarget': "(11,0,'A'),(12,0,'B'),(13,0,'R'),(14,0,'Cycle1'),(15,0,'Broken'),(16,0,'External'),(17,0,'ViaExternal'),(18,0,'Missing')",
+                'pagelinks': '(1,0,13),(3,0,12),(3,0,13),(1,0,14),(1,0,15),(1,0,16),(1,0,17),(1,0,18),(1,0,999),(999,0,11),(0,0,11),(1,0,0),(2,1,11)',
+            }
+            from sdow.wikipedia_dump import SCHEMAS
+            for name, data in records.items():
+                with gzip.open(source / f'{name}.sql.gz', 'wt') as f:
+                    f.write(f'CREATE TABLE `{name}` (\n')
+                    for column in SCHEMAS[name]:
+                        f.write(f'`{column.decode()}` int,\n')
+                    f.write(f') ENGINE=x;\nINSERT INTO `{name}` VALUES {data};\n')
+            for mode in ('stream', 'fast'):
+                subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', mode, str(source), str(root / mode)], cwd=ROOT, check=True)
+                self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t2\n1\t5\n1\t7\n2\t2\n')
+
     @classmethod
     def setUpClass(cls):
         cls.worker = search_worker()
@@ -40,19 +62,20 @@ class PipelineTest(unittest.TestCase):
             work = Path(tmp)
             executable(work)
             rng = random.Random(56)
-            keys = [(rng.randrange(16) << 32) | rng.randrange(17) for _ in range(250)]
+            keys = [(rng.randrange(16) << 32) | rng.randrange(17) for _ in range(257)]
             data = b''.join(struct.pack('<Q', k) for k in keys)
-            with mock.patch.dict(os.environ, {'SDOW_EDGE_SORT_CHUNK_KEYS':'5', 'SDOW_EDGE_SORT_FAN_IN':'3'}):
-                for direction in ('forward', 'reverse'):
-                    process = sort_process(work, direction, subprocess.PIPE, subprocess.PIPE)
-                    output, _ = process.communicate(data)
-                    self.assertEqual(process.returncode, 0)
-                    result = [x[0] for x in struct.iter_unpack('<Q', output)]
-                    expected = sorted(set(keys if direction == 'forward' else [((k & 0xffffffff) << 32) | (k >> 32) for k in keys]))
-                    self.assertEqual(result, expected)
-                process = sort_process(work, 'forward', subprocess.PIPE, subprocess.PIPE)
-                process.communicate(data + b'X')
-                self.assertNotEqual(process.returncode, 0)
+            for chunk, fan_in in (('5', '3'), ('4', '64')):
+                with mock.patch.dict(os.environ, {'SDOW_EDGE_SORT_CHUNK_KEYS': chunk, 'SDOW_EDGE_SORT_FAN_IN': fan_in}):
+                    for direction in ('forward', 'reverse'):
+                        process = sort_process(work, direction, subprocess.PIPE, subprocess.PIPE)
+                        output, _ = process.communicate(data)
+                        self.assertEqual(process.returncode, 0)
+                        result = [x[0] for x in struct.iter_unpack('<Q', output)]
+                        expected = sorted(set(keys if direction == 'forward' else [((k & 0xffffffff) << 32) | (k >> 32) for k in keys]))
+                        self.assertEqual(result, expected)
+                    process = sort_process(work, 'forward', subprocess.PIPE, subprocess.PIPE)
+                    process.communicate(data + b'X')
+                    self.assertNotEqual(process.returncode, 0)
 
     def test_binary_packer_matches_text_on_larger_graph(self):
         import random, sqlite3
