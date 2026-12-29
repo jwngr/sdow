@@ -3,6 +3,11 @@ name: Frontend CI
 on:
   push:
     branches: [main]
+    paths:
+      - 'website/**'
+      - '.prettierrc'
+      - '.prettierignore'
+      - '.github/workflows/frontend-ci.yml'
   pull_request:
     paths:
       - 'website/**'
