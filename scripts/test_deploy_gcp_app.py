@@ -222,6 +222,7 @@ class CommandTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'Interrupted'):
                 command.verify_cutover(dict(current, pending={}), True, active)
             for setting in (' SDOW_DATA_DIR=/wrong', ' SDOW_GRAPH_PATH=/wrong', ' SDOW_DATABASE=/wrong',
+                            '\nUnsetEnvironment=SDOW_DATA_DIR', '\nPassEnvironment=SDOW_GRAPH_PATH',
                             '\nEnvironmentFiles=/unverified'):
                 show.return_value = loaded + setting
                 with self.subTest(setting=setting), self.assertRaisesRegex(RuntimeError, 'selected dataset'):

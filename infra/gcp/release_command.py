@@ -130,14 +130,16 @@ def verify_cutover(current, paused, active):
     api.check_configuration(current)
     properties = subprocess.check_output(
         ['systemctl', 'show', api.SERVICE, '-p', 'WorkingDirectory', '-p', 'NeedDaemonReload',
-         '-p', 'ActiveState', '-p', 'Environment', '-p', 'EnvironmentFiles'], text=True, timeout=10)
+         '-p', 'ActiveState', '-p', 'Environment', '-p', 'EnvironmentFiles',
+         '-p', 'PassEnvironment', '-p', 'UnsetEnvironment'], text=True, timeout=10)
     unit = dict(line.split('=', 1) for line in properties.splitlines())
     if (unit['NeedDaemonReload'] != 'no'
             or unit['WorkingDirectory'] != str(api.directory(current['active']))):
         raise RuntimeError('Loaded service does not match the selected release')
     # A later drop-in can override the recorded dataset even while the VM is paused.
     env = dict(item.split('=', 1) for item in shlex.split(unit['Environment']))
-    if unit.get('EnvironmentFiles') or dataset.selected_directory(env) != str(dataset.directory(active)):
+    indirect = any('SDOW_' in unit.get(key, '') for key in ('PassEnvironment', 'UnsetEnvironment'))
+    if indirect or unit.get('EnvironmentFiles') or dataset.selected_directory(env) != str(dataset.directory(active)):
         raise RuntimeError('Loaded service does not match the selected dataset')
     if paused:
         if unit['ActiveState'] != 'inactive' or not (api.CONTROL / 'cutover-paused').exists():
