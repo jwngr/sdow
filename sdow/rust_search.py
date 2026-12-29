@@ -130,7 +130,8 @@ class RustSearch:
 
   def _start(self, deadline=None):
     p = subprocess.Popen([self.executable, self.graph_path], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, bufsize=0)
+                         stdout=subprocess.PIPE, bufsize=0,
+                         env={**os.environ, 'SDOW_RUST_MAX_RESPONSE_BYTES': str(self.max_response)})
     p._sdow_stop_lock = threading.Lock()
     with self.lock:
       closed = self.closed
@@ -197,12 +198,13 @@ class RustSearch:
         p = self._start(deadline)
       p.stdin.write(f'{source} {target}\n'.encode('ascii'))
       response = self._readline(p, deadline, self.max_response)
-      paths = json.loads(response)
-      if not isinstance(paths, list) or any(not isinstance(path, list) or not path or
-          path[0] != source or path[-1] != target or
-          any(type(node) is not int or node < 0 or node >= self.nodes for node in path) for path in paths):
-        raise RustSearchError('Rust graph worker returned invalid paths')
-      return paths
+      if response != b'RESPONSE_LIMIT':
+        paths = json.loads(response)
+        if not isinstance(paths, list) or any(not isinstance(path, list) or not path or
+            path[0] != source or path[-1] != target or
+            any(type(node) is not int or node < 0 or node >= self.nodes for node in path) for path in paths):
+          raise RustSearchError('Rust graph worker returned invalid paths')
+        return paths
     except BaseException as error:
       if p is not None:
         with self.lock:
@@ -217,6 +219,8 @@ class RustSearch:
       if timings is not None:
         timings['graph_search_ms'] = round((time.monotonic() - graph_started) * 1000, 3)
       self.available.put(p)
+    # The worker consumed the request and sent a complete refusal frame.
+    raise RustSearchError('Rust search response limit exceeded')
 
   def close(self):
     if os.getpid() != self.owner_pid:
