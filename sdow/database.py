@@ -9,7 +9,7 @@ from collections import OrderedDict
 
 import sdow.helpers as helpers
 from sdow.packed_graph import PackedGraph
-from sdow.title_hash import register_title_hash
+from sdow.title_hash import register_title_hash, require_title_index
 
 
 def synchronized(method):
@@ -84,6 +84,8 @@ class Database(object):
           raise ValueError('Packed dataset has an invalid wiki identifier')
         self.wikipedia_base = 'https://' + datasets[0][0][:-4].replace('_', '-') + '.wikipedia.org'
       self._compact_pages = 'target_id' in {row[1] for row in self.sdow_conn.execute('PRAGMA table_info(pages)')}
+      if self._compact_pages:
+        require_title_index(self.sdow_conn)
       self._has_unicode_title_keys = self.sdow_conn.execute(
           "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'unicode_title_keys'"
       ).fetchone() is not None

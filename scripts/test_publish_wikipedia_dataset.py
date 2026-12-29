@@ -44,6 +44,14 @@ class PublishDatasetTest(unittest.TestCase):
             """)
         self.assertEqual(publisher.validate(self.root)[0], '20261201')
 
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.executescript('''
+                DROP INDEX pages_title_hash_index;
+                CREATE INDEX pages_title_hash_index ON pages(title);
+            ''')
+        with self.assertRaisesRegex(ValueError, 'compact title index'):
+            publisher.validate(self.root)
+
     def test_manifest_must_match_graph_format(self):
         path = self.root / 'manifest.json'
         manifest = json.loads(path.read_bytes())

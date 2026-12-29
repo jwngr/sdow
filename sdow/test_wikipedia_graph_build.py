@@ -350,6 +350,11 @@ class PipelineTest(unittest.TestCase):
                                  ('École',))
             self.assertEqual(open_database().fetch_page('École'), (1, 'École', False))
 
+            with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
+                metadata.execute('DROP INDEX pages_title_hash_index')
+            with self.assertRaisesRegex(ValueError, 'compact title index'):
+                open_database()
+
             # Restore the previous pages and redirects schema from the same inputs.
             with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
                 metadata.execute('ATTACH DATABASE ? AS source', (str(work / 'stage.sqlite'),))

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from sdow.wikipedia_dump import stream, stream_fast_links
 from sdow.packed_graph import PackedGraph
-from sdow.title_hash import register_title_hash
+from sdow.title_hash import TITLE_INDEX, register_title_hash
 
 
 def create_metadata(work, wiki):
@@ -36,8 +36,8 @@ def create_metadata(work, wiki):
     -- The two dumps may disagree. Preserve both the page flag and any resolved mapping.
     INSERT INTO pages SELECT p.id, CAST(p.title AS TEXT), p.is_redirect, r.dst
       FROM source.pages p LEFT JOIN source.redirects r ON r.src = p.id;
-    CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
   ''')
+  db.execute(TITLE_INDEX)
   # ASCII titles are already covered by the hash index. In the UTF-8 dump, titles with
   # more bytes than characters need the supplemental Unicode index.
   db.execute('''INSERT INTO unicode_title_keys
