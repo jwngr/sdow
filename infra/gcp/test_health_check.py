@@ -50,8 +50,8 @@ class HealthCheckTest(unittest.TestCase):
                  mock.patch.object(health_check.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='success')):
                 for timestamp, problems in (
                     (now, []),
-                    (now - 9 * 86400, []),
-                    (now - 9 * 86400 - 1, ['backup_stale']),
+                    (now - 36 * 3600, []),
+                    (now - 36 * 3600 - 1, ['backup_stale']),
                     (now + 1, ['backup_unverified']),
                     ('NaN', ['backup_unverified']),
                     ('Infinity', ['backup_unverified']),

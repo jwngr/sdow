@@ -175,31 +175,26 @@ def matches_remote(metadata, size, md5, sha=None):
         return False
 
 
-def require_private_bucket(bucket, billing_project, acl_mode):
+def require_private_bucket(bucket, billing_project):
     """Fail closed unless this exact bucket enforces public access prevention."""
     response = run_gcloud(['buckets', 'describe', 'gs://' + bucket, '--format=json'], billing_project)
     metadata = json.loads(response.stdout)
     if metadata.get('public_access_prevention') != 'enforced':
         raise ValueError('Transfer bucket must enforce public access prevention')
-    uniform = metadata.get('uniform_bucket_level_access')
-    if uniform is not (acl_mode == 'uniform'):
-        raise ValueError('Transfer bucket access mode does not match the requested ACL mode')
+    if metadata.get('uniform_bucket_level_access') is not True:
+        raise ValueError('Transfer bucket must use uniform bucket-level access')
 
 
-def put_private(path, uri, billing_project, sha=None, attempts=3, acl_mode='private'):
+def put_private(path, uri, billing_project, sha=None, attempts=3):
     parsed = gs_uri(uri)
-    if acl_mode not in ('private', 'uniform'):
-        raise ValueError('Unsupported ACL mode')
     size = path.stat().st_size
     _, md5 = hashes(path)
     args = ['cp', '--if-generation-match=0']
-    if acl_mode == 'private':
-        args.append('--predefined-acl=private')
     if sha is not None:
         args.append('--custom-metadata=sha256=' + sha)
     args.extend([str(path), uri])
     for attempt in range(attempts):
-        require_private_bucket(parsed.netloc, billing_project, acl_mode)
+        require_private_bucket(parsed.netloc, billing_project)
         failure = None
         try:
             run_gcloud(args, billing_project)
@@ -221,7 +216,7 @@ def put_private(path, uri, billing_project, sha=None, attempts=3, acl_mode='priv
     raise AssertionError('unreachable')
 
 
-def publish(manifest_path, bucket, billing_project, acl_mode='private'):
+def publish(manifest_path, bucket, billing_project):
     if not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]', bucket):
         raise ValueError('Invalid bucket name')
     info = load_manifest(manifest_path)
@@ -229,7 +224,7 @@ def publish(manifest_path, bucket, billing_project, acl_mode='private'):
     if not source.is_file() or source.stat().st_size != info['bytes'] or hashes(source) != (info['sha256'], info['md5']):
         raise ValueError('Snapshot does not match its manifest')
     uri = 'gs://' + bucket + '/cutovers/' + info['snapshot_name']
-    generation = put_private(source, uri, billing_project, sha=info['sha256'], acl_mode=acl_mode)
+    generation = put_private(source, uri, billing_project, sha=info['sha256'])
     published = dict(info, object_uri=uri, generation=generation)
     # A separate, immutable private manifest lets the candidate identify and
     # verify the exact object generation without copying credentials or state.
@@ -237,7 +232,7 @@ def publish(manifest_path, bucket, billing_project, acl_mode='private'):
         path = Path(directory) / 'manifest.json'
         atomic_json(path, published)
         manifest_uri = uri + '.json'
-        manifest_generation = put_private(path, manifest_uri, billing_project, acl_mode=acl_mode)
+        manifest_generation = put_private(path, manifest_uri, billing_project)
     return manifest_uri + '#' + manifest_generation
 
 
@@ -336,7 +331,6 @@ def main():
     p.add_argument('--manifest', type=Path, required=True)
     p.add_argument('--bucket', required=True)
     p.add_argument('--billing-project', default='')
-    p.add_argument('--acl-mode', choices=('private', 'uniform'), default='private')
     p = sub.add_parser('install', help='verify and install the snapshot on an inactive candidate')
     p.add_argument('--manifest-uri', required=True)
     p.add_argument('--destination', type=Path, required=True)
@@ -350,7 +344,7 @@ def main():
         if args.command == 'snapshot':
             print(snapshot(args.source, args.directory, args.reserve_bytes, args.stopped_service))
         elif args.command == 'publish':
-            print(publish(args.manifest, args.bucket, args.billing_project, args.acl_mode))
+            print(publish(args.manifest, args.bucket, args.billing_project))
         else:
             result = install(args.manifest_uri, args.destination, args.service, args.owner,
                              args.billing_project, args.attempts, args.replace)

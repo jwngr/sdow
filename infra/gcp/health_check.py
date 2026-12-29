@@ -66,7 +66,7 @@ def collect_problems():
         age_seconds = time.time() - timestamp
         if not math.isfinite(age_seconds) or age_seconds < 0:
             problems.append('backup_unverified')
-        elif age_seconds > 9 * 86400:
+        elif age_seconds > 36 * 3600:
             problems.append('backup_stale')
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
         problems.append('backup_unverified')
