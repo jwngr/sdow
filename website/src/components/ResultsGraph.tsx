@@ -1,6 +1,4 @@
 import * as d3 from 'd3';
-import map from 'lodash/map';
-import range from 'lodash/range';
 import React, {useEffect, useMemo, useRef} from 'react';
 
 import {WikipediaPage, WikipediaPageId} from '../types';
@@ -23,7 +21,7 @@ const GraphLegend: React.FC<{
   readonly paths: readonly WikipediaPageId[][];
   readonly color: d3.ScaleOrdinal<string, string, never>;
 }> = ({paths, color}) => {
-  const labels = map(range(0, paths[0].length), (i) => {
+  const labels = paths[0].map((_, i) => {
     if (i === 0 && paths[0].length === 1) {
       return 'Start / end page';
     } else if (i === 0) {

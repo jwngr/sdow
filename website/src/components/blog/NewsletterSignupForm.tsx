@@ -1,4 +1,3 @@
-import noop from 'lodash/noop';
 import React, {useState} from 'react';
 
 import {Button} from '../common/Button';
@@ -51,8 +50,6 @@ export const NewsletterSignupForm: React.FC = () => {
           type="text"
           name="b_d19fa80c86cc4e9017baf4f4b_46d31d866a"
           tabIndex={-1}
-          value=""
-          onChange={noop}
         />
 
         <Button className={styles.subscribeButton}>Subscribe</Button>

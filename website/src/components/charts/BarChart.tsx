@@ -1,5 +1,4 @@
 import * as d3 from 'd3';
-import debounce from 'lodash/debounce';
 import React, {useCallback, useEffect, useRef} from 'react';
 
 import styles from './BarChart.module.css';
@@ -23,7 +22,11 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       barChartSvgRef.current?.attr('width', width);
     };
 
-    const handleResizeDebounced = debounce(resizeBarChart, 350);
+    let resizeTimer: number | undefined;
+    const handleResize = () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(resizeBarChart, 350);
+    };
 
     if (!barChartRef.current) return;
 
@@ -104,11 +107,12 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       .attr('y', 26)
       .text('Number of Searches');
 
-    window.addEventListener('resize', handleResizeDebounced);
+    window.addEventListener('resize', handleResize);
 
     return () => {
       barChartSvgRef.current?.selectAll('*').remove();
-      window.removeEventListener('resize', handleResizeDebounced);
+      window.removeEventListener('resize', handleResize);
+      window.clearTimeout(resizeTimer);
     };
   }, [data, getBarChartWidth]);
 
