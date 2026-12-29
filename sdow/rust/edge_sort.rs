@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 const CHUNK: usize = 8 * 1024 * 1024; // 64 MiB of u64 values
 const FAN_IN: usize = 64;
+const MERGE_BATCH: usize = 16;
 
 fn next<R: Read>(r: &mut R) -> io::Result<Option<u64>> {
     let mut x = [0u8; 8];
@@ -91,7 +92,11 @@ fn run(dir: &Path, swap: bool) -> io::Result<()> {
     }
     while paths.len() > fan_in {
         let mut merged = Vec::new();
-        for group in paths.chunks(fan_in) {
+        for group in paths.chunks(fan_in.min(MERGE_BATCH)) {
+            if group.len() == 1 {
+                merged.push(group[0].clone());
+                continue;
+            }
             let path = dir.join(format!("run-{serial:08}"));
             serial += 1;
             let mut out = BufWriter::with_capacity(1024 * 1024, File::create(&path)?);
