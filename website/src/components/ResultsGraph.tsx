@@ -4,6 +4,7 @@ import React, {useEffect, useMemo, useRef} from 'react';
 import {WikipediaPage, WikipediaPageId} from '../types';
 import {getWikipediaPageUrl} from '../utils';
 import {Button} from './common/Button';
+import {degreeColor} from './degreeColor';
 import styles from './ResultsGraph.module.css';
 
 interface GraphNode extends d3.SimulationNodeDatum {
@@ -17,10 +18,7 @@ interface GraphLink extends d3.SimulationLinkDatum<GraphNode> {
   readonly target: GraphNode;
 }
 
-const GraphLegend: React.FC<{
-  readonly paths: readonly WikipediaPageId[][];
-  readonly color: d3.ScaleOrdinal<string, string, never>;
-}> = ({paths, color}) => {
+const GraphLegend: React.FC<{readonly paths: readonly WikipediaPageId[][]}> = ({paths}) => {
   const labels = paths[0].map((_, i) => {
     if (i === 0 && paths[0].length === 1) {
       return 'Start / end page';
@@ -41,8 +39,8 @@ const GraphLegend: React.FC<{
           <div
             className={styles.legendCircle}
             style={{
-              backgroundColor: color(i.toString()),
-              borderColor: d3.rgb(color(i.toString())).darker(2).toString(),
+              backgroundColor: degreeColor(i),
+              borderColor: d3.rgb(degreeColor(i)).darker(2).toString(),
             }}
           />
           <p className={styles.legendLabel}>{label}</p>
@@ -59,8 +57,6 @@ export const ResultsGraph: React.FC<{
   const graphRef = useRef<SVGSVGElement | null>(null);
   const graphWrapperRef = useRef<HTMLDivElement | null>(null);
   const resetGraphRef = useRef<(() => void) | null>(null);
-
-  const color = useMemo(() => d3.scaleOrdinal(d3.schemeCategory10), []);
 
   const {nodesData, linksData} = useMemo(() => {
     const nodesById = new Map<WikipediaPageId, GraphNode>();
@@ -199,8 +195,8 @@ export const ResultsGraph: React.FC<{
       .enter()
       .append('circle')
       .attr('r', (d) => (d.degree === 0 || d.degree === pathsLength - 1 ? 10 : 6))
-      .attr('fill', (d) => color(d.degree.toString()))
-      .attr('stroke', (d) => d3.rgb(color(d.degree.toString())).darker(2).toString())
+      .attr('fill', (d) => degreeColor(d.degree))
+      .attr('stroke', (d) => d3.rgb(degreeColor(d.degree)).darker(2).toString())
       .on('click', (_, node) => {
         window.open(getWikipediaPageUrl(node.title), '_blank');
       })
@@ -253,11 +249,11 @@ export const ResultsGraph: React.FC<{
       graphSvg.remove();
       resetGraphRef.current = null;
     };
-  }, [nodesData, linksData, paths, color]);
+  }, [nodesData, linksData, paths]);
 
   return (
     <div className={styles.graphWrapper} ref={graphWrapperRef}>
-      <GraphLegend paths={paths} color={color} />
+      <GraphLegend paths={paths} />
 
       <div className={styles.instructions}>
         <p>Drag to pan. Scroll to zoom.</p>

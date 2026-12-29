@@ -5,6 +5,7 @@ import {fetchPageDetails} from '../api';
 import defaultPageThumbnail from '../images/defaultPageThumbnail.webp';
 import {WikipediaPage, WikipediaPageDetails, WikipediaPageId} from '../types';
 import {LazyLoadWrapper} from './common/LazyLoadWrapper';
+import {degreeColor} from './degreeColor';
 import styles from './ResultsList.module.css';
 
 /** Number of results to load at a time. */
@@ -16,8 +17,6 @@ const ResultListItem: React.FC<{
   readonly pagesById: Record<WikipediaPageId, WikipediaPage>;
   readonly details: Record<WikipediaPageId, WikipediaPageDetails>;
 }> = ({path, pagesById, details}) => {
-  const color = d3.scaleOrdinal(d3.schemeCategory10);
-
   const pagesContent = path.map((pageId, i) => {
     const page = pagesById[pageId];
     if (!page) return null;
@@ -28,7 +27,7 @@ const ResultListItem: React.FC<{
       <p className={styles.pageDescription}>{description}</p>
     ) : null;
 
-    const highlightColor = d3.rgb(color(i.toString()));
+    const highlightColor = d3.rgb(degreeColor(i));
     highlightColor.opacity = 0.9;
 
     return (
