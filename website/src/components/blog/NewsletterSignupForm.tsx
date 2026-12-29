@@ -1,4 +1,3 @@
-import noop from 'lodash/noop';
 import React, {useState} from 'react';
 import styled from 'styled-components';
 
@@ -123,13 +122,7 @@ export const NewsletterSignupForm: React.FC = () => {
         />
 
         {/* From MailChimp: do not remove this or risk form bot signups */}
-        <HiddenBotInput
-          type="text"
-          name="b_d19fa80c86cc4e9017baf4f4b_46d31d866a"
-          tabIndex={-1}
-          value=""
-          onChange={noop}
-        />
+        <HiddenBotInput type="text" name="b_d19fa80c86cc4e9017baf4f4b_46d31d866a" tabIndex={-1} />
 
         <SubscribeButton>Subscribe</SubscribeButton>
       </Form>
