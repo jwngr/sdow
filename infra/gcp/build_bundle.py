@@ -18,7 +18,6 @@ def entries(root):
     entries = [(root / 'sdow' / name, 'sdow/' + name) for name in BACKEND]
     entries += [(root / 'infra/gcp' / name, 'deploy/' + name) for name in DEPLOY]
     entries += [(root / 'infra/gcp/requirements.lock', 'requirements.lock'),
-                (root / 'sdow/rust/search.rs', 'rust_search.rs'),
                 (root / 'sql/createSearchesTable.sql', 'createSearchesTable.sql')]
     return entries
 
@@ -29,9 +28,6 @@ def build(destination, worker, root=ROOT):
     if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00':
         raise ValueError('Expected a Linux x86-64 Rust worker')
 
-    # Keep the matching source in the single CI bundle while the pinned
-    # bootstrap script still compiles it on a fresh VM. Managed releases
-    # use the binary directly.
     files = entries(root) + [(worker, WORKER)]
     with (destination.open('xb') as output,
           gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0) as compressed,

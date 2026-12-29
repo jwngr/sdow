@@ -29,12 +29,23 @@ def supports_http2_directive():
 
 
 class DeploymentTest(unittest.TestCase):
+    def test_bootstrap_requires_packaged_worker_and_restricts_api_writes(self):
+        startup = (GCP / 'startup.sh').read_text()
+        self.assertNotRegex(startup, r'\b(rustc|gcc)\b')
+        self.assertNotIn('ACL_MODE', startup)
+        self.assertLess(startup.index('tar -xzf'), startup.index('test -x /opt/sdow/rust-search'))
+        self.assertLess(startup.index('test -x /opt/sdow/rust-search'), startup.index('.ready.partial'))
+        service = startup.split('sdow-trial.service <<', 1)[1].split('[Install]', 1)[0]
+        for setting in ('NoNewPrivileges=true', 'PrivateTmp=true', 'ProtectHome=true',
+                        'ProtectSystem=strict', 'ReadWritePaths=/var/lib/sdow'):
+            self.assertIn(setting, service.splitlines())
+
     def test_candidate_does_not_enable_backup_timer(self):
         startup = (GCP / 'startup.sh').read_text()
         self.assertIn('systemctl enable --now sdow-health.timer', startup)
         self.assertNotIn('systemctl enable --now sdow-backup.timer', startup)
         self.assertIn('Unit=sdow-scheduled-backup.service', startup)
-        self.assertIn('OnCalendar=Sun 09:00:00 UTC', startup)
+        self.assertIn('OnCalendar=*-*-* 09:00:00 UTC', startup)
         self.assertIn('RandomizedDelaySec=10m', startup)
         self.assertIn('/opt/sdow/deploy/scheduled_backup.py', startup)
         instructions = (ROOT / 'docs/deploying-a-new-server.md').read_text()

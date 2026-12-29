@@ -21,14 +21,14 @@ class FakeStorage:
         self.fail_first_data_download = False
         self.corrupt_data_download = False
         self.data_downloads = 0
-        self.expected_acl_mode = 'private'
+        self.uniform_bucket_level_access = True
         self.public_access_prevention = 'enforced'
 
     def __call__(self, args, billing_project, **kwargs):
         if args[:2] == ['buckets', 'describe']:
             return subprocess.CompletedProcess(args, 0, json.dumps({
                 'public_access_prevention': self.public_access_prevention,
-                'uniform_bucket_level_access': self.expected_acl_mode == 'uniform',
+                'uniform_bucket_level_access': self.uniform_bucket_level_access,
             }), '')
         if args[:2] == ['objects', 'describe']:
             uri = args[2]
@@ -43,7 +43,7 @@ class FakeStorage:
         if args[0] != 'cp':
             raise AssertionError(args)
         if args[-1].startswith('gs://'):
-            assert ('--predefined-acl=private' in args) == (self.expected_acl_mode == 'private')
+            assert not any(arg.startswith('--predefined-acl') for arg in args)
             assert '--if-generation-match=0' in args
             source, uri = Path(args[-2]), args[-1]
             if uri in self.objects:
@@ -142,22 +142,19 @@ class CutoverHistoryTest(unittest.TestCase):
         self.assertEqual(stopped.call_count, 2)
 
     def test_uniform_bucket_upload_and_restore(self):
-        self.storage.expected_acl_mode = 'uniform'
-        ref = cutover.publish(self.make_snapshot(), 'test-private-bucket', '', acl_mode='uniform')
+        ref = cutover.publish(self.make_snapshot(), 'test-private-bucket', '')
         destination = self.root / 'uniform.sqlite'
         with mock.patch.object(cutover, 'require_stopped'):
             cutover.install(ref, destination, 'sdow.service', getpass.getuser(), '', 3, False)
         self.assertEqual(cutover.inspect_database(destination), 1)
 
     def test_publish_rejects_bucket_without_public_access_prevention(self):
-        self.storage.expected_acl_mode = 'uniform'
         self.storage.public_access_prevention = 'inherited'
         with self.assertRaisesRegex(ValueError, 'public access prevention'):
-            cutover.publish(self.make_snapshot(), 'test-public-bucket', '', acl_mode='uniform')
+            cutover.publish(self.make_snapshot(), 'test-public-bucket', '')
         self.assertEqual(self.storage.objects, {})
 
     def test_publish_rechecks_bucket_before_manifest_upload(self):
-        self.storage.expected_acl_mode = 'uniform'
         original = self.storage.__call__
         def change_after_upload(args, billing_project, **kwargs):
             result = original(args, billing_project, **kwargs)
@@ -166,12 +163,13 @@ class CutoverHistoryTest(unittest.TestCase):
             return result
         with mock.patch.object(cutover, 'run_gcloud', side_effect=change_after_upload):
             with self.assertRaisesRegex(ValueError, 'public access prevention'):
-                cutover.publish(self.make_snapshot(), 'test-private-bucket', '', acl_mode='uniform')
+                cutover.publish(self.make_snapshot(), 'test-private-bucket', '')
         self.assertEqual(len(self.storage.objects), 1)
 
-    def test_publish_rejects_access_mode_mismatch(self):
-        with self.assertRaisesRegex(ValueError, 'access mode'):
-            cutover.publish(self.make_snapshot(), 'test-private-bucket', '', acl_mode='uniform')
+    def test_publish_rejects_non_uniform_bucket(self):
+        self.storage.uniform_bucket_level_access = False
+        with self.assertRaisesRegex(ValueError, 'uniform bucket-level access'):
+            cutover.publish(self.make_snapshot(), 'test-private-bucket', '')
         self.assertEqual(self.storage.objects, {})
 
     def test_publish_fails_closed_if_bucket_metadata_is_unavailable(self):

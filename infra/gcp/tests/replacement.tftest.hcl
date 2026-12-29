@@ -1,5 +1,9 @@
 # All Google resources are mocked; this never contacts or modifies GCP.
-mock_provider "google" {}
+mock_provider "google" {
+  mock_data "google_storage_bucket" {
+    defaults = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
+  }
+}
 
 variables {
   project_id          = "sdow-test"

@@ -1,4 +1,8 @@
-mock_provider "google" {}
+mock_provider "google" {
+  mock_data "google_storage_bucket" {
+    defaults = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
+  }
+}
 
 variables {
   ssh_public_key = "ssh-ed25519 AAAA-test"

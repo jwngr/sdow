@@ -130,23 +130,6 @@ variable "cutover_bucket" {
     error_message = "cutover_bucket must be empty or a valid bucket name"
   }
 }
-variable "cutover_acl_mode" {
-  description = "Transfer bucket access mode. Empty uses backup_acl_mode."
-  type        = string
-  default     = ""
-  validation {
-    condition     = contains(["", "private", "uniform"], var.cutover_acl_mode)
-    error_message = "cutover_acl_mode must be empty, private, or uniform"
-  }
-}
-variable "backup_acl_mode" {
-  type    = string
-  default = "private"
-  validation {
-    condition     = contains(["private", "uniform"], var.backup_acl_mode)
-    error_message = "backup_acl_mode must be private or uniform"
-  }
-}
 variable "backup_billing_project" {
   type    = string
   default = ""

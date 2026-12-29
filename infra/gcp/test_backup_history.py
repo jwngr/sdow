@@ -33,8 +33,8 @@ class BackupTest(unittest.TestCase):
             root=Path(d);db=root/'history.sqlite';conn=sqlite3.connect(db)
             conn.execute('PRAGMA journal_mode=WAL');conn.execute('CREATE TABLE searches (value TEXT)')
             conn.execute("INSERT INTO searches VALUES ('keep')");conn.commit()
-            fake=FakeCloud();result=MODULE.backup(db,root/'work','private-bucket','billing-project','private',fake)
-            self.assertEqual(fake.params['predefinedAcl'],'private')
+            fake=FakeCloud();result=MODULE.backup(db,root/'work','private-bucket','billing-project',fake)
+            self.assertNotIn('predefinedAcl',fake.params)
             self.assertEqual(fake.params['ifGenerationMatch'],'0')
             self.assertRegex(result['object'], r'^backups/\d{8}-\d{4}/searches\.sql\.gz$')
             restored=sqlite3.connect(':memory:');restored.executescript(gzip.decompress(fake.payload).decode())
@@ -50,8 +50,8 @@ class BackupTest(unittest.TestCase):
                    datetime.datetime(2026,12,26,10,6,tzinfo=datetime.timezone.utc)]
             with mock.patch.object(MODULE.datetime, 'datetime') as clock:
                 clock.now.side_effect=times
-                first=MODULE.backup(db,root/'work','b','','uniform',FakeCloud())
-                second=MODULE.backup(db,root/'work','b','','uniform',FakeCloud())
+                first=MODULE.backup(db,root/'work','b','',FakeCloud())
+                second=MODULE.backup(db,root/'work','b','',FakeCloud())
             self.assertEqual(first['object'], 'backups/20261226-1005/searches.sql.gz')
             self.assertEqual(second['object'], 'backups/20261226-1006/searches.sql.gz')
 
@@ -69,18 +69,18 @@ class BackupTest(unittest.TestCase):
                 with self.subTest(status=status):
                     fake=CollisionCloud(status)
                     with self.assertRaisesRegex(RuntimeError, message):
-                        MODULE.backup(db,root/'work','b','','private',fake)
+                        MODULE.backup(db,root/'work','b','',fake)
                     self.assertEqual(len(fake.attempts), 1)
                     self.assertRegex(fake.attempts[0][0]['name'], r'^backups/\d{8}-\d{4}/searches\.sql\.gz$')
                     self.assertEqual(fake.attempts[0][0]['ifGenerationMatch'], '0')
-                    self.assertEqual(fake.attempts[0][0]['predefinedAcl'], 'private')
+                    self.assertNotIn('predefinedAcl', fake.attempts[0][0])
                     self.assertEqual(list((root/'work').iterdir()),[])
 
     def test_upload_failure_leaves_source_and_cleans_scratch(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);db=root/'history.sqlite'
             with sqlite3.connect(db) as c:c.execute('CREATE TABLE searches (value INTEGER)')
-            with self.assertRaises(RuntimeError):MODULE.backup(db,root/'work','b','','uniform',FakeCloud(True))
+            with self.assertRaises(RuntimeError):MODULE.backup(db,root/'work','b','',FakeCloud(True))
             with sqlite3.connect(db) as c:self.assertEqual(c.execute('SELECT count(*) FROM searches').fetchone()[0],0)
             self.assertEqual(list((root/'work').iterdir()),[])
 

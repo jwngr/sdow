@@ -1,7 +1,7 @@
 # All Google resources are mocked; this never contacts or modifies GCP.
 mock_provider "google" {
   mock_data "google_storage_bucket" {
-    defaults = { uniform_bucket_level_access = false, public_access_prevention = "enforced" }
+    defaults = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
   }
 }
 
@@ -25,6 +25,10 @@ run "without_cutover_access" {
     condition     = length(google_storage_bucket_iam_member.cutover_reader) == 0
     error_message = "Cutover read access must be disabled by default."
   }
+  assert {
+    condition     = google_storage_bucket_iam_member.backup_writer[0].condition[0].expression == "resource.name.startsWith('projects/_/buckets/sdow-test-backups/objects/backups/')"
+    error_message = "Backup writes must be scoped to the backups prefix."
+  }
 }
 
 run "grant_cutover_access" {
@@ -45,77 +49,50 @@ run "revoke_cutover_access" {
   command = plan
 }
 
-run "uniform_bucket_allowed_for_backups" {
+run "fine_grained_backup_rejected" {
   command = plan
-  variables { backup_acl_mode = "uniform" }
-  assert {
-    condition     = length(google_storage_bucket_iam_member.cutover_reader) == 0
-    error_message = "Uniform buckets remain available for backups without cutover access."
-  }
-}
-
-run "uniform_bucket_allowed_for_cutover" {
-  command = plan
-  variables {
-    backup_acl_mode     = "uniform"
-    cutover_read_access = true
-  }
   override_data {
-    target = data.google_storage_bucket.cutover[0]
-    values = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
+    target = data.google_storage_bucket.backup[0]
+    values = { uniform_bucket_level_access = false, public_access_prevention = "enforced" }
   }
-  assert {
-    condition     = length(google_storage_bucket_iam_member.cutover_writer) == 1
-    error_message = "Uniform cutover requires temporary write permission."
-  }
+  expect_failures = [data.google_storage_bucket.backup]
 }
 
-run "mismatched_bucket_mode_rejected_for_cutover" {
+run "public_backup_rejected" {
+  command = plan
+  override_data {
+    target = data.google_storage_bucket.backup[0]
+    values = { uniform_bucket_level_access = true, public_access_prevention = "inherited" }
+  }
+  expect_failures = [data.google_storage_bucket.backup]
+}
+
+run "fine_grained_bucket_rejected_for_cutover" {
   command = plan
   variables { cutover_read_access = true }
   override_data {
     target = data.google_storage_bucket.cutover[0]
-    values = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
+    values = { uniform_bucket_level_access = false, public_access_prevention = "enforced" }
   }
-  expect_failures = [google_storage_bucket_iam_member.cutover_reader]
-}
-
-run "uniform_base" {
-  command = apply
-  variables { backup_acl_mode = "uniform" }
-}
-
-run "uniform_grant_cutover_access" {
-  command = plan
-  variables {
-    backup_acl_mode     = "uniform"
-    cutover_read_access = true
-  }
-  override_data {
-    target = data.google_storage_bucket.cutover[0]
-    values = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
-  }
+  expect_failures = [data.google_storage_bucket.cutover]
 }
 
 run "public_transfer_bucket_rejected" {
   command = plan
   variables {
-    backup_acl_mode     = "uniform"
     cutover_read_access = true
   }
   override_data {
     target = data.google_storage_bucket.cutover[0]
     values = { uniform_bucket_level_access = true, public_access_prevention = "inherited" }
   }
-  expect_failures = [google_storage_bucket_iam_member.cutover_reader, google_storage_bucket_iam_member.cutover_metadata, google_storage_bucket_iam_member.cutover_writer]
+  expect_failures = [data.google_storage_bucket.cutover]
 }
 
 run "shared_transfer_bucket" {
   command = plan
   variables {
-    backup_acl_mode     = "uniform"
     cutover_bucket      = "sdow-shared-transfer"
-    cutover_acl_mode    = "uniform"
     cutover_read_access = true
   }
   override_data {
@@ -127,25 +104,15 @@ run "shared_transfer_bucket" {
     error_message = "Both cutover grants must target the shared transfer bucket."
   }
   assert {
+    condition     = google_storage_bucket_iam_member.cutover_metadata[0].bucket == "sdow-shared-transfer" && google_storage_bucket_iam_member.cutover_metadata[0].role == "roles/storage.legacyBucketReader"
+    error_message = "Cutover access must include bucket metadata access."
+  }
+  assert {
     condition     = google_storage_bucket_iam_member.cutover_writer[0].condition[0].expression == "resource.name.startsWith('projects/_/buckets/sdow-shared-transfer/objects/cutovers/')"
     error_message = "Cutover writes must be scoped to the shared bucket's cutovers prefix."
   }
   assert {
     condition     = google_storage_bucket_iam_member.cutover_reader[0].condition[0].expression == "resource.name == 'projects/_/buckets/sdow-shared-transfer' || resource.name.startsWith('projects/_/buckets/sdow-shared-transfer/objects/cutovers/')"
     error_message = "Uniform cutover reads must be scoped to the transfer prefix while allowing bucket listing."
-  }
-}
-
-run "separate_fine_grained_transfer_bucket" {
-  command = plan
-  variables {
-    backup_acl_mode     = "uniform"
-    cutover_bucket      = "sdow-shared-transfer"
-    cutover_acl_mode    = "private"
-    cutover_read_access = true
-  }
-  assert {
-    condition     = google_storage_bucket_iam_member.cutover_writer[0].bucket == "sdow-shared-transfer" && length(google_storage_bucket_iam_member.cutover_writer[0].condition) == 0
-    error_message = "A separate fine-grained transfer bucket needs temporary bucket-wide create access."
   }
 }

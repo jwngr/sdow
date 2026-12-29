@@ -37,7 +37,7 @@ class BundleTest(unittest.TestCase):
                 self.assertEqual(archive.extractfile('requirements.lock').read(),
                                  (Path(__file__).resolve().parents[2] / 'infra/gcp/requirements.lock').read_bytes())
                 self.assertNotIn('sdow/breadth_first_search.py', names)
-                self.assertIn('rust_search.rs', names)
+                self.assertNotIn('rust_search.rs', names)
                 self.assertEqual(archive.getmember('rust-search').mode, 0o755)
                 self.assertEqual(archive.extractfile('rust-search').read(), binary.read_bytes())
                 self.assertIn('deploy/nginx-https.conf', names)

@@ -29,7 +29,7 @@ The command should print the rehearsal VM’s hostname and your OS Login usernam
 ## Prepare the release rehearsal
 
 1. Match production’s Debian image, machine class, and disk size. Use a shared private artifact bucket and a separate private backup bucket per VM. Give each VM’s service account read access to the artifacts, write access to its backups, and Cloud Logging access.
-2. Bootstrap the first VM with a synthetic packed graph and metadata, the original application bundle, `allow_empty_history = true`, offline search, and hostname `lab.invalid`. Render the [startup script](../infra/gcp/startup.sh) with the substitutions in the [GCP module](../infra/gcp/main.tf). Wait for `BOOTSTRAP_COMPLETE` and leave the backup timer off. Trust a private test certificate for `lab.invalid` on the VM and install it with `/opt/sdow/deploy/install_tls.sh`.
+2. Bootstrap the first VM with a synthetic packed graph and metadata, a CI bundle with the prebuilt worker, `allow_empty_history = true`, offline search, and hostname `lab.invalid`. Render the [startup script](../infra/gcp/startup.sh) with the substitutions in the [GCP module](../infra/gcp/main.tf). Wait for `BOOTSTRAP_COMPLETE` and leave the backup timer off. Trust a private test certificate for `lab.invalid` on the VM and install it with `/opt/sdow/deploy/install_tls.sh`.
 3. Attach a reserved staging external IP to the first VM and record it in `/etc/sdow/active-backup-ip`. The release tooling checks address ownership. Keep IAP-only ingress throughout and leave public DNS alone.
 4. Create a [private release target file](deploying-backend-code.md#prepare) with the VM ID, an offline probe with a known path, and the OS Login username, SSH key, and verified host entry from your IAP connection. Run a synthetic search and start `sdow-backup.service` manually. Restore the backup into a separate SQLite database and check its integrity and row count. Start `sdow-health.service` and verify HTTPS from the VM with `curl --fail --resolve lab.invalid:443:127.0.0.1 https://lab.invalid/ok`.
 5. Publish the bootstrap release, adopt its bundle with `deploy --artifact`, then deploy a compatible revision. Check `status` for two distinct managed releases. Keep a loopback `/ok` probe running during activation. The fault harness expects 1–1,000 synthetic history rows.
@@ -45,6 +45,8 @@ sudo python3 rehearse_release.py --disposable-instance-id "$INSTANCE_ID"
 The harness checks the instance metadata, backup marker, release state and pause condition before injecting failures. It exercises a bad download checksum, a scratch release missing its Rust worker, an incorrect expected path after a real search, a systemd start failure and an interruption immediately before verification. The interruption uses a Python exception. It does not simulate power loss.
 
 The first two cases must leave the serving release alone. Every switch failure must return to the original active release with the same release record, intact earlier history rows, unchanged dataset and bootstrap marker, and a working search. If interrupted, inspect `status` and use the documented recovery procedure before retrying.
+
+Check `systemctl show sdow-trial -p NoNewPrivileges -p PrivateTmp -p ProtectHome -p ProtectSystem -p ReadWritePaths` on both VMs. Verify that the API can read the graph, launch the worker, write SQLite history under `/var/lib/sdow`, and reach the services it needs. Confirm the installed worker matches the CI bundle and test rollback without a compiler.
 
 ## Verify rollback and the cutover
 

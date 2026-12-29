@@ -38,7 +38,7 @@ These nginx limits and the four-thread Gunicorn configuration are current on the
 
 ## Prepare artifacts
 
-Download `app.tar.gz` from the `backend-app-COMMIT` artifact of a successful Backend CI push run on `main`. Use the same bundle for provisioning and in-place releases. The pinned startup script still compiles the bundled source on a fresh VM, and in-place releases run the bundled executable. Calculate the bundle's SHA-256, then compress the matching graph and metadata and calculate their uncompressed SHA-256 values.
+Download `app.tar.gz` from the `backend-app-COMMIT` artifact of a successful Backend CI push run on `main`. Use the same bundle for provisioning and in-place releases. Both paths require the CI-built Linux x86-64 executable on new VMs. Keep older startup scripts paired with their original bundles. Calculate the bundle's SHA-256, then compress the matching graph and metadata and calculate their uncompressed SHA-256 values.
 
 ```sh
 gh run download RUN_ID --repo jwngr/sdow --name backend-app-COMMIT --dir /path/to/new
@@ -61,9 +61,11 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 
 ## Backups and health
 
-The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Uniform bucket access uses `backup_acl_mode = "uniform"`. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's backup timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
+The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Backup and transfer buckets must use uniform access and explicitly enforce public access prevention. The Terraform operator needs permission to read bucket metadata. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's backup timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
 
-For replacement cutover, use the candidate's private uniform-access backup bucket as the shared transfer bucket. Set `cutover_bucket`, `cutover_acl_mode = "uniform"`, and `cutover_read_access = true` on both VM modules; temporary object read/create grants are limited to `cutovers/`, while the modules also grant bucket object listing and metadata access. The [replacement procedure](../../docs/deploying-a-new-server.md) explains this workflow and the fine-grained bucket alternative. These settings affect temporary IAM grants without changing either VM's backup configuration.
+For replacement cutover, use the candidate's private uniform-access backup bucket as the shared transfer bucket. Set `cutover_bucket` and `cutover_read_access = true` on both VM modules; temporary object read/create grants are limited to `cutovers/`, while the modules also grant bucket object listing and metadata access. The [replacement procedure](../../docs/deploying-a-new-server.md) explains this workflow. These settings affect temporary IAM grants without changing either VM's backup configuration.
+
+Daily backups start at 09:00 UTC with up to ten minutes of jitter. Health checks flag backups older than 36 hours to allow for scheduling and completion. Deploy and restore still require a verified backup within 24 hours. Run and verify a fresh backup if necessary.
 
 The health check reports problems with the service, disk space, backup freshness and certificate. It writes fixed failure codes to the `sdow-health` Cloud Logging log; the HTTPS health signal continues to work if logging fails. Python application logs go to Cloud Logging without HTTP request metadata. Gunicorn output is available through `journalctl -u sdow-trial.service` and can include request URLs; keep it private. See the [storage guide](../../docs/storage.md) for application log details.
 

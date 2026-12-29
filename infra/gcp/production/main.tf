@@ -27,10 +27,6 @@ variable "cutover_bucket" {
   type    = string
   default = ""
 }
-variable "cutover_acl_mode" {
-  type    = string
-  default = ""
-}
 
 # Keep the resource addresses from the candidate state after promotion.
 resource "google_storage_bucket" "candidate_backups" {
@@ -57,10 +53,8 @@ module "sdow" {
   artifact_bucket     = "sdow-prod-deployments"
   artifact_prefix     = "20261201/${local.deployment_id}"
   backup_bucket       = google_storage_bucket.candidate_backups.name
-  backup_acl_mode     = "uniform"
   cutover_read_access = var.cutover_read_access
   cutover_bucket      = var.cutover_bucket
-  cutover_acl_mode    = var.cutover_acl_mode
   service_account_id  = local.vm_name
   instance_names      = [local.vm_name]
   ssh_public_key      = var.ssh_public_key

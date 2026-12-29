@@ -20,19 +20,11 @@ variable "artifact_prefix" {
   default = ""
 }
 variable "backup_bucket" { type = string }
-variable "backup_acl_mode" {
-  type    = string
-  default = "uniform"
-}
 variable "cutover_read_access" {
   type    = bool
   default = false
 }
 variable "cutover_bucket" {
-  type    = string
-  default = ""
-}
-variable "cutover_acl_mode" {
   type    = string
   default = ""
 }
@@ -72,7 +64,6 @@ module "sdow" {
   backup_bucket                      = var.backup_bucket
   cutover_read_access                = var.cutover_read_access
   cutover_bucket                     = var.cutover_bucket
-  cutover_acl_mode                   = var.cutover_acl_mode
   backup_billing_project             = var.backup_billing_project
   service_account_id                 = var.service_account_id
   instance_names                     = var.instance_names
@@ -82,7 +73,6 @@ module "sdow" {
   metadata_sha256                    = var.metadata_sha256
   hostname                           = var.hostname
   public_network_tags                = var.public_network_tags
-  backup_acl_mode                    = var.backup_acl_mode
   uptime_alert_check_id              = var.uptime_alert_check_id
   uptime_alert_notification_channels = var.uptime_alert_notification_channels
   uptime_alert_enabled               = var.uptime_alert_enabled

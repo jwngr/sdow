@@ -196,7 +196,7 @@ class PreparationTest(unittest.TestCase):
         worker = path / 'rust-search'
         self.assertEqual(worker.read_bytes(), binary.read_bytes())
         self.assertTrue(os.access(worker, os.X_OK))
-        self.assertTrue((path / 'rust_search.rs').is_file())
+        self.assertFalse((path / 'rust_search.rs').exists())
         self.assertEqual([call.args[0][0] for call in run.call_args_list],
                          ['python3', 'venv/bin/pip', 'venv/bin/python', 'python3'])
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create a consistent SQLite backup and upload it without public object ACLs."""
+"""Create a consistent SQLite backup and upload it to a uniform-access bucket."""
 import base64
 import datetime
 import gzip
@@ -14,9 +14,7 @@ from pathlib import Path
 import requests
 
 
-def backup(source, work_dir, bucket, billing_project='', acl_mode='private', session=requests):
-    if acl_mode not in ('private', 'uniform'):
-        raise ValueError('unsupported ACL mode')
+def backup(source, work_dir, bucket, billing_project='', session=requests):
     source = Path(source)
     work_dir = Path(work_dir)
     if not source.is_file():
@@ -50,8 +48,6 @@ def backup(source, work_dir, bucket, billing_project='', acl_mode='private', ses
         stamp = now.strftime('%Y%m%d-%H%M')
         name = f'backups/{stamp}/searches.sql.gz'
         params = {'uploadType': 'media', 'name': name, 'ifGenerationMatch': '0'}
-        if acl_mode == 'private':
-            params['predefinedAcl'] = 'private'
         if billing_project:
             params['userProject'] = billing_project
         url = f'https://storage.googleapis.com/upload/storage/v1/b/{bucket}/o'
@@ -70,8 +66,7 @@ def backup(source, work_dir, bucket, billing_project='', acl_mode='private', ses
 
 def main():
     report = backup(os.environ['SDOW_HISTORY_PATH'], os.environ['SDOW_BACKUP_WORKDIR'],
-                    os.environ['SDOW_BACKUP_BUCKET'], os.environ.get('SDOW_BILLING_PROJECT', ''),
-                    os.environ.get('SDOW_BACKUP_ACL_MODE', 'private'))
+                    os.environ['SDOW_BACKUP_BUCKET'], os.environ.get('SDOW_BILLING_PROJECT', ''))
     marker = Path(os.environ['SDOW_BACKUP_WORKDIR']) / 'last_backup.json'
     temp = marker.with_suffix('.tmp')
     temp.write_text(json.dumps({'timestamp': time.time(), **report}), encoding='utf-8')

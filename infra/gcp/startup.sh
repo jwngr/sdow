@@ -15,7 +15,6 @@ export SDOW_ALLOW_EMPTY_HISTORY='__ALLOW_EMPTY_HISTORY__'
 export SDOW_HOSTNAME='__SDOW_HOSTNAME__'
 export SDOW_BACKUP_BUCKET='__BACKUP_BUCKET__'
 export SDOW_BACKUP_BILLING_PROJECT='__BACKUP_BILLING_PROJECT__'
-export SDOW_BACKUP_ACL_MODE='__BACKUP_ACL_MODE__'
 started=$(date +%s)
 # A completed install contains checksum-verified immutable files. On reboot, check
 # identity and size without transferring or reading the full graph from storage.
@@ -28,7 +27,7 @@ try:
  assert m['digests']==expected
  for name in ('graph.bin','metadata.sqlite'):
   assert (Path('/opt/sdow/data')/name).stat().st_size==m['sizes'][name]
- assert Path('/opt/sdow/rust-search').is_file() and Path('/opt/sdow/venv/bin/gunicorn').is_file()
+ assert os.access('/opt/sdow/rust-search', os.X_OK) and Path('/opt/sdow/venv/bin/gunicorn').is_file()
 except (OSError,ValueError,KeyError,AssertionError):
  raise SystemExit(1)
 PY
@@ -46,7 +45,7 @@ fi
 systemctl stop sdow-trial.service 2>/dev/null || true
 rm -f /opt/sdow/.ready
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends python3 python3-venv rustc gcc ca-certificates curl nginx certbot openssl sysstat
+apt-get install -y -qq --no-install-recommends python3 python3-venv ca-certificates curl nginx certbot openssl sysstat
 # Enable Debian's sysstat timers for local system history.
 sed -i 's/^ENABLED=.*/ENABLED="true"/' /etc/default/sysstat
 systemctl enable --now sysstat
@@ -55,7 +54,10 @@ install -d -m 700 /var/lib/sdow
 install -d -m 755 /var/lib/sdow-control /var/www/sdow-acme /etc/sdow/tls
 printf '%s' '__DOWNLOAD_ARTIFACTS_BASE64__' | base64 -d > /run/sdow-download-artifacts.py
 python3 /run/sdow-download-artifacts.py
+# A retry must not pick up a worker left by an interrupted installation.
+rm -f /opt/sdow/rust-search
 tar -xzf /opt/sdow/app.tar.gz -C /opt/sdow
+test -x /opt/sdow/rust-search
 test -f /opt/sdow/deploy/nginx-http.conf
 sed "s/__HOST_PLACEHOLDER__/$SDOW_HOSTNAME/g" /opt/sdow/deploy/nginx-http.conf > /etc/nginx/sites-available/sdow-http
 ln -sfn /etc/nginx/sites-available/sdow-http /etc/nginx/sites-enabled/sdow-http
@@ -63,8 +65,7 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl enable --now nginx
 python3 -m venv /opt/sdow/venv
-/opt/sdow/venv/bin/pip install --disable-pip-version-check --require-hashes -r /opt/sdow/requirements.lock
-rustc --edition=2021 -O /opt/sdow/rust_search.rs -o /opt/sdow/rust-search
+/opt/sdow/venv/bin/pip install --disable-pip-version-check --require-hashes --only-binary=:all: -r /opt/sdow/requirements.lock
 if ! id sdowtrial >/dev/null 2>&1; then useradd --system --home-dir /var/lib/sdow --shell /usr/sbin/nologin sdowtrial; fi
 if [ ! -e /var/lib/sdow/searches.sqlite ] && [ "$SDOW_ALLOW_EMPTY_HISTORY" = "1" ]; then
  /opt/sdow/venv/bin/python - <<'PY'
@@ -82,6 +83,11 @@ ConditionPathExists=/opt/sdow/.ready
 ConditionPathExists=/var/lib/sdow/searches.sqlite
 [Service]
 User=sdowtrial
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sdow
 WorkingDirectory=/opt/sdow
 Environment=SDOW_DATA_DIR=/opt/sdow/data
 Environment=SDOW_SEARCHES_DATABASE=/var/lib/sdow/searches.sqlite
@@ -110,7 +116,6 @@ Environment=SDOW_HISTORY_PATH=/var/lib/sdow/searches.sqlite
 Environment=SDOW_BACKUP_WORKDIR=/var/lib/sdow
 Environment=SDOW_BACKUP_BUCKET=$SDOW_BACKUP_BUCKET
 Environment=SDOW_BILLING_PROJECT=$SDOW_BACKUP_BILLING_PROJECT
-Environment=SDOW_BACKUP_ACL_MODE=$SDOW_BACKUP_ACL_MODE
 ExecStart=/usr/bin/flock --nonblock /var/lib/sdow/.backup.lock /opt/sdow/venv/bin/python /opt/sdow/deploy/backup_history.py
 UNIT
  cat > /etc/systemd/system/sdow-scheduled-backup.service <<'UNIT'
@@ -122,9 +127,9 @@ ExecStart=/opt/sdow/venv/bin/python /opt/sdow/deploy/scheduled_backup.py
 UNIT
  cat > /etc/systemd/system/sdow-backup.timer <<'UNIT'
 [Unit]
-Description=Weekly SDOW history backup
+Description=Daily SDOW history backup
 [Timer]
-OnCalendar=Sun 09:00:00 UTC
+OnCalendar=*-*-* 09:00:00 UTC
 Persistent=true
 RandomizedDelaySec=10m
 Unit=sdow-scheduled-backup.service

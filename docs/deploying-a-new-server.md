@@ -2,6 +2,12 @@
 
 Prepare and verify a candidate before moving production traffic. The [GCP deployment guide](../infra/gcp/README.md) covers artifact preparation and Terraform configuration. The [storage guide](storage.md) describes bucket access and retention. Do not apply a Terraform plan that replaces the active VM in place.
 
+## Before changing the bootstrap
+
+Keep the serving deployment on its original Terraform revision, inputs and state through cutover. A change to the startup script would replace that VM. Apply the new bootstrap only to a separate candidate with a new state prefix. Use each VM's own Terraform revision for temporary IAM grants and verify that both plans change only the expected bucket grants.
+
+New VMs require a CI bundle containing the executable worker. Check the active and previous releases before promotion. If either is source-only, first deploy compatible prebuilt releases on the serving VM until both rollback and restore can run without a compiler. Retain the previous disk and its original bootstrap artifacts for recovery. Test both releases in staging.
+
 ## Prepare the candidate
 
 Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application.
@@ -17,9 +23,8 @@ Use the Wikipedia dataset date and deployment identifier for the artifact path. 
 
 1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket with uniform bucket-level access, and durable Terraform state. Use a new backup bucket for the candidate so disposable and live histories cannot collide. Keep the scheduled backup timer disabled until promotion. Keep the current VM and its artifacts available for rollback.
 2. Prevent public access while testing. The default bootstrap leaves the service stopped with `HISTORY_RESTORE_REQUIRED`. Follow [Restore a candidate](deploying-backend-code.md#restore-a-candidate) to initialize disposable history, install TLS, verify the isolated backup, restore the selected application and reboot. Complete search probes before the final history copy. Keep the live VM running throughout preparation.
-3. Install Python, `fuser`, and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` to each. Use the candidate's private uniform-access backup bucket as the shared transfer bucket. The transfer bucket must have `public_access_prevention = "enforced"` in either mode. Set `cutover_bucket` to that bucket, `cutover_acl_mode = "uniform"`, and `cutover_read_access = true` on both VM modules. The temporary object read and create grants are limited to `cutovers/`; the modules also grant bucket object listing and metadata access. Do not change the active VM's `backup_bucket` to transfer history, because that forces a VM replacement. Review the IAM plans and verify access before the maintenance window.
-4. If using an existing fine-grained private backup bucket instead, set `cutover_bucket` to that same bucket, `cutover_acl_mode = "private"`, and `cutover_read_access = true` on both VM modules. Temporary object grants cover the whole bucket. Keep the existing bucket configuration through cutover; retire the old bucket and its ACL configuration with the old VM during its next replacement.
-5. Confirm free disk space for a history snapshot on the old VM and an additional copy on the candidate. Use private directories. Check the project, zone, VM names, reserved IP, certificate, health checks, backup timer and rollback plan.
+3. Install Python, `fuser`, and the Google Cloud CLI on both VMs, and copy `scripts/cutover_history.py` to each. Use the candidate's private uniform-access backup bucket as the shared transfer bucket. The transfer bucket must have `public_access_prevention = "enforced"`. Set `cutover_bucket` to that bucket and `cutover_read_access = true` on both VM modules. The temporary object read and create grants are limited to `cutovers/`; the modules also grant bucket object listing and metadata access. Do not change the active VM's `backup_bucket` to transfer history, because that forces a VM replacement. Review the IAM plans and verify access before the maintenance window.
+4. Confirm free disk space for a history snapshot on the old VM and an additional copy on the candidate. Use private directories. Check the project, zone, VM names, reserved IP, certificate, health checks, backup timer and rollback plan.
 
 Use [Let's Encrypt staging](https://letsencrypt.org/docs/staging-environment/) when testing or troubleshooting certificate issuance, such as with Certbot's `--dry-run`, to avoid using the production issuance limit. Staging certificates are not publicly trusted and do not pass the normal certificate verification. Once the candidate is ready, obtain and verify a production certificate before moving traffic; never install a staging certificate on the public server.
 
@@ -47,10 +52,10 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
 
    ```sh
    python3 cutover_history.py snapshot --source /var/lib/sdow/searches.sqlite --directory /path/to/private/snapshots --stopped-service sdow-trial.service
-   python3 cutover_history.py publish --manifest /path/to/private/snapshots/history-....json --bucket TRANSFER_BUCKET --acl-mode uniform
+   python3 cutover_history.py publish --manifest /path/to/private/snapshots/history-....json --bucket TRANSFER_BUCKET
    ```
 
-   Replace `TRANSFER_BUCKET` with the shared transfer bucket selected above. Use `--acl-mode private` when using the fine-grained bucket alternative. If it uses Requester Pays, pass `--billing-project` and ensure both identities can use that billing project. Save the generation-pinned manifest URI printed by `publish`. The helper checks that the source service is stopped before and after snapshotting. It verifies the snapshot and uploads immutable objects. Keep the old writer stopped throughout the remaining steps.
+   Replace `TRANSFER_BUCKET` with the shared transfer bucket selected above. If it uses Requester Pays, pass `--billing-project` and ensure both identities can use that billing project. Save the generation-pinned manifest URI printed by `publish`. The helper checks that the source service is stopped before and after snapshotting. It verifies the snapshot and uploads immutable objects. Keep the old writer stopped throughout the remaining steps.
 3. Stop the candidate service and all other writers. Install the snapshot using its exact manifest URI:
 
    ```sh
