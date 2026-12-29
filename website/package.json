@@ -22,6 +22,7 @@
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.1",
+    "playwright": "1.66.1",
     "prettier": "3.10.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-eslint": "8.77.0",

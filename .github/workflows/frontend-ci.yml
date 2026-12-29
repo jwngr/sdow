@@ -22,6 +22,7 @@ jobs:
   frontend-ci:
     outputs:
       measurements: ${{ steps.metrics.outputs.measurements }}
+      transfer: ${{ steps.transfer.outputs.measurements }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -47,6 +48,22 @@ jobs:
           start=$(date +%s%N)
           npm run build
           echo "duration_ms=$(( ($(date +%s%N) - start) / 1000000 ))" >> "$GITHUB_OUTPUT"
+      - name: Install measurement browser
+        id: browser
+        continue-on-error: true
+        working-directory: website
+        run: npx playwright install --with-deps chromium
+      - name: Measure page transfer
+        id: transfer
+        if: steps.browser.outcome == 'success'
+        continue-on-error: true
+        working-directory: website
+        run: |
+          measurements=$(node scripts/measure-transfer.mjs)
+          echo "measurements=$measurements" >> "$GITHUB_OUTPUT"
+      - name: Check page measurement on pull requests
+        if: github.event_name == 'pull_request' && (steps.browser.outcome != 'success' || steps.transfer.outcome != 'success')
+        run: exit 1
       - name: Measure frontend
         id: metrics
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -80,6 +97,7 @@ jobs:
         env:
           RUN_BEACON_TOKEN: ${{ secrets.RUN_BEACON_TOKEN }}
           MEASUREMENTS: ${{ needs.frontend-ci.outputs.measurements }}
+          TRANSFER: ${{ needs.frontend-ci.outputs.transfer }}
         run: |
           if [[ -z "$RUN_BEACON_TOKEN" ]]; then
             echo "::warning::Runbeacon is not configured"
@@ -100,7 +118,21 @@ jobs:
                 "code.typescript_lines": .[3],
                 "code.typescript_files": .[4]
               }
-            }]}')
+            }]} |
+            if env.TRANSFER == "" then . else
+              (env.TRANSFER | fromjson | select(type == "array" and length == 3 and
+                all(.[]; type == "number" and . >= 0 and . <= 9007199254740991 and . == floor))) as $transfer |
+              .runs[0].metrics += {
+                "pwa.initial_js_transfer_bytes": $transfer[0],
+                "pwa.first_search_js_transfer_bytes": $transfer[1],
+                "pwa.initial_page_transfer_bytes": $transfer[2]
+              } |
+              .runs[0].units = {
+                "pwa.initial_js_transfer_bytes": "bytes",
+                "pwa.first_search_js_transfer_bytes": "bytes",
+                "pwa.initial_page_transfer_bytes": "bytes"
+              }
+            end')
           response=$(printf 'Authorization: Bearer %s\n' "$RUN_BEACON_TOKEN" | \
             curl --disable --proto '=https' --fail --silent --show-error --max-time 15 --retry 2 \
               --header @- --json "$payload" \
