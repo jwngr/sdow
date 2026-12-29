@@ -13,6 +13,62 @@ from scripts import deploy_gcp_app as cli
 from infra.gcp import release_command as command
 
 
+class RevisionArtifactTest(unittest.TestCase):
+    def test_retry_after_partial_upload_and_record_same_content_from_two_revisions(self):
+        bucket = mock.Mock(name='bucket')
+        bucket.name = 'example-apps'
+        digest = 'd'*64
+        bundle_name = f'apps/{digest}/app.tar.gz'
+        first = 'a'*40
+        second = 'b'*40
+        first_record = f'apps/{digest}/revisions/{first}.json'
+        second_record = f'apps/{digest}/revisions/{second}.json'
+        objects = {}
+
+        def blob(name):
+            obj = mock.Mock()
+            obj.generation = 123
+
+            def upload(filename, *, if_generation_match):
+                self.assertEqual(if_generation_match, 0)
+                if name in objects:
+                    raise cli.PreconditionFailed('already present')
+                if name == first_record and not fail_once:
+                    fail_once.append(name)
+                    raise OSError('interrupted')
+                objects[name] = Path(filename).read_bytes()
+
+            def download(*, if_generation_match):
+                self.assertEqual(if_generation_match, obj.generation)
+                return objects[name]
+
+            obj.upload_from_filename.side_effect = upload
+            obj.download_as_bytes.side_effect = download
+            return obj
+
+        def bundle(revision, temp):
+            (temp / 'app.tar.gz').write_bytes(b'app')
+            return digest
+
+        fail_once = []
+        bucket.blob.side_effect = blob
+        bucket.get_blob.side_effect = lambda name: blob(name) if name in objects else None
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with mock.patch.object(cli, 'bundle', side_effect=bundle):
+            with self.assertRaises(OSError):
+                cli.revision_artifact(bucket, first, temp)
+            self.assertEqual(objects, {bundle_name: b'app'})
+            uri, digest = cli.revision_artifact(bucket, first, temp)
+            self.assertEqual(cli.revision_artifact(bucket, second, temp), (uri, digest))
+            self.assertEqual(cli.revision_artifact(bucket, first, temp), (uri, digest))
+            for name, commit in ((first_record, first), (second_record, second)):
+                self.assertEqual(json.loads(objects[name]), dict(revision=commit, digest=digest, uri=uri))
+            objects[bundle_name] = b'wrong'
+            with self.assertRaisesRegex(ValueError, 'Stored release file does not match'):
+                cli.revision_artifact(bucket, first, temp)
+            self.assertEqual(objects[bundle_name], b'wrong')
+
+
 class CommandTest(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

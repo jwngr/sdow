@@ -124,6 +124,17 @@ def upload(bucket, path, name):
             raise ValueError('Stored release file does not match the CI release') from error
 
 
+def revision_artifact(bucket, revision, temp):
+    digest = bundle(revision, temp)
+    prefix = f'apps/{digest}'
+    uri = f'gs://{bucket.name}/{prefix}/app.tar.gz'
+    upload(bucket, temp / 'app.tar.gz', prefix + '/app.tar.gz')
+    revision_file = temp / 'revision.json'
+    revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
+    upload(bucket, revision_file, f'{prefix}/revisions/{revision}.json')
+    return uri, digest
+
+
 CANDIDATE_ACTIONS = ('init-candidate', 'restore')
 
 
@@ -217,14 +228,7 @@ def main():
         if args.action == 'deploy':
             if revision:
                 with tempfile.TemporaryDirectory() as tmp:
-                    temp = Path(tmp)
-                    digest = bundle(revision, temp)
-                    prefix = f'apps/{digest}'
-                    uri = f"gs://{target['bucket']}/{prefix}/app.tar.gz"
-                    upload(bucket, temp / 'app.tar.gz', prefix + '/app.tar.gz')
-                    revision_file = temp / 'revision.json'
-                    revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
-                    upload(bucket, revision_file, f'{prefix}/revisions/{revision}.json')
+                    uri, digest = revision_artifact(bucket, revision, Path(tmp))
             print('Artifact', uri + '#' + digest, flush=True)
             new = releases.artifact(target['bucket'], uri, digest)
         result = change(target, args.action, bucket, record, generation, new, serving=serving)
