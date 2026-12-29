@@ -1,0 +1,33 @@
+.title {
+  margin: 20px auto;
+  text-align: center;
+  font-size: 32px;
+  font-weight: bold;
+  color: var(--dark-green);
+
+  @media (max-width: 600px) {
+    font-size: 28px;
+  }
+}
+
+.blogPostCardWrapper {
+  a {
+    font-size: 28px;
+
+    @media (max-width: 600px) {
+      font-size: 24px;
+    }
+  }
+}
+
+.blogPostDate {
+  font-size: 16px;
+  margin: 12px 0;
+  color: var(--dark-green);
+}
+
+.blogPostDescription {
+  font-size: 20px;
+  line-height: 1.5;
+  color: var(--dark-green);
+}

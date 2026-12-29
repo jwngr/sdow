@@ -1,0 +1,111 @@
+.aboutDialog {
+  position: fixed;
+  inset: 60px 20px auto auto;
+  max-height: calc(100% - 80px);
+  width: 400px;
+  padding: 12px;
+  text-align: justify;
+  border: solid 3px var(--dark-green);
+  background: var(--creme);
+
+  &::backdrop {
+    background: rgb(255 255 255 / 75%);
+  }
+
+  button {
+    float: right;
+    margin-left: 8px;
+    width: 28px;
+    height: 28px;
+    background: transparent;
+    border: 0;
+    color: var(--dark-green);
+    cursor: pointer;
+    font-size: 24px;
+    line-height: 1;
+  }
+
+  :focus-visible {
+    outline: 2px solid currentColor;
+  }
+
+  p {
+    font-size: 16px;
+    font-family: 'Quicksand';
+    line-height: 1.5;
+    margin-bottom: 12px;
+  }
+
+  p:last-of-type {
+    margin-bottom: 0;
+  }
+
+  a,
+  a:visited {
+    color: var(--dark-green);
+    transition: color 0.5s;
+  }
+
+  a:hover {
+    color: var(--red);
+  }
+
+  @media (max-width: 600px) {
+    width: 80%;
+    inset: 104px auto auto 10%;
+    max-height: calc(100% - 124px);
+  }
+}
+
+.prompt {
+  margin: 16px;
+  font-size: 32px;
+  text-align: center;
+  color: var(--dark-green);
+
+  @media (max-width: 600px) {
+    margin: 12px;
+    font-size: 24px;
+  }
+}
+
+.inputFlexContainer {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 28px;
+
+  @media (max-width: 1200px) {
+    flex-direction: column;
+  }
+}
+
+.searchButton {
+  width: 240px;
+  height: 72px;
+  margin: 0 auto 40px;
+  font-size: 32px;
+  border-radius: 8px;
+
+  @media (max-width: 600px) {
+    width: 200px;
+    height: 60px;
+    font-size: 28px;
+  }
+}
+
+.errorMessage {
+  width: 700px;
+  margin: 40px auto;
+  font-size: 28px;
+  text-align: center;
+  line-height: 1.5;
+  color: var(--red);
+  text-shadow: black 1px 1px;
+
+  @media (max-width: 1200px) {
+    width: 70%;
+    font-size: 24px;
+  }
+}

@@ -1,0 +1,100 @@
+.graphWrapper {
+  width: 800px;
+  max-width: 800px;
+  height: 600px;
+  margin: 0 auto 40px auto;
+  position: relative;
+  background-color: var(--creme);
+  border: solid 3px var(--dark-green);
+
+  @media (max-width: 1200px) {
+    width: 90%;
+  }
+}
+
+.graphSvg {
+  cursor: grab;
+
+  &:active {
+    cursor: grabbing;
+  }
+
+  :global(.links) line {
+    stroke: #000;
+    stroke-width: 1px;
+    stroke-opacity: 0.6;
+  }
+
+  :global(.nodes) circle {
+    cursor: pointer;
+    stroke-width: 2px;
+  }
+
+  :global(.node-labels) text {
+    font-size: 10px;
+    font-family: 'Quicksand';
+  }
+}
+
+.legend {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border: solid 2px var(--dark-green);
+  background-color: var(--yellow);
+}
+
+.legendItem {
+  display: flex;
+  flex-direction: row;
+  margin-bottom: 8px;
+
+  &:last-of-type {
+    margin-bottom: 0;
+  }
+}
+
+.legendCircle {
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  margin-right: 4px;
+  border: solid 2px;
+}
+
+.legendLabel {
+  font-size: 12px;
+  font-family: 'Quicksand';
+}
+
+.instructions {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  padding: 6px;
+  border: solid 2px var(--dark-green);
+  background-color: var(--yellow);
+
+  & > p {
+    font-size: 12px;
+    font-family: 'Quicksand';
+  }
+}
+
+.resetButton {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 6px;
+  width: 40px;
+  height: 40px;
+  font-size: 16px;
+  border-radius: 4px;
+
+  svg {
+    stroke-width: 4;
+  }
+}

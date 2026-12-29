@@ -1,0 +1,23 @@
+.blogWrapper {
+  max-width: 740px;
+  padding: 4px 20px;
+  margin: 20px auto;
+  background-color: var(--creme);
+  border: solid 3px var(--dark-green);
+
+  @media (max-width: 600px) {
+    padding: 2px 16px;
+    margin-bottom: 0;
+    border: none;
+    border-top: solid 3px var(--dark-green);
+  }
+}
+
+.blogDivider {
+  border-top: solid 1px var(--dark-green);
+  margin: 20px auto;
+
+  &::after {
+    content: '';
+  }
+}

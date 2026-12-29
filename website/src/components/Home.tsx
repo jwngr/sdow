@@ -1,11 +1,11 @@
 import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
 import {useLocation, useNavigate} from 'react-router-dom';
-import styled from 'styled-components';
 
 import {fetchShortestPaths} from '../api';
 import {getRandomPageTitle} from '../utils';
 import {Button} from './common/Button';
 import {Logo} from './common/Logo';
+import styles from './Home.module.css';
 import {Loading} from './Loading';
 import {NavLinks} from './NavLinks';
 import {PageInput} from './PageInput';
@@ -23,128 +23,16 @@ const loadResults = () => (resultsModule ??= import('./Results'));
 
 class ResultsLoadError extends Error {}
 
-const AboutDialog = styled.dialog`
-  position: fixed;
-  inset: 60px 20px auto auto;
-  max-height: calc(100% - 80px);
-  width: 400px;
-  padding: 12px;
-  text-align: justify;
-  border: solid 3px ${({theme}) => theme.colors.darkGreen};
-  background: ${({theme}) => theme.colors.creme};
-
-  &::backdrop {
-    background: rgb(255 255 255 / 75%);
-  }
-
-  button {
-    float: right;
-    margin-left: 8px;
-    width: 28px;
-    height: 28px;
-    background: transparent;
-    border: 0;
-    color: ${({theme}) => theme.colors.darkGreen};
-    cursor: pointer;
-    font-size: 24px;
-    line-height: 1;
-  }
-
-  :focus-visible {
-    outline: 2px solid currentColor;
-  }
-
-  p {
-    font-size: 16px;
-    font-family: 'Quicksand';
-    line-height: 1.5;
-    margin-bottom: 12px;
-  }
-
-  p:last-of-type {
-    margin-bottom: 0;
-  }
-
-  a,
-  a:visited {
-    color: ${({theme}) => theme.colors.darkGreen};
-    transition: color 0.5s;
-  }
-
-  a:hover {
-    color: ${({theme}) => theme.colors.red};
-  }
-
-  @media (max-width: 600px) {
-    width: 80%;
-    inset: 104px auto auto 10%;
-    max-height: calc(100% - 124px);
-  }
-`;
-
-const P = styled.p`
-  margin: 16px;
-  font-size: 32px;
-  text-align: center;
-  color: ${({theme}) => theme.colors.darkGreen};
-
-  @media (max-width: 600px) {
-    margin: 12px;
-    font-size: 24px;
-  }
-`;
-
-const InputFlexContainer = styled.div`
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 28px;
-
-  @media (max-width: 1200px) {
-    flex-direction: column;
-  }
-`;
-
-const SearchButtonWrapper = styled(Button)`
-  width: 240px;
-  height: 72px;
-  margin: 0 auto 40px;
-  font-size: 32px;
-  border-radius: 8px;
-
-  @media (max-width: 600px) {
-    width: 200px;
-    height: 60px;
-    font-size: 28px;
-  }
-`;
-
-const ErrorMessageWrapper = styled.p`
-  width: 700px;
-  margin: 40px auto;
-  font-size: 28px;
-  text-align: center;
-  line-height: 1.5;
-  color: ${({theme}) => theme.colors.red};
-  text-shadow: black 1px 1px;
-
-  @media (max-width: 1200px) {
-    width: 70%;
-    font-size: 24px;
-  }
-`;
-
 const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
   const tokens = text.split('"');
 
   return (
-    <ErrorMessageWrapper>
+    <p className={styles.errorMessage}>
       {tokens.map((token, i) =>
         // Bold page titles in the provided error message.
         i % 2 === 0 ? <span key={i}>{token}</span> : <b key={i}>"{token}"</b>
       )}
-    </ErrorMessageWrapper>
+    </p>
   );
 };
 
@@ -285,7 +173,12 @@ export const Home: React.FC = () => {
 
       <NavLinks handleOpenModal={() => aboutDialog.current?.showModal()} />
 
-      <AboutDialog ref={aboutDialog} aria-label="About Six Degrees of Wikipedia" closedby="any">
+      <dialog
+        className={styles.aboutDialog}
+        ref={aboutDialog}
+        aria-label="About Six Degrees of Wikipedia"
+        closedby="any"
+      >
         <button type="button" aria-label="Close" onClick={() => aboutDialog.current?.close()}>
           ×
         </button>
@@ -311,16 +204,16 @@ export const Home: React.FC = () => {
         <p>
           Wikipedia data as of <b>December 1, 2026</b>
         </p>
-      </AboutDialog>
+      </dialog>
 
-      <P>Find the shortest paths from</P>
+      <p className={styles.prompt}>Find the shortest paths from</p>
       <form
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
           submitSearch(sourcePageTitle, targetPageTitle);
         }}
       >
-        <InputFlexContainer>
+        <div className={styles.inputFlexContainer}>
           <PageInput
             title={sourcePageTitle}
             setTitle={setSourcePageTitle}
@@ -340,9 +233,13 @@ export const Home: React.FC = () => {
             placeholderText={targetPagePlaceholderText}
             setPlaceholderText={setTargetPagePlaceholderText}
           />
-        </InputFlexContainer>
+        </div>
 
-        {isFetchingResults ? null : <SearchButtonWrapper type="submit">Go!</SearchButtonWrapper>}
+        {isFetchingResults ? null : (
+          <Button className={styles.searchButton} type="submit">
+            Go!
+          </Button>
+        )}
       </form>
 
       {errorMessage !== null ? (

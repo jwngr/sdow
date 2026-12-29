@@ -1,0 +1,84 @@
+.autosuggestWrapper {
+  width: 500px;
+  position: relative;
+
+  :global(.react-autosuggest__input) {
+    width: 100%;
+    height: 72px;
+    border: solid 3px var(--dark-green);
+    text-align: center;
+    font-size: 32px;
+    background-color: var(--creme);
+    padding: 12px;
+    text-overflow: ellipsis;
+
+    &::placeholder {
+      color: var(--dark-green);
+      opacity: 0.5;
+      transition: opacity 0.35s ease-in-out;
+    }
+
+    &:hover::placeholder {
+      opacity: 0.75;
+    }
+
+    &:focus::placeholder {
+      opacity: 0;
+    }
+  }
+
+  :global(.react-autosuggest__suggestion) {
+    padding: 10px;
+    cursor: pointer;
+    overflow: hidden;
+    border-bottom: solid 1px var(--gray);
+
+    &:last-of-type {
+      border-bottom: none;
+
+      &:global(.react-autosuggest__suggestion--highlighted) {
+        border-bottom-left-radius: 12px;
+        border-bottom-right-radius: 12px;
+      }
+    }
+  }
+
+  :global(.react-autosuggest__suggestion--highlighted) {
+    background-color: var(--gray);
+  }
+
+  :global(.react-autosuggest__suggestions-container) {
+    display: none;
+  }
+
+  :global(.react-autosuggest__suggestions-container--open) {
+    display: block;
+    position: absolute;
+    top: 69px;
+    width: 100%;
+    border: solid 3px var(--dark-green);
+    background-color: var(--creme);
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+    z-index: 2;
+  }
+
+  :global(.react-autosuggest__suggestions-list) {
+    margin: 0;
+    padding: 0;
+    list-style-type: none;
+  }
+
+  @media (max-width: 600px) {
+    width: 80%;
+
+    :global(.react-autosuggest__input) {
+      font-size: 24px;
+      height: 60px;
+    }
+
+    :global(.react-autosuggest__suggestions-container--open) {
+      top: 57px;
+    }
+  }
+}

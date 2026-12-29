@@ -1,9 +1,7 @@
 import React, {lazy, Suspense, useEffect, useRef} from 'react';
 import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom';
-import {ThemeProvider} from 'styled-components';
 
 import {GOOGLE_ANALYTICS_MEASUREMENT_ID} from '../analytics';
-import theme from '../resources/theme.json';
 import {Home} from './Home';
 
 const AsyncBlog = lazy(() => import('./blog/Blog').then((module) => ({default: module.Blog})));
@@ -42,30 +40,28 @@ const AnalyticsPageViews: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <ThemeProvider theme={theme}>
-      <BrowserRouter>
-        <AnalyticsPageViews />
-        <Routes>
-          <Route path="/" element={<Home />} />
-          <Route
-            path="/blog"
-            element={
-              <Suspense fallback={null}>
-                <AsyncBlog />
-              </Suspense>
-            }
-          />
-          <Route
-            path="/blog/:postId"
-            element={
-              <Suspense fallback={null}>
-                <AsyncBlogPost />
-              </Suspense>
-            }
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </ThemeProvider>
+    <BrowserRouter>
+      <AnalyticsPageViews />
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route
+          path="/blog"
+          element={
+            <Suspense fallback={null}>
+              <AsyncBlog />
+            </Suspense>
+          }
+        />
+        <Route
+          path="/blog/:postId"
+          element={
+            <Suspense fallback={null}>
+              <AsyncBlogPost />
+            </Suspense>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
   );
 };

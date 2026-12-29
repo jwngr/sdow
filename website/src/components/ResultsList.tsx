@@ -1,138 +1,15 @@
 import * as d3 from 'd3';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import styled from 'styled-components';
 
 import {fetchPageDetails} from '../api';
 import defaultPageThumbnail from '../images/defaultPageThumbnail.png';
 import {WikipediaPage, WikipediaPageDetails, WikipediaPageId} from '../types';
 import {LazyLoadWrapper} from './common/LazyLoadWrapper';
+import styles from './ResultsList.module.css';
 
 /** Number of results to load at a time. */
 const RESULT_BATCH_LOAD_SIZE = 50;
 const MAX_DETAIL_BATCHES = 40;
-
-const ResultsListWrapper = styled.div`
-  margin: 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  flex-direction: row;
-  justify-content: center;
-`;
-
-const LoadMoreButton = styled.button`
-  margin: 16px auto 40px auto;
-  display: block;
-  padding: 12px 24px;
-  font-size: 16px;
-  font-weight: bold;
-  color: ${({theme}) => theme.colors.creme};
-  background-color: ${({theme}) => theme.colors.darkGreen};
-  border: none;
-  border-radius: 8px;
-  cursor: pointer;
-
-  &:hover {
-    opacity: 0.9;
-  }
-
-  &:active {
-    transform: translateY(1px);
-  }
-`;
-
-const ResultsListHeader = styled.p`
-  text-align: center;
-  margin: 32px 0 8px 0;
-  font-size: 28px;
-  font-weight: bold;
-  color: ${({theme}) => theme.colors.darkGreen};
-`;
-
-const ResultsListSubHeader = styled.p`
-  text-align: center;
-  margin: 8px 0 32px 0;
-  font-size: 16px;
-  color: ${({theme}) => theme.colors.darkGreen};
-`;
-
-const ResultsListItemWrapper = styled.div`
-  margin: 8px;
-  max-width: 340px;
-  flex: 0 1 calc(33% - 16px);
-
-  display: flex;
-  flex-direction: column;
-
-  border: solid 2px ${({theme}) => theme.colors.darkGreen};
-  border-radius: 12px;
-
-  @media (max-width: 1200px) {
-    flex: 0 1 50%;
-  }
-
-  @media (max-width: 700px) {
-    flex: 0 1 100%;
-  }
-`;
-
-interface PageWrapperProps {
-  readonly $highlightColor: string;
-}
-
-const PageWrapper = styled.a<PageWrapperProps>`
-  overflow: hidden;
-  text-decoration: none;
-  display: flex;
-  flex-direction: row;
-  padding: 10px;
-  align-items: center;
-  height: 80px;
-  cursor: pointer;
-  color: ${({theme}) => theme.colors.darkGreen};
-  border-bottom: solid 1px ${({theme}) => theme.colors.darkGreen};
-  border-left: solid 12px ${({$highlightColor}) => $highlightColor};
-  background-color: ${({theme}) => theme.colors.creme};
-
-  &:first-of-type {
-    border-top-left-radius: 10px;
-    border-top-right-radius: 10px;
-  }
-
-  &:last-of-type {
-    border-bottom: none;
-    border-bottom-left-radius: 10px;
-    border-bottom-right-radius: 10px;
-  }
-
-  &:hover {
-    background: ${({theme}) => theme.colors.gray};
-  }
-`;
-
-const PageInnerWrapper = styled.div`
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  height: 68px;
-  flex: 1;
-`;
-
-const PageImage = styled.img`
-  width: 60px;
-  max-height: 60px;
-  margin-right: 12px;
-  object-fit: contain;
-`;
-
-const PageTitle = styled.p`
-  font-size: 16px;
-`;
-
-const PageDescription = styled.p`
-  font-size: 12px;
-  max-height: 46px;
-  overflow: hidden;
-`;
 
 const ResultListItem: React.FC<{
   readonly path: readonly WikipediaPageId[];
@@ -148,15 +25,22 @@ const ResultListItem: React.FC<{
     const {description, thumbnailUrl} = details[pageId] ?? {};
 
     const descriptionContent = description ? (
-      <PageDescription>{description}</PageDescription>
+      <p className={styles.pageDescription}>{description}</p>
     ) : null;
 
     const highlightColor = d3.rgb(color(i.toString()));
     highlightColor.opacity = 0.9;
 
     return (
-      <PageWrapper key={i} href={url} $highlightColor={highlightColor.toString()} target="_blank">
-        <PageImage
+      <a
+        className={styles.pageWrapper}
+        key={i}
+        href={url}
+        style={{borderLeftColor: highlightColor.toString()}}
+        target="_blank"
+      >
+        <img
+          className={styles.pageImage}
           alt=""
           loading="lazy"
           src={thumbnailUrl || defaultPageThumbnail}
@@ -166,15 +50,15 @@ const ResultListItem: React.FC<{
             }
           }}
         />
-        <PageInnerWrapper>
-          <PageTitle>{title}</PageTitle>
+        <div className={styles.pageInnerWrapper}>
+          <p className={styles.pageTitle}>{title}</p>
           {descriptionContent}
-        </PageInnerWrapper>
-      </PageWrapper>
+        </div>
+      </a>
     );
   });
 
-  return <ResultsListItemWrapper>{pagesContent}</ResultsListItemWrapper>;
+  return <div className={styles.resultsListItemWrapper}>{pagesContent}</div>;
 };
 
 const ResultCards: React.FC<{
@@ -220,17 +104,19 @@ const ResultCards: React.FC<{
     <>
       {failed && (
         <>
-          <ResultsListSubHeader role="status">
+          <p className={styles.resultsListSubHeader} role="status">
             Some page details are unavailable.
-          </ResultsListSubHeader>
-          <LoadMoreButton onClick={() => setFailed(false)}>Retry page details</LoadMoreButton>
+          </p>
+          <button className={styles.loadMoreButton} onClick={() => setFailed(false)}>
+            Retry page details
+          </button>
         </>
       )}
-      <ResultsListWrapper>
+      <div className={styles.resultsListWrapper}>
         {paths.map((path, i) => (
           <ResultListItem key={i} path={path} pagesById={pagesById} details={details} />
         ))}
-      </ResultsListWrapper>
+      </div>
     </>
   );
 };
@@ -254,18 +140,18 @@ export const ResultsList: React.FC<{
 
   return (
     <>
-      <ResultsListHeader>Individual paths</ResultsListHeader>
-      <ResultsListSubHeader>
+      <p className={styles.resultsListHeader}>Individual paths</p>
+      <p className={styles.resultsListSubHeader}>
         Showing {Math.min(paths.length, maxResultsToDisplay)} of {paths.length} result
         {paths.length !== 1 ? 's' : ''}
-      </ResultsListSubHeader>
+      </p>
       <LazyLoadWrapper fallback={null}>
         <ResultCards paths={resultsListItems} pagesById={pagesById} />
       </LazyLoadWrapper>
       {hasMorePaths && (
-        <LoadMoreButton onClick={handleLoadMore}>
+        <button className={styles.loadMoreButton} onClick={handleLoadMore}>
           Load {Math.min(numHiddenPaths, RESULT_BATCH_LOAD_SIZE)} more results
-        </LoadMoreButton>
+        </button>
       )}
     </>
   );

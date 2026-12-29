@@ -1,0 +1,42 @@
+.tableWrapper {
+  margin: 20px auto;
+  overflow: scroll;
+
+  table {
+    margin: auto;
+    width: 100%;
+    color: var(--dark-green);
+    border: solid 3px var(--dark-green);
+    border-collapse: collapse;
+
+    th,
+    td {
+      font-size: 20px;
+      padding: 8px 12px;
+      text-align: center;
+      border-right: solid 2px var(--dark-green);
+
+      @media (max-width: 700px) {
+        font-size: 16px;
+      }
+    }
+
+    th {
+      color: var(--creme);
+      background-color: var(--dark-green);
+    }
+
+    tr {
+      background-color: var(--gray);
+    }
+
+    tr:nth-of-type(2n) {
+      background-color: var(--creme);
+    }
+
+    a {
+      text-decoration: none;
+      color: var(--dark-green);
+    }
+  }
+}
