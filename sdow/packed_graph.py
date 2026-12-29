@@ -40,6 +40,14 @@ class PackedGraph:
     if self.dense and (self.active > self.nodes or self.active > 2 * self.edges or
                        (self.edges and not self.active) or pos > len(self.data)):
       raise ValueError('Invalid dense ID range')
+    # Binary search requires the entire mapping to be strictly increasing.
+    if self.dense:
+      previous = -1
+      for index in range(self.active):
+        page_id = self._original(index)
+        if not previous < page_id < self.nodes:
+          raise ValueError('Invalid dense page IDs')
+        previous = page_id
     for _ in range(2):
       if not self.nodes or pos + 8 > len(self.data):
         raise ValueError('Invalid packed graph header')
@@ -76,12 +84,7 @@ class PackedGraph:
     self.file.close()
 
   def _original(self, index):
-    page_id = struct.unpack_from('<I', self.data, 20 + 4 * index)[0]
-    if (page_id >= self.nodes or
-        (index and struct.unpack_from('<I', self.data, 16 + 4 * index)[0] >= page_id) or
-        (index + 1 < self.active and struct.unpack_from('<I', self.data, 24 + 4 * index)[0] <= page_id)):
-      raise ValueError('Invalid dense page IDs')
-    return page_id
+    return struct.unpack_from('<I', self.data, 20 + 4 * index)[0]
 
   def _range(self, direction, page_id):
     """Return absolute byte bounds and link count, without reading neighbors."""

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pack deduplicated TSV edges as two CSR arrays indexed by Wikipedia page ID."""
+"""Pack deduplicated text or binary edges using consecutive internal page IDs."""
 import argparse
 import contextlib
 import itertools

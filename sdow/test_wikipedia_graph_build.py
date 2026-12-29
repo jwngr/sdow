@@ -120,11 +120,14 @@ class PipelineTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     PackedGraph(path)
                 self.assertNotEqual(subprocess.run([self.worker, path], input=b'', capture_output=True).returncode, 0)
-            # Duplicate external IDs must not silently return another page.
-            path.write_bytes(good[:24] + bytes(4) + good[28:])
-            with closing(PackedGraph(path)) as graph, self.assertRaises(ValueError):
-                graph.fetch_outgoing_links_count([0])
-            self.assertNotEqual(subprocess.run([self.worker, path], input=b'0 70000\n', capture_output=True).returncode, 0)
+            # Reject even an inversion outside the probes for an unrelated endpoint.
+            for ids in [(0, 0, 30000, 70000), (75, 63, 30000, 70000), (0, 63, 30000, 80000)]:
+                path.write_bytes(good[:20] + struct.pack('<4I', *ids) + good[36:])
+                with self.assertRaisesRegex(ValueError, 'Invalid dense page IDs'):
+                    PackedGraph(path)
+                result = subprocess.run([self.worker, path], input=b'', capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(b'READY', result.stdout)
 
     def test_rejects_invalid_sparse_graphs(self):
         from contextlib import closing

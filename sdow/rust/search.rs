@@ -142,6 +142,16 @@ impl Graph {
             {
                 return Err(io::Error::other("invalid graph header"));
             }
+            // Binary search can silently miss a page if even an unvisited pair is inverted.
+            map.prefetch(20, end - 20);
+            let mut previous = None;
+            for p in (20..end).step_by(4) {
+                let id = word(d, p);
+                if id as usize >= external_n || previous.is_some_and(|last| last >= id) {
+                    return Err(io::Error::other("invalid dense IDs"));
+                }
+                previous = Some(id);
+            }
             (n, Some(20), end)
         } else {
             (external_n, None, 16)
@@ -199,15 +209,7 @@ impl Graph {
         if let Some(base) = self.dense_ids {
             let i = v as usize;
             assert!(i < self.n, "invalid dense ID");
-            let data = self.map.bytes();
-            let id = word(data, base + 4 * i);
-            assert!(
-                (id as usize) < self.external_n
-                    && (i == 0 || word(data, base + 4 * (i - 1)) < id)
-                    && (i + 1 == self.n || id < word(data, base + 4 * (i + 1))),
-                "invalid dense IDs"
-            );
-            id
+            word(self.map.bytes(), base + 4 * i)
         } else {
             v
         }
