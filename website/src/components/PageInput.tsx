@@ -1,5 +1,5 @@
+import {autocompleteLite, useCombobox} from '@szhsin/react-autocomplete';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import Autosuggest from 'react-autosuggest';
 
 import {SDOW_USER_AGENT, WIKIPEDIA_API_URL} from '../resources/constants';
 import {WikipediaPage} from '../types';
@@ -24,7 +24,7 @@ export const PageInput: React.FC<{
   readonly placeholderText: string;
   readonly setPlaceholderText: (placeholderText: string) => void;
 }> = ({title, setTitle, placeholderText, setPlaceholderText}) => {
-  const [suggestions, setSuggestions] = useState<readonly PageSuggestion[]>([]);
+  const [suggestions, setSuggestions] = useState<PageSuggestion[]>([]);
   const suggestionTimer = useRef<number | undefined>(undefined);
   const requestController = useRef<AbortController | null>(null);
   const renderedTitle = useRef(title);
@@ -128,22 +128,10 @@ export const PageInput: React.FC<{
     [cancelSuggestions]
   );
 
-  const handleInputChange = useCallback(
-    (_: React.FormEvent<HTMLElement>, {newValue}: {newValue: string}) => {
-      titleChangedByInput.current = newValue;
-      setTitle(newValue);
-    },
-    [setTitle]
-  );
-
-  const handleSuggestionsFetchRequested = useCallback(
-    ({value, reason}: {value: string; reason: string}) => {
-      if (value.trim() === '') {
-        clearSuggestions();
-        return;
-      }
-      if (reason === 'input-changed') clearSuggestions();
-      else cancelSuggestions();
+  const requestSuggestions = useCallback(
+    (value: string) => {
+      clearSuggestions();
+      if (value.trim() === '') return;
       const controller = new AbortController();
       requestController.current = controller;
       suggestionTimer.current = window.setTimeout(
@@ -151,30 +139,62 @@ export const PageInput: React.FC<{
         300
       );
     },
-    [cancelSuggestions, clearSuggestions, loadSuggestions]
+    [clearSuggestions, loadSuggestions]
   );
+
+  const {getInputProps, getListProps, getItemProps, open, focusIndex} = useCombobox({
+    items: suggestions,
+    value: title,
+    onChange: (value) => {
+      titleChangedByInput.current = value ?? '';
+      setTitle(value ?? '');
+    },
+    onSelectChange: (item) => {
+      if (item) clearSuggestions();
+    },
+    getItemValue: (item) => item.title,
+    feature: autocompleteLite({rovingText: true}),
+  });
+  const inputProps = getInputProps();
 
   return (
     <div className={styles.autosuggestWrapper}>
-      <Autosuggest
-        suggestions={suggestions}
-        onSuggestionsFetchRequested={handleSuggestionsFetchRequested}
-        onSuggestionsClearRequested={clearSuggestions}
-        getSuggestionValue={(suggestion) => suggestion.title}
-        renderSuggestion={(suggestion) => (
-          <PageInputSuggestion
-            title={suggestion.title}
-            description={suggestion.description}
-            thumbnailUrl={suggestion.thumbnailUrl}
-          />
-        )}
-        inputProps={{
-          placeholder: placeholderText,
-          onChange: handleInputChange,
-          onBlur: clearSuggestions,
-          value: title,
+      <input
+        {...inputProps}
+        className="react-autosuggest__input"
+        placeholder={placeholderText}
+        onInput={(event) => {
+          inputProps.onChange?.(event as unknown as React.ChangeEvent<HTMLInputElement>);
+          requestSuggestions(event.currentTarget.value);
+        }}
+        onFocus={() => requestSuggestions(title)}
+        onBlur={(event) => {
+          inputProps.onBlur?.(event);
+          cancelSuggestions();
         }}
       />
+      <div
+        className={`react-autosuggest__suggestions-container${open && suggestions.length ? ' react-autosuggest__suggestions-container--open' : ''}`}
+      >
+        <ul
+          {...(getListProps() as unknown as React.HTMLAttributes<HTMLUListElement>)}
+          className="react-autosuggest__suggestions-list"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {suggestions.map((suggestion, index) => (
+            <li
+              {...(getItemProps({
+                item: suggestion,
+                index,
+              }) as unknown as React.HTMLAttributes<HTMLLIElement>)}
+              key={suggestion.title}
+              className={`react-autosuggest__suggestion${focusIndex === index ? ' react-autosuggest__suggestion--highlighted' : ''}`}
+            >
+              <PageInputSuggestion {...suggestion} />
+            </li>
+          ))}
+        </ul>
+      </div>
     </div>
   );
 };
