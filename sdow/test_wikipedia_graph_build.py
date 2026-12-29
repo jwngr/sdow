@@ -74,6 +74,23 @@ class PipelineTest(unittest.TestCase):
                 pack_binary(binary_work)
             self.assertEqual((binary_work/'graph.bin').read_bytes(), (text_work/'graph.bin').read_bytes())
 
+    def test_packed_graph_reads_both_offset_widths(self):
+        from sdow.packed_graph import PackedGraph
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / 'graph.bin'
+            for width in ('I', 'Q'):
+                with self.subTest(width=width):
+                    file.write_bytes(struct.pack('<II', 3, 2) +
+                                     struct.pack(f'<4{width}2I', 0, 1, 2, 2, 1, 2) +
+                                     struct.pack(f'<4{width}2I', 0, 0, 1, 2, 0, 1))
+                    graph = PackedGraph(file)
+                    try:
+                        self.assertEqual(graph.fetch_outgoing_links_count([0, 1]), 2)
+                        self.assertEqual([(node, list(ids)) for node, ids in graph.fetch_incoming_links([1, 2])],
+                                         [(1, [0]), (2, [1])])
+                    finally:
+                        graph.close()
+
     def test_packed_graph_rejects_truncation_and_bad_offsets(self):
         from sdow.packed_graph import PackedGraph
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,12 +335,12 @@ class PipelineTest(unittest.TestCase):
             data = (root / 'stream' / 'graph.bin').read_bytes()
             nodes, count = struct.unpack_from('<II', data)
             self.assertEqual((nodes, count), (8, 2))
-            forward = struct.unpack_from('<9Q', data, 8)
+            forward = struct.unpack_from('<9I', data, 8)
             self.assertEqual(forward, (0, 0, 1, 2, 2, 2, 2, 2, 2))
-            self.assertEqual(struct.unpack_from('<2I', data, 8 + 9 * 8), (2, 5))
-            reverse = struct.unpack_from('<9Q', data, 8 + 9 * 8 + 2 * 4)
+            self.assertEqual(struct.unpack_from('<2I', data, 8 + 9 * 4), (2, 5))
+            reverse = struct.unpack_from('<9I', data, 8 + 9 * 4 + 2 * 4)
             self.assertEqual(reverse, (0, 0, 0, 1, 1, 1, 2, 2, 2))
-            self.assertEqual(struct.unpack_from('<2I', data, 8 + 2 * 9 * 8 + 2 * 4), (1, 2))
+            self.assertEqual(struct.unpack_from('<2I', data, 8 + 2 * 9 * 4 + 2 * 4), (1, 2))
             # The optional binary sorter and direct forward packer must publish
             # the exact same graph as the established text pipeline.
             binary_artifact = root / 'binary-artifact'

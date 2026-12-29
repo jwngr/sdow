@@ -92,6 +92,7 @@ struct Graph {
     map: Mapping,
     n: usize,
     m: usize,
+    offset_size: usize,
 }
 impl Graph {
     fn new(path: &str) -> io::Result<Self> {
@@ -102,30 +103,34 @@ impl Graph {
         }
         let n = u32::from_le_bytes(d[0..4].try_into().unwrap()) as usize;
         let m = u32::from_le_bytes(d[4..8].try_into().unwrap()) as usize;
-        if d.len() != 8 + 2 * (8 * (n + 1) + 4 * m) {
-            return Err(io::Error::other("invalid graph length"));
-        }
-        Ok(Self { map, n, m })
+        let offset_size = [4, 8].into_iter()
+            .find(|size| d.len() == 8 + 2 * (size * (n + 1) + 4 * m))
+            .ok_or_else(|| io::Error::other("invalid graph length"))?;
+        Ok(Self { map, n, m, offset_size })
     }
     fn u32(&self, p: usize) -> u32 {
         u32::from_le_bytes(self.map.bytes()[p..p + 4].try_into().unwrap())
     }
-    fn u64(&self, p: usize) -> usize {
-        u64::from_le_bytes(self.map.bytes()[p..p + 8].try_into().unwrap()) as usize
+    fn offset(&self, p: usize) -> usize {
+        if self.offset_size == 4 {
+            self.u32(p) as usize
+        } else {
+            u64::from_le_bytes(self.map.bytes()[p..p + 8].try_into().unwrap()) as usize
+        }
     }
     fn block(&self, d: usize) -> usize {
-        8 + d * (8 * (self.n + 1) + 4 * self.m)
+        8 + d * (self.offset_size * (self.n + 1) + 4 * self.m)
     }
     // Read degrees in batches. When comparing frontiers, a partial sum
     // above the other side's total already proves which side is cheaper.
     fn edge_count(&self, dir: usize, front: &[u32], limit: usize) -> usize {
         let mut count = 0;
         for batch in front.chunks(BATCH) {
-            // Two adjacent u64 offsets give each vertex's degree. Defer reading
+            // Two adjacent offsets give each vertex's degree. Defer reading
             // the actual links until we know which frontier to expand.
             if batch.len() > 1 {
                 for &v in batch {
-                    self.map.prefetch(self.block(dir) + 8 * v as usize, 16);
+                    self.map.prefetch(self.block(dir) + self.offset_size * v as usize, 2 * self.offset_size);
                 }
             }
             for &v in batch {
@@ -141,10 +146,10 @@ impl Graph {
     fn range(&self, d: usize, v: u32) -> (usize, usize, usize) {
         let b = self.block(d);
         let i = v as usize;
-        let start = self.u64(b + 8 * i);
-        let end = self.u64(b + 8 * (i + 1));
+        let start = self.offset(b + self.offset_size * i);
+        let end = self.offset(b + self.offset_size * (i + 1));
         assert!(start <= end && end <= self.m, "invalid graph offsets");
-        (start, end, b + 8 * (self.n + 1))
+        (start, end, b + self.offset_size * (self.n + 1))
     }
 }
 #[derive(Default)]

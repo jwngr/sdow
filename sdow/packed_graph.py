@@ -12,14 +12,17 @@ class PackedGraph:
         raise ValueError('Packed graph header is truncated')
       self.data = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
       self.nodes, self.edges = struct.unpack_from('<II', self.data)
-      self.block = 8 * (self.nodes + 1) + 4 * self.edges
-      if len(self.data) != 8 + 2 * self.block:
+      self.offset_size = next((size for size in (4, 8)
+                               if len(self.data) == 8 + 2 * (size * (self.nodes + 1) + 4 * self.edges)), None)
+      if self.offset_size is None:
         self.data.close()
         raise ValueError('Packed graph has an invalid length')
+      self.block = self.offset_size * (self.nodes + 1) + 4 * self.edges
+      self.offset_format = '<I' if self.offset_size == 4 else '<Q'
       for direction in (0, 1):
         base = 8 + direction * self.block
-        if (struct.unpack_from('<Q', self.data, base)[0] != 0 or
-            struct.unpack_from('<Q', self.data, base + 8 * self.nodes)[0] != self.edges):
+        if (struct.unpack_from(self.offset_format, self.data, base)[0] != 0 or
+            struct.unpack_from(self.offset_format, self.data, base + self.offset_size * self.nodes)[0] != self.edges):
           self.data.close()
           raise ValueError('Packed graph has invalid boundary offsets')
     except BaseException:
@@ -34,10 +37,10 @@ class PackedGraph:
     if page_id < 0 or page_id >= self.nodes:
       return (0, 0, 0)
     base = 8 + direction * self.block
-    start, end = struct.unpack_from('<QQ', self.data, base + 8 * page_id)
+    start, end = struct.unpack_from('<II' if self.offset_size == 4 else '<QQ', self.data, base + self.offset_size * page_id)
     if start > end or end > self.edges:
       raise ValueError('Packed graph contains invalid offsets')
-    return start, end, base + 8 * (self.nodes + 1)
+    return start, end, base + self.offset_size * (self.nodes + 1)
 
   def _count(self, page_ids, direction):
     return sum(end - start for start, end, _ in (self._range(direction, page_id) for page_id in page_ids))

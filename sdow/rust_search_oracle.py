@@ -42,7 +42,7 @@ def run(out, directory, executables):
     with graph.open('wb') as f:
         f.write(struct.pack('<II', n, sum(map(len, out))))
         for rows in (out, incoming):
-            offsets, edges = array('Q', [0]), array('I')
+            offsets, edges = array('I', [0]), array('I')
             for row in rows:
                 edges.extend(row); offsets.append(len(edges))
             if sys.byteorder != 'little': offsets.byteswap(); edges.byteswap()
