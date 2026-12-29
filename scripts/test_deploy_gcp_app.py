@@ -63,22 +63,27 @@ class CommandTest(unittest.TestCase):
         root = self.config.parent
         archive = b'CI release artifact'
         (root / 'app.tar.gz').write_bytes(archive)
-        workflow = json.dumps([dict(databaseId=123, headSha=revision)])
-        with mock.patch.object(cli.subprocess, 'check_output', return_value=workflow) as find, \
+        workflow = dict(attempt=1, headSha=revision, status='completed', conclusion='success')
+        responses = [json.dumps([dict(databaseId=123, **workflow)]), json.dumps(workflow)]
+        with mock.patch.object(cli.subprocess, 'check_output', side_effect=responses) as inspect, \
                 mock.patch.object(cli.subprocess, 'run') as download:
             self.assertEqual(cli.bundle(revision, root), hashlib.sha256(archive).hexdigest())
-            find.assert_called_once_with([
+            self.assertEqual(inspect.call_args_list, [mock.call([
                 'gh', 'run', 'list', '--repo', 'jwngr/sdow', '--workflow', 'backend-ci.yml',
                 '--branch', 'main', '--event', 'push', '--commit', revision, '--status', 'success',
-                '--limit', '1', '--json', 'databaseId,headSha',
-            ], cwd=cli.ROOT)
+                '--limit', '1', '--json', 'databaseId,attempt,headSha,status,conclusion',
+            ], cwd=cli.ROOT), mock.call([
+                'gh', 'run', 'view', '123', '--repo', 'jwngr/sdow',
+                '--json', 'attempt,headSha,status,conclusion',
+            ], cwd=cli.ROOT)])
             download.assert_called_once_with([
                 'gh', 'run', 'download', '123', '--repo', 'jwngr/sdow',
                 '--name', 'backend-app-' + revision, '--dir', str(root),
             ], cwd=cli.ROOT, check=True)
 
     def test_revision_without_matching_ci_never_downloads_another_bundle(self):
-        for runs in ([], [dict(databaseId=123, headSha='b' * 40)]):
+        wrong = dict(databaseId=123, attempt=1, headSha='b' * 40, status='completed', conclusion='success')
+        for runs in ([], [wrong]):
             with self.subTest(runs=runs), \
                     mock.patch.object(cli.subprocess, 'check_output', return_value=json.dumps(runs)), \
                     mock.patch.object(cli.subprocess, 'run') as download:
@@ -86,16 +91,30 @@ class CommandTest(unittest.TestCase):
                     cli.bundle('a' * 40, self.config.parent)
                 download.assert_not_called()
 
+    def test_revision_download_rejects_a_concurrent_ci_rerun(self):
+        revision = 'a' * 40
+        workflow = dict(attempt=1, headSha=revision, status='completed', conclusion='success')
+        responses = [
+            json.dumps([dict(databaseId=123, **workflow)]),
+            json.dumps(dict(workflow, attempt=2, status='in_progress', conclusion='')),
+        ]
+        with mock.patch.object(cli.subprocess, 'check_output', side_effect=responses), \
+                mock.patch.object(cli.subprocess, 'run'):
+            with self.assertRaisesRegex(ValueError, 'CI reran'):
+                cli.bundle(revision, self.config.parent)
+
     def test_repeat_upload_reuses_only_identical_artifact(self):
-        blob = mock.Mock()
+        blob = mock.Mock(generation=7)
         blob.upload_from_filename.side_effect = cli.PreconditionFailed('already exists')
         path = self.config.parent / 'app.tar.gz'
         path.write_bytes(b'bundle')
         bucket = mock.Mock()
         bucket.blob.return_value = blob
+        bucket.get_blob.return_value = blob
         blob.download_as_bytes.return_value = b'bundle'
         cli.upload(bucket, path, 'apps/test/app.tar.gz')
-        blob.upload_from_filename.assert_called_once_with(path, if_generation_match=0)
+        blob.upload_from_filename.assert_called_once_with(str(path), if_generation_match=0)
+        blob.download_as_bytes.assert_called_once_with(if_generation_match=7)
         blob.download_as_bytes.return_value = b'wrong'
         with self.assertRaisesRegex(ValueError, 'Stored release file does not match'):
             cli.upload(bucket, path, 'apps/test/app.tar.gz')

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Create the application artifact consumed by the GCP startup script."""
+"""Package the CI-built backend worker and application files."""
 import argparse
+import gzip
 import hashlib
 import tarfile
 from pathlib import Path
@@ -22,22 +23,22 @@ def entries(root):
     return entries
 
 
-def build(destination, root=ROOT, worker=None):
-    files = entries(root)
-    if worker is not None:
-        with worker.open('rb') as stream:
-            header = stream.read(20)
-        if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00':
-            raise ValueError('Expected a Linux x86-64 Rust worker')
-        files = [(source, name) for source, name in files if name != 'rust_search.rs']
-        files.append((worker, WORKER))
-    with tarfile.open(destination, 'x:gz') as archive:
+def build(destination, worker, root=ROOT):
+    with worker.open('rb') as stream:
+        header = stream.read(20)
+    if header[:6] != b'\x7fELF\x02\x01' or header[18:20] != b'\x3e\x00':
+        raise ValueError('Expected a Linux x86-64 Rust worker')
+
+    # Keep the matching source in the single CI bundle while the pinned
+    # bootstrap script still compiles it on a fresh VM. Managed releases
+    # use the binary directly.
+    files = entries(root) + [(worker, WORKER)]
+    with (destination.open('xb') as output,
+          gzip.GzipFile(filename='', mode='wb', fileobj=output, mtime=0) as compressed,
+          tarfile.open(fileobj=compressed, mode='w') as archive):
         for source, name in files:
-            if not source.is_file():
-                raise FileNotFoundError(source)
-            info = archive.gettarinfo(str(source), arcname=name)
-            info.uid = info.gid = 0
-            info.uname = info.gname = ''
+            info = tarfile.TarInfo(name)
+            info.size = source.stat().st_size
             info.mode = 0o755 if name == WORKER or source.suffix == '.sh' else 0o644
             with source.open('rb') as stream:
                 archive.addfile(info, stream)
@@ -48,7 +49,7 @@ def build(destination, root=ROOT, worker=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='new app.tar.gz file')
-    parser.add_argument('--worker', type=Path, help='Prebuilt Linux x86-64 worker for a compiler-free bundle')
+    parser.add_argument('--worker', type=Path, required=True, help='Prebuilt Linux x86-64 worker')
     args = parser.parse_args()
     print(build(args.output, worker=args.worker))
 

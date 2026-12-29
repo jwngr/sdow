@@ -18,7 +18,14 @@ class PreparationTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.bundle = self.root / 'app.tar.gz'
-        self.digest = build(self.bundle)
+        # Simulate an already-retained source-only archive without a second packager.
+        with tarfile.open(self.bundle, 'x:gz') as archive:
+            root = Path(__file__).resolve().parents[2]
+            for name, source in [('sdow/server.py', 'sdow/server.py'),
+                                 ('rust_search.rs', 'sdow/rust/search.rs'),
+                                 ('deploy/nginx-http.conf', 'infra/gcp/nginx-http.conf')]:
+                archive.add(root / source, arcname=name)
+        self.digest = hashlib.sha256(self.bundle.read_bytes()).hexdigest()
         self.uri = 'gs://example/apps/test/app.tar.gz'
         self.enterContext(mock.patch.object(app, 'ROOT', self.root))
         self.enterContext(mock.patch.object(app, 'LOCK', self.root / 'lock'))
@@ -112,7 +119,7 @@ class PreparationTest(unittest.TestCase):
         worker = path / 'rust-search'
         self.assertEqual(worker.read_bytes(), binary.read_bytes())
         self.assertTrue(os.access(worker, os.X_OK))
-        self.assertFalse((path / 'rust_search.rs').exists())
+        self.assertTrue((path / 'rust_search.rs').is_file())
         self.assertEqual([call.args[0][0] for call in run.call_args_list],
                          ['python3', 'venv/bin/pip', 'venv/bin/python', 'python3'])
 

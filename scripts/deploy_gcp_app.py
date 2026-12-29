@@ -88,29 +88,40 @@ def bundle(revision, temp):
     # can supply the production bundle. PR artifacts are never selected here.
     github = ['gh', 'run']
     repo = ['--repo', 'jwngr/sdow']
+    fields = 'attempt,headSha,status,conclusion'
     runs = json.loads(subprocess.check_output([
         *github, 'list', *repo, '--workflow', 'backend-ci.yml', '--branch', 'main',
         '--event', 'push', '--commit', revision, '--status', 'success',
-        '--limit', '1', '--json', 'databaseId,headSha',
+        '--limit', '1', '--json', 'databaseId,' + fields,
     ], cwd=ROOT))
-    if not runs or runs[0]['headSha'] != revision:
+    if not runs:
+        raise ValueError('No successful Backend CI build for this commit on main')
+    run = runs[0]
+    run_id = str(run.pop('databaseId'))
+    if (run['headSha'], run['status'], run['conclusion']) != (revision, 'completed', 'success'):
         raise ValueError('No successful Backend CI build for this commit on main')
     subprocess.run([
-        *github, 'download', str(runs[0]['databaseId']), *repo,
+        *github, 'download', run_id, *repo,
         '--name', 'backend-app-' + revision, '--dir', str(temp),
     ], cwd=ROOT, check=True)
+    # A rerun can replace the artifact under this run ID. Only promote a
+    # download if it came from the same completed attempt we selected.
+    current = json.loads(subprocess.check_output([
+        *github, 'view', run_id, *repo, '--json', fields,
+    ], cwd=ROOT))
+    if current != run:
+        raise ValueError('Backend CI reran while downloading its release; retry after it completes')
     with (temp / 'app.tar.gz').open('rb') as artifact:
         return hashlib.file_digest(artifact, 'sha256').hexdigest()
 
 
 def upload(bucket, path, name):
-    blob = bucket.blob(name)
     try:
-        blob.upload_from_filename(path, if_generation_match=0)
-    except PreconditionFailed:
-        # Reuse a byte-identical object after retrying the same CI release.
-        if blob.download_as_bytes() != path.read_bytes():
-            raise ValueError('Stored release file does not match the CI release') from None
+        bucket.blob(name).upload_from_filename(str(path), if_generation_match=0)
+    except PreconditionFailed as error:
+        existing = bucket.get_blob(name)
+        if existing is None or existing.download_as_bytes(if_generation_match=existing.generation) != path.read_bytes():
+            raise ValueError('Stored release file does not match the CI release') from error
 
 
 CANDIDATE_ACTIONS = ('init-candidate', 'restore')
@@ -213,7 +224,7 @@ def main():
                     upload(bucket, temp / 'app.tar.gz', prefix + '/app.tar.gz')
                     revision_file = temp / 'revision.json'
                     revision_file.write_text(json.dumps(dict(revision=revision, digest=digest, uri=uri)))
-                    upload(bucket, revision_file, prefix + '/revision.json')
+                    upload(bucket, revision_file, f'{prefix}/revisions/{revision}.json')
             print('Artifact', uri + '#' + digest, flush=True)
             new = releases.artifact(target['bucket'], uri, digest)
         result = change(target, args.action, bucket, record, generation, new, serving=serving)
