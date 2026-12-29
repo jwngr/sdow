@@ -258,6 +258,12 @@ class PipelineTest(unittest.TestCase):
                 database.fetch_page('öffentlich')
 
             with sqlite3.connect(metadata_path) as metadata:
+                # Simulate a key produced by a different Unicode version.
+                metadata.execute('UPDATE unicode_title_keys SET title_key = ? WHERE page_id = 1',
+                                 ('École',))
+            self.assertEqual(open_database().fetch_page('École'), (1, 'École', False))
+
+            with sqlite3.connect(metadata_path) as metadata:
                 metadata.execute('DROP TABLE unicode_title_keys')
             legacy_database = open_database()
             self.assertEqual(legacy_database.fetch_page('strasse'), (4, 'Strasse', False))

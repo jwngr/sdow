@@ -139,12 +139,13 @@ class Database(object):
 
     if self._has_unicode_title_keys:
       title_match = '''id IN (
-          SELECT id FROM pages WHERE title = ? COLLATE NOCASE
+          SELECT id FROM pages WHERE title COLLATE NOCASE IN (?, ?)
           UNION
           SELECT page_id FROM unicode_title_keys WHERE title_key = ?
       )'''
       folded_title = sanitized_page_title.casefold()
-      query_bindings = (folded_title, folded_title)
+      # Builder and server Python versions may use different Unicode tables.
+      query_bindings = (sanitized_page_title, folded_title, folded_title)
     else:
       title_match = 'title = ? COLLATE NOCASE'
       query_bindings = (sanitized_page_title,)
