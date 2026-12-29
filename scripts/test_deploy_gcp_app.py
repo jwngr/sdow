@@ -215,12 +215,21 @@ class CommandTest(unittest.TestCase):
             (command.api.CONTROL / 'cutover-paused').touch()
             current = dict(active='bootstrap')
             show.return_value = f'WorkingDirectory={command.app.ROOT}\nNeedDaemonReload=no\nActiveState=inactive'
-            command.verify_cutover(current, True)
+            active = dict(id='bootstrap')
+            loaded = show.return_value + f'\nEnvironment=SDOW_DATA_DIR={command.app.ROOT}/data'
+            show.return_value = loaded
+            command.verify_cutover(current, True, active)
             with self.assertRaisesRegex(RuntimeError, 'Interrupted'):
-                command.verify_cutover(dict(current, pending={}), True)
-            show.return_value = show.return_value.replace('=no', '=yes')
+                command.verify_cutover(dict(current, pending={}), True, active)
+            for setting in (' SDOW_DATA_DIR=/wrong', ' SDOW_GRAPH_PATH=/wrong', ' SDOW_DATABASE=/wrong',
+                            '\nUnsetEnvironment=SDOW_DATA_DIR', '\nPassEnvironment=SDOW_GRAPH_PATH',
+                            '\nEnvironmentFiles=/unverified'):
+                show.return_value = loaded + setting
+                with self.subTest(setting=setting), self.assertRaisesRegex(RuntimeError, 'selected dataset'):
+                    command.verify_cutover(current, True, active)
+            show.return_value = loaded.replace('=no', '=yes')
             with self.assertRaisesRegex(RuntimeError, 'Loaded service'):
-                command.verify_cutover(current, True)
+                command.verify_cutover(current, True, active)
 
     def test_payload_and_ssh_failure_are_private(self):
         self.target.update(key='/private/test-key', hosts='/private/test-hosts')

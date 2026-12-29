@@ -40,8 +40,8 @@ def checksum(value):
 
 
 def fetch(uri, digest, destination):
-    if not re.fullmatch(r'gs://[a-z0-9._-]+/(?:[a-zA-Z0-9_-]+/)*app\.tar\.gz', uri):
-        raise ValueError('Expected a Cloud Storage app bundle')
+    if not re.fullmatch(r'gs://[a-z0-9._-]+/(?:[a-zA-Z0-9_-]+/)*(?:app\.tar|graph\.bin|metadata\.sqlite)\.gz', uri):
+        raise ValueError('Expected a Cloud Storage deployment artifact')
     bucket, key = uri[5:].split('/', 1)
     url = f'https://storage.googleapis.com/download/storage/v1/b/{bucket}/o/'
     url += urllib.parse.quote(key, safe='') + '?alt=media'
@@ -50,7 +50,7 @@ def fetch(uri, digest, destination):
         headers={'Metadata-Flavor': 'Google'})
     with urllib.request.urlopen(request, timeout=10) as response:
         token = json.load(response)['access_token']
-    download(url, destination, checksum(digest), token)
+    download(url, destination, checksum(digest), token, compressed=not key.endswith('app.tar.gz'))
 
 
 def unpack(bundle, directory):
@@ -124,6 +124,8 @@ def finish_retirement(retired, digest):
 
 def prepare(uri, digest):
     """Caller holds exclusive() through preparation and any subsequent activation."""
+    if not uri.endswith('/app.tar.gz'):
+        raise ValueError('Expected an app bundle')
     directory = ROOT / 'releases' / checksum(digest)
     marker = directory / 'release.json'
     if directory.is_symlink() or marker.is_symlink():

@@ -1,6 +1,7 @@
 """Switch only the API service. The caller holds app_release.exclusive()."""
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import time
@@ -9,9 +10,10 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 
 if __package__:
-    from . import app_release as app
+    from . import app_release as app, dataset_stage as stage
 else:
     import app_release as app
+    import dataset_stage as stage
 
 SERVICE = 'sdow-trial.service'
 UNIT = Path('/etc/systemd/system') / SERVICE
@@ -83,7 +85,54 @@ def check_configuration(current):
         raise RuntimeError('Release override differs from the recorded installation')
 
 
-def verify(release, probe):
+def selected_directory(env):
+    # The server accepts per-file overrides, but a release must select one pair.
+    if 'SDOW_DATABASE' in env or 'SDOW_GRAPH_PATH' in env:
+        return None
+    return env.get('SDOW_DATA_DIR')
+
+
+def main_pid():
+    return subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', SERVICE],
+                                   text=True, timeout=10).strip()
+
+
+def running_dataset(pid=None):
+    if pid is None:
+        pid = main_pid()
+    if pid == '0':
+        return None
+    try:
+        env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    return selected_directory(dict(s.decode().split('=', 1) for s in env if s.startswith(b'SDOW_') and b'=' in s))
+
+
+def loaded_unit():
+    properties = subprocess.check_output(
+        ['systemctl', 'show', SERVICE, '-p', 'WorkingDirectory', '-p', 'NeedDaemonReload',
+         '-p', 'ActiveState', '-p', 'Environment', '-p', 'EnvironmentFiles',
+         '-p', 'PassEnvironment', '-p', 'UnsetEnvironment'], text=True, timeout=10)
+    return dict(line.split('=', 1) for line in properties.splitlines())
+
+
+def check_loaded_dataset(unit, expected):
+    # A later drop-in can override the recorded dataset even while the VM is paused.
+    env = dict(item.split('=', 1) for item in shlex.split(unit['Environment']))
+    indirect = any('SDOW_' in unit.get(key, '') for key in ('PassEnvironment', 'UnsetEnvironment'))
+    if indirect or unit.get('EnvironmentFiles') or selected_directory(env) != str(expected):
+        raise RuntimeError('Loaded service does not match the selected dataset')
+
+
+def recorded_dataset():
+    record = CONTROL / 'dataset.json'
+    if not record.exists():
+        return app.ROOT / 'data'
+    return stage.directory(json.loads(record.read_text())['active'])
+
+
+def verify(release, probe, data_dir=None):
     deadline = time.monotonic() + 30
     while True:
         try:
@@ -96,11 +145,15 @@ def verify(release, probe):
         if time.monotonic() >= deadline:
             raise RuntimeError('Backend failed readiness')
         time.sleep(0.5)
-    pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', SERVICE],
-                                  text=True, timeout=10).strip()
+    pid = main_pid()
     root = directory(release)
     if Path(f'/proc/{pid}/cwd').resolve() != root:
         raise RuntimeError('Unexpected running release')
+    if data_dir is None:
+        data_dir = recorded_dataset()
+        check_loaded_dataset(loaded_unit(), data_dir)
+    if running_dataset(pid) != str(data_dir):
+        raise RuntimeError('Unexpected running dataset')
     body = json.dumps({'source': probe['source'], 'target': probe['target']}).encode()
     headers = {'Content-Type': 'application/json'}
     # Already-retained bundles have no history acknowledgement. Preserve
@@ -138,10 +191,19 @@ def switch(release, probe):
             sync_parent(OVERRIDE)
     else:
         atomic(OVERRIDE, config)
-    for action in (['daemon-reload'], ['reset-failed', SERVICE], ['restart', SERVICE]):
+    restart(release, probe)
+
+
+def restart(release, probe, data_dir=None):
+    if data_dir is None:
+        data_dir = recorded_dataset()
+    check_pause()
+    subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=120)
+    check_loaded_dataset(loaded_unit(), data_dir)
+    for action in ('reset-failed', 'restart'):
         check_pause()
-        subprocess.run(['systemctl', *action], check=True, timeout=120)
-    verify(release, probe)
+        subprocess.run(['systemctl', action, SERVICE], check=True, timeout=120)
+    verify(release, probe, data_dir)
 
 
 def recover():
@@ -156,7 +218,11 @@ def recover():
 def activate(target, probe, *, rollback=False):
     current = state()
     check_current(current)
-    if rollback:
+    # The known search belongs to the installed dataset, even on app rollback.
+    dataset = CONTROL / 'dataset.json'
+    if dataset.exists():
+        probe = json.loads(dataset.read_text())['active']['probe']
+    elif rollback:
         probe = current.get('probe', probe)
     if target == current['active']:
         verify(target, probe)

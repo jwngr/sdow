@@ -10,7 +10,7 @@ New VMs require a CI bundle containing the executable worker. Check the active a
 
 ## Prepare the candidate
 
-Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application.
+Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application. Check [dataset status](deploying-a-dataset.md) on the serving VM. Use the selected graph, metadata and probe on the candidate unless planning a dataset change.
 
 Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
 
@@ -75,6 +75,8 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
    python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --new NEW_VM --address RESERVED_ADDRESS_NAME --expected-ip RESERVED_IP --old-target /private/active.json --new-target /private/candidate.json --candidate-checked --writes-paused
    ```
 
+   Before stopping the serving VM, the switch reads and hashes the destination’s selected graph and metadata, then compares both datasets even when both VMs use their bootstrap files. Allow time for this full read during the write pause. Only for a deliberate dataset change, append `--allow-dataset-change GRAPH_SHA256 METADATA_SHA256` using the reviewed destination’s uncompressed file digests. Compare its dataset status with the saved build checksums. Keep the bootstrap digests in each target file unchanged. If either VM has rolled back since preparation, review both selections again.
+
    The command locks the release record, checks both pinned VM identities, persistent pauses and loaded service configurations over IAP, and refuses a release mismatch before stopping the old VM. If the candidate is stale, resume the old writer and timer, keep the candidate isolated, remove its pause marker and restart it, then repeat the backup, restore and final transfer. Never run initialization on existing history. It does not delete either VM or disk. If it stops the old VM but cannot complete the move, inspect both VMs and the reserved address and recover manually. The pause cannot be checked over SSH while the old VM is stopped.
 5. On the candidate, record the production IP, start the service, enable scheduled backups and verify health before opening public traffic:
 
@@ -97,7 +99,11 @@ Follow the [production plan checks](../infra/gcp/README.md#review-production-con
 
 ## Rollback and cleanup
 
-Before moving traffic back, ensure the old disk still matches the selected release. If it has fallen behind, prepare a fresh candidate with the recorded release or complete a verified release rollback on the serving VM first. Then create the pause marker on the new VM, drain requests and stop its history writer. Start the old VM without a public IP. Its pause marker must still be present and its service stopped. Snapshot and transfer the new VM's latest history back to the old service, verify the installed database, then move the IP. Remove the pause marker on the old VM and resume its service and backup timer. Moving the IP alone does not copy searches back. If history cannot be verified, keep writes paused while investigating.
+Before moving traffic back, ensure the old disk still matches the selected release. If it has fallen behind, prepare a fresh candidate with the recorded release or complete a verified release rollback on the serving VM first. Then create the pause marker on the new VM, drain requests and stop its history writer. Start the old VM without a public IP. Its pause marker must still be present and its service stopped.
+
+If the retained VM used an in-place dataset update, check its active pair against the saved deployment record. When reversing a dataset change, pass that pair’s checksums to `--allow-dataset-change`, even if they differ from the retained VM’s original bootstrap files.
+
+Snapshot and transfer the new VM's latest history back to the old service, verify the installed database, then move the IP. Remove the pause marker on the old VM and resume its service and backup timer. Moving the IP alone does not copy searches back. If history cannot be verified, keep writes paused while investigating.
 
 Retain both VMs, their disks and deployment artifacts until the new service is healthy and serving traffic and a new backup has been restored and verified. Once rollback is no longer needed, complete the following cleanup.
 

@@ -15,10 +15,12 @@ import zipfile
 from pathlib import Path
 
 if __package__:
-    from . import activate_release as api, app_release as app
+    from . import activate_release as api, app_release as app, dataset_release as dataset, dataset_stage as stage
 else:
     import activate_release as api
     import app_release as app
+    import dataset_release as dataset
+    import dataset_stage as stage
 
 
 def metadata(key):
@@ -124,16 +126,14 @@ def running_release():
             running.name if running.parent == app.ROOT / 'releases' else None)
 
 
-def verify_cutover(current, paused):
+def verify_cutover(current, paused, active):
     # Never start a paused service or insert a probe into transferred history.
     api.check_configuration(current)
-    properties = subprocess.check_output(
-        ['systemctl', 'show', api.SERVICE, '-p', 'WorkingDirectory', '-p', 'NeedDaemonReload',
-         '-p', 'ActiveState'], text=True, timeout=10)
-    unit = dict(line.split('=', 1) for line in properties.splitlines())
+    unit = api.loaded_unit()
     if (unit['NeedDaemonReload'] != 'no'
             or unit['WorkingDirectory'] != str(api.directory(current['active']))):
         raise RuntimeError('Loaded service does not match the selected release')
+    api.check_loaded_dataset(unit, stage.directory(active))
     if paused:
         if unit['ActiveState'] != 'inactive' or not (api.CONTROL / 'cutover-paused').exists():
             raise RuntimeError('Expected paused service')
@@ -147,9 +147,28 @@ def run(request):
     current = inspect(target)
     if action == 'status':
         return dict(current, running=running_release())
+    if action.startswith('dataset-'):
+        data = dataset.state(target)
+        if action == 'dataset-status':
+            return dataset.status(data)
+        api.check_current(current)
+        serving_ip(request['ip'])
+        if digest(current, target) != request['expected']:
+            raise RuntimeError('Running app selection differs from the release record')
+        if action == 'dataset-deploy':
+            check_backup()
+        return dataset.change(request, data, current['active'])
+
+    data = dataset.state(target)
+    dataset.check_configuration(data)
     if action == 'check-cutover':
-        verify_cutover(current, request['paused'])
-        return dict(sha256=digest(current, target))
+        active = data['active']
+        verify_cutover(current, request['paused'], active)
+        if not request['paused'] and api.running_dataset() != str(stage.directory(active)):
+            raise RuntimeError('Unexpected running dataset')
+        if request['destination']:
+            dataset.verify_files(active)
+        return dict(sha256=digest(current, target), dataset={k: active[k] for k in ('id', 'graph', 'metadata')})
     if action == 'recover':
         api.recover()
         return api.state()
@@ -175,7 +194,7 @@ def run(request):
             raise RuntimeError('Release record differs from host. Check status and reconcile first.')
 
     if action == 'publish':
-        api.verify(current['active'], target['probe'])
+        api.verify(current['active'], data['active']['probe'])
     elif action == 'bootstrap':
         api.activate(api.BOOTSTRAP, target['probe'], rollback=True)
     elif action in ('deploy', 'restore', 'rollback', 'reconcile'):

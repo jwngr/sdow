@@ -68,14 +68,15 @@ def verify_pause(target):
         raise ValueError('Could not verify the persistent history pause') from None
 
 
-def verify_release(target, vm, digest, paused):
+def verify_release(target, vm, digest, paused, *, destination):
     if target['id'] != vm['id']:
         raise ValueError('Unexpected VM identity')
     if paused:
         verify_pause(target)
-    release = deploy.remote(target, 'check-cutover', paused=paused)
+    release = deploy.remote(target, 'check-cutover', paused=paused, destination=destination)
     if release['sha256'] != digest:
         raise ValueError('Release mismatch on ' + target['instance'] + '. Refusing cutover.')
+    return release['dataset']
 
 
 def switch(project, zone, old_name, new_name, address_name, expected_ip, *, verify):
@@ -183,9 +184,15 @@ def guarded_switch(args):
 
         def verify(source, candidate):
             digest = record['active']['sha256']
-            verify_release(new, candidate, digest, args.writes_paused)
+            after = verify_release(new, candidate, digest, args.writes_paused, destination=True)
+            # A retained rollback VM may select a newer pair than its immutable bootstrap.
+            expected = args.allow_dataset_change
+            if expected and [after['graph'], after['metadata']] != expected:
+                raise ValueError('Candidate differs from the explicitly requested dataset.')
             if source['status'] == 'RUNNING':
-                verify_release(old, source, digest, args.writes_paused)
+                before = verify_release(old, source, digest, args.writes_paused, destination=False)
+                if not expected and any(before[k] != after[k] for k in ('graph', 'metadata')):
+                    raise ValueError('Selected datasets differ. Prepare the candidate with the active dataset.')
 
         return switch(args.project, args.zone, args.old, args.new, args.address,
                       args.expected_ip, verify=verify)
@@ -201,6 +208,8 @@ def main():
     p.add_argument('--expected-ip', required=True)
     p.add_argument('--candidate-checked', action='store_true', required=True,
                    help='confirm that the snapshot was installed and candidate health and TLS were checked')
+    p.add_argument('--allow-dataset-change', nargs=2, metavar=('GRAPH_SHA256', 'METADATA_SHA256'),
+                   help='intentionally switch to this exact pair of uncompressed destination digests')
     history = p.add_mutually_exclusive_group(required=True)
     history.add_argument('--accept-history-gap', action='store_true',
                          help='accept loss of searches written after the snapshot')

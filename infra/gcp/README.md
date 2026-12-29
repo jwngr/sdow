@@ -61,7 +61,7 @@ Configure the candidate's `artifact_bucket`, `artifact_prefix`, and three digest
 
 Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The December 1, 2026 v1 graph and metadata occupy about 7.93 GiB. Local benchmarks on the same data put v3 with compact metadata at about 3.81 GiB (2.85 GiB graph and 0.95 GiB metadata, rounded). Measure the actual uncompressed files before provisioning. Rebuilding is required to realize the savings.
 
-The startup script pins the artifact prefix and both data checksums. Changing them triggers VM replacement. Use the [candidate procedure](../../docs/deploying-a-new-server.md) for dataset changes. The [application deployer](../../docs/deploying-backend-code.md) leaves these files in place.
+The startup script pins the artifact prefix and both data checksums. Changing them triggers VM replacement. For compatible [dataset updates](../../docs/deploying-a-dataset.md), leave the bootstrap pins unchanged. The [application deployer](../../docs/deploying-backend-code.md) leaves these files in place.
 
 ## Backups and health
 
