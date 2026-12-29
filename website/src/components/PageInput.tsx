@@ -27,11 +27,9 @@ export const PageInput: React.FC<{
   const [suggestions, setSuggestions] = useState<PageSuggestion[]>([]);
   const [resultsQuery, setResultsQuery] = useState('');
   const [pending, setPending] = useState(false);
-  const [showSearching, setShowSearching] = useState(false);
   const [showSpinner, setShowSpinner] = useState(false);
   const [message, setMessage] = useState('');
   const suggestionTimer = useRef<number | undefined>(undefined);
-  const searchingTimer = useRef<number | undefined>(undefined);
   const spinnerTimer = useRef<number | undefined>(undefined);
   const requestController = useRef<AbortController | null>(null);
   const renderedTitle = useRef(title);
@@ -112,9 +110,7 @@ export const PageInput: React.FC<{
     } finally {
       if (!signal.aborted) {
         window.clearTimeout(spinnerTimer.current);
-        window.clearTimeout(searchingTimer.current);
         setPending(false);
-        setShowSearching(false);
         setShowSpinner(false);
       }
     }
@@ -122,10 +118,8 @@ export const PageInput: React.FC<{
 
   const cancelSuggestions = useCallback(() => {
     window.clearTimeout(suggestionTimer.current);
-    window.clearTimeout(searchingTimer.current);
     window.clearTimeout(spinnerTimer.current);
     setPending(false);
-    setShowSearching(false);
     setShowSpinner(false);
     requestController.current?.abort();
     requestController.current = null;
@@ -168,10 +162,10 @@ export const PageInput: React.FC<{
       const controller = new AbortController();
       requestController.current = controller;
       spinnerTimer.current = window.setTimeout(() => setShowSpinner(true), 500);
-      suggestionTimer.current = window.setTimeout(() => {
-        searchingTimer.current = window.setTimeout(() => setShowSearching(true), 100);
-        void loadSuggestions(query, controller.signal);
-      }, 200);
+      suggestionTimer.current = window.setTimeout(
+        () => loadSuggestions(query, controller.signal),
+        200
+      );
     },
     [cancelSuggestions, loadSuggestions]
   );
@@ -241,7 +235,7 @@ export const PageInput: React.FC<{
         {(showSpinner || (pending && !visibleSuggestions.length) || (!pending && message)) && (
           <div className={styles.suggestionStatus} role="status" aria-live="polite">
             {showSpinner && <span className={styles.spinner} aria-hidden="true" />}
-            {pending ? (showSearching ? 'Searching Wikipedia…' : null) : message}
+            {pending ? 'Searching Wikipedia…' : message}
           </div>
         )}
       </div>
