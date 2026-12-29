@@ -202,6 +202,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_unicode_titles_in_new_and_legacy_metadata(self):
         import sqlite3
+        from contextlib import closing
 
         from scripts.assemble_wikipedia_graph import create_metadata
         from sdow.database import Database
@@ -209,7 +210,7 @@ class PipelineTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            with sqlite3.connect(work / 'stage.sqlite') as stage:
+            with closing(sqlite3.connect(work / 'stage.sqlite')) as stage, stage:
                 stage.executescript('''
                     CREATE TABLE pages (id INTEGER PRIMARY KEY, title BLOB, is_redirect INTEGER);
                     CREATE TABLE redirects (src INTEGER PRIMARY KEY, dst INTEGER);
@@ -233,7 +234,7 @@ class PipelineTest(unittest.TestCase):
             searches.touch()
             create_metadata(work, 'enwiki')
             metadata_path = work / 'metadata.sqlite'
-            with sqlite3.connect(metadata_path) as metadata:
+            with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
                 metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER, edges INTEGER)')
                 metadata.execute('INSERT INTO packed_graph_info VALUES (10, 1)')
                 plan = metadata.execute(
@@ -260,13 +261,13 @@ class PipelineTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 database.fetch_page('öffentlich')
 
-            with sqlite3.connect(metadata_path) as metadata:
+            with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
                 # Simulate a key produced by a different Unicode version.
                 metadata.execute('UPDATE unicode_title_keys SET title_key = ? WHERE page_id = 1',
                                  ('École',))
             self.assertEqual(open_database().fetch_page('École'), (1, 'École', False))
 
-            with sqlite3.connect(metadata_path) as metadata:
+            with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
                 metadata.execute('DROP TABLE unicode_title_keys')
             legacy_database = open_database()
             self.assertEqual(legacy_database.fetch_page('strasse'), (4, 'Strasse', False))
