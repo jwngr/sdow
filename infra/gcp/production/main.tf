@@ -50,6 +50,7 @@ module "sdow" {
   source              = "../"
   project_id          = local.project_id
   zone                = "us-central1-c"
+  disk_size_gb        = 24
   artifact_bucket     = "sdow-prod-deployments"
   artifact_prefix     = "20261201/${local.deployment_id}"
   backup_bucket       = google_storage_bucket.candidate_backups.name

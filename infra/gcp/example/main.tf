@@ -14,6 +14,10 @@ provider "google" { project = var.project_id }
 
 variable "project_id" { type = string }
 variable "zone" { type = string }
+variable "disk_size_gb" {
+  type    = number
+  default = 32
+}
 variable "artifact_bucket" { type = string }
 variable "artifact_prefix" {
   type    = string
@@ -58,6 +62,7 @@ module "sdow" {
   source                             = "../"
   project_id                         = var.project_id
   zone                               = var.zone
+  disk_size_gb                       = var.disk_size_gb
   artifact_bucket                    = var.artifact_bucket
   artifact_prefix                    = var.artifact_prefix
   artifact_billing_project           = var.artifact_billing_project
