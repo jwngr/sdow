@@ -1,0 +1,33 @@
+.separator {
+  margin: 16px;
+  font-size: 32px;
+  text-align: center;
+  color: var(--dark-green);
+
+  @media (max-width: 600px) {
+    margin: 12px;
+    font-size: 24px;
+  }
+}
+
+.swapButton {
+  width: 52px;
+  margin: 0 5px;
+  cursor: pointer;
+  fill: var(--dark-green);
+  stroke: var(--dark-green);
+  transition:
+    fill 0.5s,
+    stroke 0.5s,
+    transform 0.5s;
+
+  &:hover {
+    opacity: 1;
+    fill: var(--red);
+    stroke: var(--red);
+  }
+
+  @media (max-width: 1200px) {
+    transform: rotate(90deg);
+  }
+}

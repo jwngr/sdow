@@ -1,103 +1,22 @@
-import debounce from 'lodash/debounce';
-import forEach from 'lodash/forEach';
-import get from 'lodash/get';
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import Autosuggest from 'react-autosuggest';
-import styled from 'styled-components';
 
 import {SDOW_USER_AGENT, WIKIPEDIA_API_URL} from '../resources/constants';
 import {WikipediaPage} from '../types';
 import {getRandomPageTitle} from '../utils';
+import styles from './PageInput.module.css';
 import {PageInputSuggestion} from './PageInputSuggestion';
+
+interface SearchResult {
+  ns?: number;
+  title?: string;
+  terms?: {description?: string[]};
+  thumbnail?: {source?: string};
+}
 
 type PageSuggestion = Pick<WikipediaPage, 'title' | 'thumbnailUrl'> & {
   readonly description: string;
 };
-
-const AutosuggestWrapper = styled.div`
-  width: 500px;
-  position: relative;
-
-  .react-autosuggest__input {
-    width: 100%;
-    height: 72px;
-    border: solid 3px ${({theme}) => theme.colors.darkGreen};
-    text-align: center;
-    font-size: 32px;
-    background-color: ${({theme}) => theme.colors.creme};
-    padding: 12px;
-    text-overflow: ellipsis;
-
-    &::placeholder {
-      color: ${({theme}) => theme.colors.darkGreen};
-      opacity: 0.5;
-      transition: opacity 0.35s ease-in-out;
-    }
-
-    &:hover::placeholder {
-      opacity: 0.75;
-    }
-
-    &:focus::placeholder {
-      opacity: 0;
-    }
-  }
-
-  .react-autosuggest__suggestion {
-    padding: 10px;
-    cursor: pointer;
-    overflow: hidden;
-    border-bottom: solid 1px ${({theme}) => theme.colors.gray};
-
-    &:last-of-type {
-      border-bottom: none;
-
-      &.react-autosuggest__suggestion--highlighted {
-        border-bottom-left-radius: 12px;
-        border-bottom-right-radius: 12px;
-      }
-    }
-  }
-
-  .react-autosuggest__suggestion--highlighted {
-    background-color: ${({theme}) => theme.colors.gray};
-  }
-
-  .react-autosuggest__suggestions-container {
-    display: none;
-  }
-
-  .react-autosuggest__suggestions-container--open {
-    display: block;
-    position: absolute;
-    top: 69px;
-    width: 100%;
-    border: solid 3px ${({theme}) => theme.colors.darkGreen};
-    background-color: ${({theme}) => theme.colors.creme};
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
-    z-index: 2;
-  }
-
-  .react-autosuggest__suggestions-list {
-    margin: 0;
-    padding: 0;
-    list-style-type: none;
-  }
-
-  @media (max-width: 600px) {
-    width: 80%;
-
-    .react-autosuggest__input {
-      font-size: 24px;
-      height: 60px;
-    }
-
-    .react-autosuggest__suggestions-container--open {
-      top: 57px;
-    }
-  }
-`;
 
 export const PageInput: React.FC<{
   readonly title: string;
@@ -106,6 +25,7 @@ export const PageInput: React.FC<{
   readonly setPlaceholderText: (placeholderText: string) => void;
 }> = ({title, setTitle, placeholderText, setPlaceholderText}) => {
   const [suggestions, setSuggestions] = useState<readonly PageSuggestion[]>([]);
+  const suggestionTimer = useRef<number | undefined>(undefined);
   const requestController = useRef<AbortController | null>(null);
   const renderedTitle = useRef(title);
   const titleChangedByInput = useRef<string | null>(null);
@@ -149,21 +69,21 @@ export const PageInput: React.FC<{
       });
       if (!response.ok || signal.aborted) return;
 
-      const data = await response.json();
+      const data: {query?: {pages?: Record<string, SearchResult>}} = await response.json();
       if (signal.aborted) return;
 
-      const pageResults = get(data, 'query.pages', {});
-      if (pageResults === null || typeof pageResults !== 'object') {
+      const pageResults = data?.query?.pages;
+      if (!pageResults || typeof pageResults !== 'object') {
         setSuggestions([]);
         return;
       }
       const newSuggestions: PageSuggestion[] = [];
-      forEach(pageResults, (all) => {
-        if (!all || typeof all !== 'object') return;
-        const {ns, title, terms, thumbnail} = all;
+      for (const page of Object.values(pageResults)) {
+        if (!page || typeof page !== 'object') continue;
+        const {ns, title, terms, thumbnail} = page;
         if (ns === 0 && typeof title === 'string') {
-          const description = get(terms, 'description.0');
-          const thumbnailUrl = get(thumbnail, 'source');
+          const description = terms?.description?.[0];
+          const thumbnailUrl = thumbnail?.source;
           newSuggestions.push({
             title,
             description:
@@ -173,19 +93,18 @@ export const PageInput: React.FC<{
             thumbnailUrl: typeof thumbnailUrl === 'string' ? thumbnailUrl : undefined,
           });
         }
-      });
+      }
       setSuggestions(newSuggestions);
     } catch {
       // Network errors and invalid JSON should leave the input usable and quiet.
     }
   }, []);
 
-  const debouncedLoadSuggestions = useMemo(() => debounce(loadSuggestions, 300), [loadSuggestions]);
   const cancelSuggestions = useCallback(() => {
-    debouncedLoadSuggestions.cancel();
+    window.clearTimeout(suggestionTimer.current);
     requestController.current?.abort();
     requestController.current = null;
-  }, [debouncedLoadSuggestions]);
+  }, []);
   const clearSuggestions = useCallback(() => {
     cancelSuggestions();
     setSuggestions([]);
@@ -227,13 +146,16 @@ export const PageInput: React.FC<{
       else cancelSuggestions();
       const controller = new AbortController();
       requestController.current = controller;
-      debouncedLoadSuggestions(value, controller.signal);
+      suggestionTimer.current = window.setTimeout(
+        () => loadSuggestions(value, controller.signal),
+        300
+      );
     },
-    [cancelSuggestions, clearSuggestions, debouncedLoadSuggestions]
+    [cancelSuggestions, clearSuggestions, loadSuggestions]
   );
 
   return (
-    <AutosuggestWrapper>
+    <div className={styles.autosuggestWrapper}>
       <Autosuggest
         suggestions={suggestions}
         onSuggestionsFetchRequested={handleSuggestionsFetchRequested}
@@ -253,6 +175,6 @@ export const PageInput: React.FC<{
           value: title,
         }}
       />
-    </AutosuggestWrapper>
+    </div>
   );
 };

@@ -8,12 +8,10 @@
   },
   "dependencies": {
     "d3": "7.9.2",
-    "lodash": "4.18.1",
     "preact": "11.3.0",
     "react-autosuggest": "10.1.0",
     "react-modal": "3.16.3",
     "react-router-dom": "7.18.8",
-    "styled-components": "6.7.0",
     "typeface-quicksand": "1.1.13"
   },
   "devDependencies": {
@@ -21,7 +19,6 @@
     "@ianvs/prettier-plugin-sort-imports": "4.7.1",
     "@preact/preset-vite": "2.10.6",
     "@types/d3": "7.4.3",
-    "@types/lodash": "4.17.28",
     "@types/node": "26.6.12",
     "@types/react-autosuggest": "10.1.11",
     "@types/react-modal": "3.16.3",

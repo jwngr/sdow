@@ -1,0 +1,15 @@
+.logoImg {
+  width: 460px;
+  display: block;
+  padding: 20px;
+  margin: 20px auto 12px auto;
+
+  @media (max-width: 1200px) {
+    width: 400px;
+  }
+
+  @media (max-width: 600px) {
+    width: 70%;
+    margin-bottom: 0;
+  }
+}

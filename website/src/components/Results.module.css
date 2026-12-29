@@ -1,0 +1,42 @@
+.resultsMessage {
+  width: 800px;
+  margin: 32px auto 20px auto;
+  text-align: center;
+
+  & > p {
+    font-size: 28px;
+    line-height: 1.5;
+    margin-bottom: 12px;
+    color: var(--dark-green);
+  }
+
+  @media (max-width: 1200px) {
+    width: 70%;
+
+    & > p {
+      font-size: 24px;
+    }
+  }
+}
+
+.twitterButtonWrapper {
+  width: 200px;
+  display: block;
+  margin: 20px auto 32px auto;
+  text-decoration: none;
+}
+
+.twitterButton {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 8px 12px;
+  font-size: 20px;
+}
+
+.twitterBirdSvg {
+  width: 40px;
+  height: 40px;
+  margin-right: 4px;
+}

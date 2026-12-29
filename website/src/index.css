@@ -1,3 +1,12 @@
+:root {
+  --dark-green: #1a535c;
+  --blue: #68ceff;
+  --creme: #f7fff7;
+  --red: #ff6b6b;
+  --yellow: #ffe66d;
+  --gray: #dcdcdc;
+}
+
 * {
   margin: 0;
   padding: 0;
@@ -7,7 +16,7 @@
 }
 
 body {
-  background-color: #68ceff;
+  background-color: var(--blue);
 }
 
 .ReactModal__Overlay {

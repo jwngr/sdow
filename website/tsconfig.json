@@ -10,12 +10,11 @@
     "moduleResolution": "bundler",
     "isolatedModules": true,
 
-    // TODO: Remove this once migrating off styled-components.
-    "skipLibCheck": true,
-
     // Miscellaneous configuration.
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
+    // React Router and react-autosuggest declarations assume React types absent from preact/compat.
+    "skipLibCheck": true,
     // Match the React compatibility aliases provided by @preact/preset-vite.
     "paths": {
       "react": ["./node_modules/preact/compat"],
