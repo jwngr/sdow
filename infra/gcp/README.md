@@ -8,6 +8,8 @@ Changing startup configuration, artifact digests, VM size, disk settings, SSH ke
 
 ## Review production configuration
 
+Until the production root is reconciled, run the following checks at the revision used to provision the serving VM. The new startup template cannot boot the original source-only bundle.
+
 The production root uses the state created when the serving VM was a candidate. The `candidates/` prefix is intentional. Use your authenticated Google Cloud account and the public SSH key configured on the active VM.
 
 ```sh
@@ -62,6 +64,8 @@ Do not include history, logs, TLS keys or credentials in the bundle. The VM need
 ## Backups and health
 
 The VM writes verified SQLite history backups to the dedicated bucket in `production/main.tf`. Backup and transfer buckets must use uniform access and explicitly enforce public access prevention. The Terraform operator needs permission to read bucket metadata. A backup is created with a no-overwrite precondition and verified against its uploaded size and checksum. A candidate's backup timer is enabled only after promotion, and the scheduled job runs only when the VM holds the configured production IP. See the [replacement procedure](../../docs/deploying-a-new-server.md) for transfer and restore checks.
+
+For [Requester Pays](https://docs.cloud.google.com/storage/docs/requester-pays#use_and_access_requirements), verify the Terraform plan can read bucket metadata before the maintenance window, even when cutover access is disabled. `backup_billing_project` configures the VM only. If Terraform reports `UserProjectMissing`, check that its requests carry a billing project the operator can use, or use an operator who already has `resourcemanager.projects.createBillingAssignment` on the bucket project. Keep the candidate backup bucket free of Requester Pays unless required.
 
 For replacement cutover, use the candidate's private uniform-access backup bucket as the shared transfer bucket. Set `cutover_bucket` and `cutover_read_access = true` on both VM modules; temporary object read/create grants are limited to `cutovers/`, while the modules also grant bucket object listing and metadata access. The [replacement procedure](../../docs/deploying-a-new-server.md) explains this workflow. These settings affect temporary IAM grants without changing either VM's backup configuration.
 
