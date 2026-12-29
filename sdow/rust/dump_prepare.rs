@@ -177,7 +177,6 @@ pub fn table_rows(path: &Path, table: &str, expected: &[&[u8]], mut row: impl Fn
     drop(input); let status=child.0.wait().map_err(|e|e.to_string())?;
     if !status.success() { return Err(format!("gzip failed for {}",path.display())); }
     if in_schema || in_values { return Err(format!("unterminated SQL statement in {}",path.display())); }
-    if records==0 { return Err(format!("no {table} INSERT rows found in {}",path.display())); }
     Ok(())
 }
 fn parse_values(path: &[u8], file: &Path, table: &str, row: &mut impl FnMut(Vec<Option<Vec<u8>>>) -> Result<(),String>, records:&mut u64, in_values:&mut bool) -> Result<(),String> {

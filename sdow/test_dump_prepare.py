@@ -20,6 +20,14 @@ def write_dump(directory, name, columns, rows):
         out.write(''.join(sql).encode())
 
 
+def write_empty_dump(directory, name, columns):
+    sql = [f'CREATE TABLE `{name}` (\n']
+    sql.extend(f'  `{column}` int,\n' for column in columns[:-1])
+    sql.append(f'  `{columns[-1]}` int\n) ENGINE=InnoDB;\n')
+    with gzip.open(directory / f'{name}.sql.gz', 'wb') as out:
+        out.write(''.join(sql).encode())
+
+
 def rows(db, table):
     return db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
 
@@ -73,6 +81,22 @@ class RustDumpPrepareTests(unittest.TestCase):
             self.assertIn((13, 1), rows(rs, 'redirects'))
             self.assertIn((9, b"Comma, (x) 'quote' and \nline", 0), rows(rs, 'pages'))
             py.close(); rs.close()
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_matches_python_when_redirect_and_linktarget_tables_are_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);dumps=root/'dumps';dumps.mkdir();python_work=root/'python';rust_work=root/'rust'
+            python_work.mkdir()
+            write_dump(dumps,'page',['page_id','page_namespace','page_title','page_is_redirect'],[('1','0',"'A'",'0')])
+            write_empty_dump(dumps,'redirect',['rd_from','rd_namespace','rd_title','rd_interwiki'])
+            write_empty_dump(dumps,'linktarget',['lt_id','lt_namespace','lt_title'])
+            wikipedia_dump.stream(dumps,python_work,prepare_only=True)
+            dump_prepare.prepare(dumps,rust_work)
+            py=sqlite3.connect(python_work/'stage.sqlite');rs=sqlite3.connect(rust_work/'stage.sqlite')
+            for table in ('pages','target','direct','redirects','excluded_redirects'):
+                self.assertEqual(rows(py,table),rows(rs,table),table)
+            self.assertEqual((python_work/'redirects.tsv').read_bytes(),(rust_work/'redirects.tsv').read_bytes())
+            py.close();rs.close()
 
     @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
     def test_rejects_unknown_schema(self):
