@@ -197,6 +197,12 @@ fn parse_values(path: &[u8], file: &Path, table: &str, row: &mut impl FnMut(Vec<
 fn page_slot<T: Clone>(v: &mut Vec<T>, id: u32, empty: T) -> Result<usize, String> {
     let at = id as usize;
     if at >= v.len() {
+        let max_id = match env::var("SDOW_DUMP_PREPARE_MAX_PAGE_ID") {
+            Ok(raw) => raw.parse::<u32>().map_err(|_|format!("SDOW_DUMP_PREPARE_MAX_PAGE_ID must be an unsigned 32-bit integer, got {raw:?}"))?,
+            Err(env::VarError::NotPresent) => 100_000_000,
+            Err(error) => return Err(format!("cannot read SDOW_DUMP_PREPARE_MAX_PAGE_ID: {error}")),
+        };
+        if id > max_id { return Err(format!("page ID {id} exceeds SDOW_DUMP_PREPARE_MAX_PAGE_ID ({max_id}); raise the limit only after checking available memory")); }
         let additional=at+1-v.len();
         v.try_reserve(additional).map_err(|e|format!("cannot allocate lookup through page ID {id}: {e}"))?;
         v.resize(at + 1, empty);
@@ -211,7 +217,7 @@ fn open_db(path: &Path) -> Result<*mut Sqlite, String> {
 fn prepare(dumps: &Path, work: &Path) -> Result<(), String> {
     fs::create_dir_all(work).map_err(|e|e.to_string())?;
     let db_path=work.join("stage.sqlite");
-    if db_path.exists() || work.join("redirects.tsv").exists() {
+    if db_path.exists() || work.join("redirects.tsv").exists() || work.join("redirects.tsv.partial").exists() {
         return Err(format!("preparation outputs already exist in {}; inspect or remove the partial outputs and choose an empty work directory",work.display()));
     }
     let db=open_db(&db_path)?;
@@ -278,14 +284,13 @@ fn prepare(dumps: &Path, work: &Path) -> Result<(), String> {
     let mut excluded_insert=Insert::new(db,"INSERT OR IGNORE INTO excluded_redirects VALUES (?)")?;
     for (id,yes) in excluded.iter().enumerate().skip(1) {if *yes {excluded_insert.run(&[id as i64],None)?;}}
     drop(excluded_insert);
-    let mut out=File::create(work.join("redirects.tsv")).map_err(|e|e.to_string())?;
-    // Keep the file in the same stable source-ID order as the Python preparation path.
-    let mut resolved=Vec::new();
+    let temp_redirects=work.join("redirects.tsv.partial");
+    let mut out=File::create(&temp_redirects).map_err(|e|e.to_string())?;
+    // Keep output ordered by source without retaining the full mapping.
     for src in 1..direct.len() { let dst=direct[src]; if dst==0||excluded[src]{continue;} let initial=dst;let mut target=initial;let mut steps=0;
         loop {let next=if (target as usize)<direct.len(){direct[target as usize]}else{0};if next==0{break;}target=next;steps+=1;if target==initial||steps>100{target=0;break;}}
-        if target!=0 {resolved.push((src as u32,target));}
+        if target!=0 {writeln!(out,"{src}\t{target}").map_err(|e|e.to_string())?;}
     }
-    for (src,dst) in resolved {writeln!(out,"{src}\t{dst}").map_err(|e|e.to_string())?;}
     out.flush().map_err(|e|e.to_string())?;
 
     let mut target_insert=Insert::new(db,"INSERT INTO target VALUES (?, ?)")?;
@@ -298,6 +303,7 @@ fn prepare(dumps: &Path, work: &Path) -> Result<(), String> {
     drop(target_insert);
     sql_exec(db,"COMMIT;")?;
     let rc=unsafe{sqlite3_close(db)};if rc!=SQLITE_OK{return Err(format!("SQLite close failed ({rc})"));}
+    fs::rename(temp_redirects,work.join("redirects.tsv")).map_err(|e|format!("cannot publish redirects.tsv: {e}"))?;
     Ok(())
 }
 fn main() {

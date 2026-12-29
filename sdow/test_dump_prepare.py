@@ -1,5 +1,6 @@
 """Differential fixtures for the optional Rust SQL dump preparer."""
 import gzip
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -131,9 +132,24 @@ class RustDumpPrepareTests(unittest.TestCase):
             self.assertNotEqual(failed.returncode,0)
             self.assertIn('gzip failed',failed.stderr)
             self.assertTrue((work/'stage.sqlite').exists())
+            self.assertTrue((work/'redirects.tsv.partial').exists())
+            self.assertFalse((work/'redirects.tsv').exists())
             retry=subprocess.run([str(binary),str(dumps),str(work)],capture_output=True,text=True)
             self.assertNotEqual(retry.returncode,0)
             self.assertIn('outputs already exist',retry.stderr)
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_page_id_limit_has_actionable_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);dumps=root/'dumps';dumps.mkdir();work=root/'work'
+            write_dump(dumps,'page',['page_id','page_namespace','page_title','page_is_redirect'],[('4','0',"'A'",'0')])
+            write_empty_dump(dumps,'redirect',['rd_from','rd_namespace','rd_title','rd_interwiki'])
+            write_empty_dump(dumps,'linktarget',['lt_id','lt_namespace','lt_title'])
+            binary=dump_prepare.executable(root)
+            result=subprocess.run([str(binary),str(dumps),str(work)],capture_output=True,text=True,
+                                  env={**os.environ,'SDOW_DUMP_PREPARE_MAX_PAGE_ID':'3'})
+            self.assertNotEqual(result.returncode,0)
+            self.assertIn('page ID 4 exceeds SDOW_DUMP_PREPARE_MAX_PAGE_ID (3)',result.stderr)
 
 
 if __name__ == '__main__':
