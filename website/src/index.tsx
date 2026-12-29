@@ -1,4 +1,4 @@
-import 'typeface-quicksand';
+import './quicksand.css';
 
 import {createRoot} from 'preact/compat/client';
 
