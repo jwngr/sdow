@@ -55,6 +55,7 @@ def file_hash(path):
 
 
 def validate_samples(work, graph):
+  outgoing, incoming = {}, {}
   checked = 0
   binary = (work / 'edges.bin').exists()
   with (work / ('edges.bin' if binary else 'edges.tsv')).open('rb') as edges:
@@ -74,9 +75,16 @@ def validate_samples(work, graph):
         line = edges.readline()
         if not line: continue
         source, target = map(int, line.split())
-      if not graph.contains(0, source, target) or not graph.contains(1, target, source):
-        raise ValueError('Packed graph does not contain a sampled edge in both directions')
+      outgoing.setdefault(source, set()).add(target)
+      incoming.setdefault(target, set()).add(source)
       checked += 1
+  # Exhaust each sampled list once, including the decoder's final length check.
+  for expected, fetch in ((outgoing, graph.fetch_outgoing_links), (incoming, graph.fetch_incoming_links)):
+    for node, neighbors in fetch(expected):
+      for neighbor in neighbors:
+        expected[node].discard(neighbor)
+    if any(expected.values()):
+      raise ValueError('Packed graph does not contain a sampled edge in both directions')
   if graph.edges and not checked:
     raise ValueError('Could not verify any packed edges')
   return checked

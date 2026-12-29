@@ -9,8 +9,10 @@ from array import array
 from collections import deque
 from pathlib import Path
 
-from pack_graph import MAGIC, write_direction
-
+if __package__:
+    from .pack_graph import MAGIC, write_direction
+else:
+    from pack_graph import MAGIC, write_direction
 
 
 def oracle(out, source, target):
