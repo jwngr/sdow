@@ -35,11 +35,9 @@ class FactsTest(unittest.TestCase):
                 register_title_hash(db)
                 db.executescript("""
                     DROP TABLE redirects;
-                    ALTER TABLE pages RENAME TO old_pages;
-                    CREATE TABLE pages(id INTEGER PRIMARY KEY, title TEXT, target_id INTEGER);
-                    INSERT INTO pages SELECT id, title, CASE WHEN is_redirect=1 THEN 1 ELSE NULL END FROM old_pages;
-                    DROP TABLE old_pages;
-                    INSERT INTO pages VALUES (5, 'Unresolved', -1);
+                    ALTER TABLE pages ADD COLUMN target_id INTEGER;
+                    UPDATE pages SET target_id = 1 WHERE id = 4;
+                    INSERT INTO pages VALUES (5, 'Unresolved', 1, NULL);
                     CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
                 """)
             self.assertEqual(facts.generate(root), result)

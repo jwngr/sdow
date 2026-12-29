@@ -64,7 +64,7 @@ def validate(dataset):
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")}
             expected = TABLES.copy()
             if 'redirects' not in tables:
-                expected = {**expected, 'pages': ['id', 'title', 'target_id']}
+                expected['pages'] = [*TABLES['pages'], 'target_id']
                 del expected['redirects']
             if 'unicode_title_keys' in tables:
                 expected['unicode_title_keys'] = ['title_key', 'page_id']

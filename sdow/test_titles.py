@@ -45,13 +45,13 @@ class CompactTitleTest(unittest.TestCase):
         register_title_hash(self.db.sdow_conn)
         self.db.sdow_cursor = self.db.sdow_conn.cursor()
         self.db.sdow_conn.executescript("""
-            CREATE TABLE pages(id INTEGER PRIMARY KEY, title TEXT, target_id INTEGER);
+            CREATE TABLE pages(id INTEGER PRIMARY KEY, title TEXT, is_redirect INTEGER, target_id INTEGER);
             CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
             CREATE TABLE unicode_title_keys(title_key TEXT, page_id INTEGER);
             INSERT INTO pages VALUES
-              (0, 'Zero', NULL), (1, 'Alpha', NULL), (2, 'Alias', 0),
-              (3, 'Broken', -1), (4, 'Straße', NULL),
-              (5, '17647359093005199543', NULL), (6, '18235172595354428644', NULL);
+              (0, 'Zero', 0, NULL), (1, 'Alpha', 0, NULL), (2, 'Alias', 1, 0),
+              (3, 'Broken', 1, NULL), (4, 'Straße', 0, NULL),
+              (5, '17647359093005199543', 0, NULL), (6, '18235172595354428644', 0, NULL);
             INSERT INTO unicode_title_keys VALUES ('strasse', 4);
         """)
 

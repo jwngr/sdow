@@ -34,7 +34,14 @@ class PublishDatasetTest(unittest.TestCase):
 
     def test_compact_metadata_is_accepted(self):
         with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
-            db.executescript("DROP TABLE pages; DROP TABLE redirects; CREATE TABLE pages(id INTEGER, title TEXT, target_id INTEGER);")
+            from sdow.title_hash import register_title_hash
+            register_title_hash(db)
+            db.executescript("""
+                DROP TABLE pages;
+                DROP TABLE redirects;
+                CREATE TABLE pages(id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_redirect INTEGER NOT NULL, target_id INTEGER);
+                CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
+            """)
         self.assertEqual(publisher.validate(self.root)[0], '20261201')
 
     def test_manifest_must_match_graph_format(self):

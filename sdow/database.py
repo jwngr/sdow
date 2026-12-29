@@ -142,7 +142,7 @@ class Database(object):
 
     # Hash narrows candidates; NOCASE is still required to reject collisions.
     if self._compact_pages:
-      query = "SELECT id, title, target_id IS NOT NULL FROM pages WHERE {} AND target_id IS NOT -1 ORDER BY id"
+      query = "SELECT id, title, is_redirect FROM pages WHERE {} AND (is_redirect = 0 OR target_id IS NOT NULL) ORDER BY id"
       title_match = 'title_hash(title) = title_hash(?1) AND title = ?1 COLLATE NOCASE'
     else:
       query = """SELECT id, title, is_redirect FROM pages WHERE {} AND

@@ -27,14 +27,14 @@ def create_metadata(work, wiki):
   db.create_function('casefold', 1, str.casefold, deterministic=True)
   db.execute('ATTACH DATABASE ? AS source', (str(work / 'stage.sqlite'),))
   db.executescript('''
-    CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, target_id INTEGER);
+    CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_redirect INTEGER NOT NULL, target_id INTEGER);
     CREATE TABLE packed_dataset_info (wiki TEXT NOT NULL);
     CREATE TABLE unicode_title_keys (
       title_key TEXT NOT NULL, page_id INTEGER NOT NULL,
       PRIMARY KEY (title_key, page_id)
     ) WITHOUT ROWID;
-    INSERT INTO pages SELECT p.id, CAST(p.title AS TEXT),
-      CASE WHEN p.is_redirect = 0 THEN NULL ELSE COALESCE(r.dst, -1) END
+    -- The two dumps may disagree. Preserve both the page flag and any resolved mapping.
+    INSERT INTO pages SELECT p.id, CAST(p.title AS TEXT), p.is_redirect, r.dst
       FROM source.pages p LEFT JOIN source.redirects r ON r.src = p.id;
     CREATE INDEX pages_title_hash_index ON pages(title_hash(title));
   ''')

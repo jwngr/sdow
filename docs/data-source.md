@@ -8,7 +8,7 @@ The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/
 
 A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. The graph contains forward and reverse adjacency arrays indexed by Wikipedia page ID. The metadata database contains:
 
-- `pages` stores the page ID, sanitized title and `target_id`. Articles use `NULL`, resolved redirects store the destination page ID, and unresolved redirects use `-1`.
+- `pages` stores the page ID, sanitized title, `is_redirect` flag and nullable `target_id`. The flag and resolved mapping are independent because Wikimedia dumps can disagree. Unresolved redirects have a null target.
 - `pages_title_hash_index` stores a signed CRC32 of each UTF-8 title with ASCII letters lowercased. Lookups recheck candidates using SQLite `NOCASE` to handle collisions.
 - `unicode_title_keys` indexes non-ASCII titles for Unicode case folding.
 - `packed_dataset_info`: the Wikimedia wiki identifier.

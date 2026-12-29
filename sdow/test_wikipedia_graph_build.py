@@ -269,7 +269,7 @@ class PipelineTest(unittest.TestCase):
             from sdow.database import Database
             database = Database(str(output / 'metadata.sqlite'), str(output / 'searches.sqlite'), str(output / 'graph.bin'))
             try:
-                self.assertEqual(database.sdow_conn.execute('SELECT target_id FROM pages WHERE title = ?', ('External',)).fetchone(), (-1,))
+                self.assertEqual(database.sdow_conn.execute('SELECT target_id FROM pages WHERE title = ?', ('External',)).fetchone(), (None,))
                 self.assertEqual(database.sdow_conn.execute('SELECT target_id FROM pages WHERE title = ?', ('Local',)).fetchone(), (5,))
                 self.assertEqual(database.fetch_page('Local'), (5, 'Good', True))
                 for title in ('External', 'Via external', 'Deep external', 'External missing', 'Chain 116'):
@@ -296,7 +296,7 @@ class PipelineTest(unittest.TestCase):
                 stage.executescript('''
                     CREATE TABLE pages (id INTEGER PRIMARY KEY, title BLOB, is_redirect INTEGER);
                     CREATE TABLE redirects (src INTEGER PRIMARY KEY, dst INTEGER);
-                    INSERT INTO redirects VALUES (5, 1), (8, 1);
+                    INSERT INTO redirects VALUES (5, 1), (8, 1), (4, 1);
                 ''')
                 stage.executemany('INSERT INTO pages VALUES (?, ?, ?)', [
                     (1, 'École'.encode(), 0),
@@ -317,6 +317,7 @@ class PipelineTest(unittest.TestCase):
             create_metadata(work, 'enwiki')
             metadata_path = work / 'metadata.sqlite'
             with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
+                self.assertEqual(metadata.execute('SELECT is_redirect, target_id FROM pages WHERE id = 4').fetchone(), (0, 1))
                 metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER, edges INTEGER)')
                 metadata.execute('INSERT INTO packed_graph_info VALUES (10, 1)')
                 plan = metadata.execute(
@@ -349,9 +350,26 @@ class PipelineTest(unittest.TestCase):
                                  ('École',))
             self.assertEqual(open_database().fetch_page('École'), (1, 'École', False))
 
+            # Restore the previous pages and redirects schema from the same inputs.
+            with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
+                metadata.execute('ATTACH DATABASE ? AS source', (str(work / 'stage.sqlite'),))
+                metadata.executescript('''
+                    DROP TABLE pages;
+                    CREATE TABLE pages(id INTEGER PRIMARY KEY, title TEXT, is_redirect INTEGER);
+                    INSERT INTO pages SELECT id, CAST(title AS TEXT), is_redirect FROM source.pages;
+                    CREATE INDEX pages_title_index ON pages(title COLLATE NOCASE);
+                    CREATE TABLE redirects(source_id INTEGER PRIMARY KEY, target_id INTEGER);
+                    INSERT INTO redirects SELECT src, dst FROM source.redirects;
+                ''')
+            legacy_unicode = open_database()
+            self.assertEqual(legacy_unicode.fetch_page('établissement scolaire'), (1, 'École', True))
+            self.assertEqual(legacy_unicode.fetch_page('FUSSWEG'), (7, 'Fußweg', False))
+            with self.assertRaises(ValueError):
+                legacy_unicode.fetch_page('Öffentlich')
             with closing(sqlite3.connect(metadata_path)) as metadata, metadata:
                 metadata.execute('DROP TABLE unicode_title_keys')
             legacy_database = open_database()
+            self.assertEqual(legacy_database.fetch_page('Maße'), (1, 'École', True))
             self.assertEqual(legacy_database.fetch_page('strasse'), (4, 'Strasse', False))
             self.assertEqual(legacy_database.fetch_page('École'), (1, 'École', False))
             with self.assertRaises(ValueError):
