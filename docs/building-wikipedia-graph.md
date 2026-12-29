@@ -31,13 +31,13 @@ To resume an interrupted download, rerun the same downloader command with the sa
 
 For a resumable build, use `--prepare-only --binary-edges` with the same input and output paths; then pass the printed partial directory to `--resume-prepared PATH --binary-edges`. Keep the input dumps unchanged. An ordinary one-command build starts over after interruption and leaves its partial directory for inspection.
 
-To compare the standalone Rust preparation stage with Python, run it into a new private work directory:
+The standalone Rust preparation command accepts a directory with `page.sql.gz`, `redirect.sql.gz`, and `linktarget.sql.gz`, and writes `stage.sqlite` plus `redirects.tsv` into a new private work directory:
 
 ```sh
 python -m sdow.dump_prepare /path/to/dumps /path/to/preparation-work
 ```
 
-It requires `rustc`, `gzip`, and SQLite development libraries available to the system linker. It writes the same `stage.sqlite` tables and `redirects.tsv` as the Python preparer. Use an empty work directory; after an error, the tool leaves partial files for inspection and refuses to reuse them. This command is an opt-in comparison tool and does not change the dataset build workflow.
+It requires `rustc`, `gzip` on `PATH`, and the SQLite library available to the system linker. The database tables and redirect file match the Python preparation outputs. Use an empty work directory; on failure, partial files remain for inspection and the command refuses to reuse them. This opt-in comparison tool is not wired into the normal dataset build workflow; that integration is deferred.
 
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
 
