@@ -23,6 +23,27 @@ if str(ROOT) not in sys.path:
 
 
 class PipelineTest(unittest.TestCase):
+    def test_fast_lookup_resolution_and_missing_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'input'
+            source.mkdir()
+            records = {
+                'page': "(1,0,'A',0),(2,0,'B',0),(3,0,'R',1),(4,0,'S',1),(5,0,'Cycle1',1),(6,0,'Cycle2',1),(7,0,'Broken',1),(8,0,'External',1),(9,0,'ViaExternal',1)",
+                'redirect': "(3,0,'S',NULL),(4,0,'B',NULL),(5,0,'Cycle2',NULL),(6,0,'Cycle1',NULL),(7,0,'Missing',NULL),(8,0,'B','wikt'),(9,0,'External',NULL)",
+                'linktarget': "(11,0,'A'),(12,0,'B'),(13,0,'R'),(14,0,'Cycle1'),(15,0,'Broken'),(16,0,'External'),(17,0,'ViaExternal'),(18,0,'Missing')",
+                'pagelinks': '(1,0,13),(3,0,12),(3,0,13),(1,0,14),(1,0,15),(1,0,16),(1,0,17),(1,0,18),(1,0,999),(999,0,11),(0,0,11),(1,0,0),(2,1,11)',
+            }
+            from sdow.wikipedia_dump import SCHEMAS
+            for name, data in records.items():
+                with gzip.open(source / f'{name}.sql.gz', 'wt') as f:
+                    f.write(f'CREATE TABLE `{name}` (\n')
+                    for column in SCHEMAS[name]:
+                        f.write(f'`{column.decode()}` int,\n')
+                    f.write(f') ENGINE=x;\nINSERT INTO `{name}` VALUES {data};\n')
+            for mode in ('stream', 'fast'):
+                subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', mode, str(source), str(root / mode)], cwd=ROOT, check=True)
+                self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t2\n1\t5\n1\t7\n2\t2\n')
     @classmethod
     def setUpClass(cls):
         cls.worker = search_worker()
