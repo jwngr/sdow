@@ -8,7 +8,7 @@ Changing startup configuration, artifact digests, VM size, disk settings, SSH ke
 
 ## Review production configuration
 
-Until the production root is reconciled, run the following checks at the revision used to provision the serving VM. The new startup template cannot boot the original source-only bundle.
+Use the production root to review the serving VM. When operating on a retained rollback VM, use the Terraform revision that provisioned it; startup templates and bootstrap bundles can differ.
 
 The production root uses the state created when the serving VM was a candidate. The `candidates/` prefix is intentional. Use your authenticated Google Cloud account and the public SSH key configured on the active VM.
 
@@ -59,7 +59,7 @@ gcloud storage cp --if-generation-match=0 /path/to/new/app.tar.gz /path/to/new/g
 
 Configure the candidate's `artifact_bucket`, `artifact_prefix`, and three digests. The downloader checks the bundle and the uncompressed data against those digests before installing them.
 
-Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The December 1, 2026 v1 graph and metadata occupy about 7.93 GiB. Local benchmarks on the same data put v3 with compact metadata at about 3.81 GiB (2.85 GiB graph and 0.95 GiB metadata, rounded). Measure the actual uncompressed files before provisioning. Rebuilding is required to realize the savings.
+Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The December 1, 2026 graph and metadata occupy about 3.81 GiB (2.85 GiB graph and 0.95 GiB metadata, rounded). Measure the actual uncompressed files before provisioning.
 
 The startup script pins the artifact prefix and both data checksums. Changing them triggers VM replacement. For compatible [dataset updates](../../docs/deploying-a-dataset.md), leave the bootstrap pins unchanged. The [application deployer](../../docs/deploying-backend-code.md) leaves these files in place.
 

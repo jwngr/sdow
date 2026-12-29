@@ -86,6 +86,13 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
    sudo rm /var/lib/sdow-control/cutover-paused
    sudo systemctl start sdow-trial.service
    sudo systemctl enable --now sdow-backup.timer
+   # systemctl start can return before Gunicorn has loaded the graph.
+   ready=no
+   for attempt in $(seq 1 60); do
+     if curl -fsS --max-time 3 http://127.0.0.1:8000/ok >/dev/null; then ready=yes; break; fi
+     sleep 3
+   done
+   test "$ready" = yes
    sudo systemctl start sdow-health.service
    ```
 
