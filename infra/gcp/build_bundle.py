@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKER = 'rust-search'
 BACKEND = ('__init__.py', 'database.py', 'helpers.py',
-           'rust_search.py', 'packed_graph.py', 'process_memory.py', 'logging_utils.py', 'server.py')
+           'rust_search.py', 'packed_graph.py', 'title_hash.py', 'process_memory.py', 'logging_utils.py', 'server.py')
 DEPLOY = ('activate_https.sh', 'backup_history.py', 'health_check.py',
           'install_tls.sh', 'scheduled_backup.py', 'nginx-http.conf', 'nginx-https.conf', 'renew_cert.sh')
 

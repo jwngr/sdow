@@ -19,6 +19,7 @@ from dataset_storage import PACKED, check_date, copy_once, inventory, open_bucke
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sdow.packed_graph import PackedGraph
+from sdow.title_hash import require_title_index
 
 TABLES = {
     'pages': ['id', 'title', 'is_redirect'],
@@ -63,6 +64,10 @@ def validate(dataset):
         with contextlib.closing(sqlite3.connect(metadata.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")}
             expected = TABLES.copy()
+            if 'redirects' not in tables:
+                expected['pages'] = [*TABLES['pages'], 'target_id']
+                del expected['redirects']
+                require_title_index(db)
             if 'unicode_title_keys' in tables:
                 expected['unicode_title_keys'] = ['title_key', 'page_id']
             if tables != set(expected):

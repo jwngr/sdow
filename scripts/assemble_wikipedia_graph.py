@@ -18,25 +18,27 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from sdow.wikipedia_dump import stream, stream_fast_links
 from sdow.packed_graph import PackedGraph
+from sdow.title_hash import TITLE_INDEX, register_title_hash
 
 
 def create_metadata(work, wiki):
   db = sqlite3.connect(work / 'metadata.sqlite')
+  register_title_hash(db)
   db.create_function('casefold', 1, str.casefold, deterministic=True)
   db.execute('ATTACH DATABASE ? AS source', (str(work / 'stage.sqlite'),))
   db.executescript('''
-    CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_redirect INTEGER NOT NULL);
-    CREATE TABLE redirects (source_id INTEGER PRIMARY KEY, target_id INTEGER NOT NULL);
+    CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_redirect INTEGER NOT NULL, target_id INTEGER);
     CREATE TABLE packed_dataset_info (wiki TEXT NOT NULL);
     CREATE TABLE unicode_title_keys (
       title_key TEXT NOT NULL, page_id INTEGER NOT NULL,
       PRIMARY KEY (title_key, page_id)
     ) WITHOUT ROWID;
-    INSERT INTO redirects SELECT src, dst FROM source.redirects;
-    INSERT INTO pages SELECT p.id, CAST(p.title AS TEXT), p.is_redirect FROM source.pages p;
-    CREATE INDEX pages_title_index ON pages(title COLLATE NOCASE);
+    -- The two dumps may disagree. Preserve both the page flag and any resolved mapping.
+    INSERT INTO pages SELECT p.id, CAST(p.title AS TEXT), p.is_redirect, r.dst
+      FROM source.pages p LEFT JOIN source.redirects r ON r.src = p.id;
   ''')
-  # ASCII titles already have a NOCASE index. In the UTF-8 dump, titles with
+  db.execute(TITLE_INDEX)
+  # ASCII titles are already covered by the hash index. In the UTF-8 dump, titles with
   # more bytes than characters need the supplemental Unicode index.
   db.execute('''INSERT INTO unicode_title_keys
                 SELECT casefold(CAST(title AS TEXT)), id FROM source.pages
@@ -213,6 +215,7 @@ def main():
     print('Checksumming graph', flush=True)
     manifest['graph_sha256'] = file_hash(work / 'graph.bin')
     metadata = sqlite3.connect(work / 'metadata.sqlite')
+    register_title_hash(metadata)
     metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER NOT NULL, edges INTEGER NOT NULL, sha256 TEXT NOT NULL)')
     metadata.execute('INSERT INTO packed_graph_info VALUES (?, ?, ?)', (manifest['nodes_in_id_range'], manifest['edges'], manifest['graph_sha256']))
     metadata.commit()
