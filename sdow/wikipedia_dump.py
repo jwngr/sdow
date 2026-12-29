@@ -220,21 +220,20 @@ def stream_fast_links(conn, src, work, binary_edges=False):
     if max_page >= 2**32 - 1 or max_target >= 2**32 - 1:
         raise ValueError('IDs do not fit the 32-bit lookup format')
     maps = []
-    for name, size in [('source.map', max_page + 1), ('original.map', max_target + 1), ('target.map', max_target + 1)]:
+    for name, size in [('source.map', max_page + 1), ('original.map', max_target + 1)]:
         f = (work / name).open('w+b')
         f.truncate(size * 4)
         maps.append((f, mmap.mmap(f.fileno(), 0)))
-    source_map, original_map, target_map = [item[1] for item in maps]
+    source_map, original_map = [item[1] for item in maps]
     source_query = 'SELECT p.id, COALESCE(r.dst,p.id) FROM pages p LEFT JOIN redirects r ON r.src=p.id'
-    target_query = 'SELECT t.id,t.page,COALESCE(r.dst,t.page) FROM target t LEFT JOIN redirects r ON r.src=t.page'
+    target_query = 'SELECT t.id,t.page FROM target t'
     if conn.execute('SELECT 1 FROM excluded_redirects LIMIT 1').fetchone():
         source_query += ' WHERE NOT EXISTS (SELECT 1 FROM excluded_redirects e WHERE e.id=p.id)'
         target_query += ' WHERE NOT EXISTS (SELECT 1 FROM excluded_redirects e WHERE e.id=t.page)'
     for page, final in conn.execute(source_query):
         struct.pack_into('<I', source_map, page * 4, final)
-    for target, page, final in conn.execute(target_query):
+    for target, page in conn.execute(target_query):
         struct.pack_into('<I', original_map, target * 4, page)
-        struct.pack_into('<I', target_map, target * 4, final)
     conn.close()
     numeric = re.compile(rb'\((\d+),(-?\d+),(\d+)\)')
     edge_path = work / ('edges.bin' if binary_edges else 'edges.tsv')
@@ -253,7 +252,7 @@ def stream_fast_links(conn, src, work, binary_edges=False):
                     source = struct.unpack_from('<I', source_map, source * 4)[0]
                     original = struct.unpack_from('<I', original_map, target * 4)[0]
                     if source and original and source != original:
-                        destination = struct.unpack_from('<I', target_map, target * 4)[0]
+                        destination = struct.unpack_from('<I', source_map, original * 4)[0]
                         sort.stdin.write(struct.pack('<Q', (source << 32) | destination) if binary_edges else f'{source}\t{destination}\n'.encode())
                 if numeric.sub(b'', values).strip(b',; \t\r\n'):
                     raise ValueError('Unrecognized pagelinks row; refusing to omit data')
@@ -261,7 +260,7 @@ def stream_fast_links(conn, src, work, binary_edges=False):
             for f, mapping in maps:
                 mapping.close(); f.close()
             maps.clear()
-            for name in ('source.map', 'original.map', 'target.map'):
+            for name in ('source.map', 'original.map'):
                 (work / name).unlink()
             if sort.wait(): raise RuntimeError('edge sort failed')
         except BaseException:
