@@ -1,0 +1,59 @@
+.wrapper {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  display: flex;
+  flex-direction: row;
+  justify-content: center;
+  align-items: center;
+
+  @media (max-width: 1200px) {
+    flex-direction: column;
+    top: 28px;
+  }
+
+  @media (max-width: 600px) {
+    position: initial;
+    flex-direction: row;
+  }
+}
+
+.aboutButton {
+  appearance: none;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+}
+
+.link {
+  padding: 0 12px;
+  text-decoration: none;
+  font-size: 24px;
+  font-weight: bold;
+  color: var(--dark-green);
+  transition: color 0.5s;
+  border-right: solid 2px var(--dark-green);
+  border-bottom: none;
+
+  &:hover {
+    color: var(--red);
+  }
+
+  &:last-child {
+    border: none;
+  }
+
+  @media (max-width: 1200px) {
+    padding: 8px 12px;
+    font-size: 20px;
+    border-right: none;
+    border-bottom: solid 2px var(--dark-green);
+  }
+
+  @media (max-width: 600px) {
+    font-size: 16px;
+    border-right: solid 2px var(--dark-green);
+    border-bottom: none;
+  }
+}

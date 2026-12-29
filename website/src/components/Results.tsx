@@ -1,55 +1,12 @@
 import React from 'react';
-import styled from 'styled-components';
 
 import {WikipediaPage, WikipediaPageId} from '../types';
 import {getNumberWithCommas, getWikipediaPageUrl} from '../utils';
 import {Button} from './common/Button';
 import {StyledTextLink} from './common/StyledTextLink';
+import styles from './Results.module.css';
 import {ResultsGraph} from './ResultsGraph';
 import {ResultsList} from './ResultsList';
-
-const ResultsMessage = styled.div`
-  width: 800px;
-  margin: 32px auto 20px auto;
-  text-align: center;
-
-  & > p {
-    font-size: 28px;
-    line-height: 1.5;
-    margin-bottom: 12px;
-    color: ${({theme}) => theme.colors.darkGreen};
-  }
-
-  @media (max-width: 1200px) {
-    width: 70%;
-
-    & > p {
-      font-size: 24px;
-    }
-  }
-`;
-
-const TwitterButtonWrapper = styled.a`
-  width: 200px;
-  display: block;
-  margin: 20px auto 32px auto;
-  text-decoration: none;
-`;
-
-const TwitterButton = styled(Button)`
-  width: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 8px 12px;
-  font-size: 20px;
-`;
-
-const TwitterBirdSvg = styled.svg`
-  width: 40px;
-  height: 40px;
-  margin-right: 4px;
-`;
 
 /**
  * Adds some character to the results by rendering a snarky comment for certain degress of
@@ -163,7 +120,7 @@ export const Results: React.FC<{
   // No paths found.
   if (paths.length === 0) {
     return (
-      <ResultsMessage>
+      <div className={styles.resultsMessage}>
         <p>
           <b>No path</b> exists from {sourcePageLink} to {targetPageLink}
         </p>
@@ -171,7 +128,7 @@ export const Results: React.FC<{
           isSourceRedirected={isSourceRedirected}
           isTargetRedirected={isTargetRedirected}
         />
-      </ResultsMessage>
+      </div>
     );
   }
 
@@ -188,7 +145,7 @@ export const Results: React.FC<{
 
   return (
     <>
-      <ResultsMessage>
+      <div className={styles.resultsMessage}>
         <SnarkyContent degreesOfSeparation={degreesOfSeparation} />
         <p>
           Found{' '}
@@ -206,20 +163,21 @@ export const Results: React.FC<{
           isSourceRedirected={isSourceRedirected}
           isTargetRedirected={isTargetRedirected}
         />
-      </ResultsMessage>
-      <TwitterButtonWrapper
+      </div>
+      <a
+        className={styles.twitterButtonWrapper}
         href={`https://twitter.com/intent/tweet?text=${encodeURIComponent(
           tweetText
         )}&url=${encodeURIComponent(tweetUrl)}&via=_jwngr`}
         target="_blank"
       >
-        <TwitterButton>
-          <TwitterBirdSvg viewBox="0 0 300 300">
+        <Button className={styles.twitterButton}>
+          <svg className={styles.twitterBirdSvg} viewBox="0 0 300 300">
             <path d="m250 87.974c-7.358 3.264-15.267 5.469-23.566 6.461 8.471-5.078 14.978-13.119 18.041-22.701-7.929 4.703-16.71 8.117-26.057 9.957-7.484-7.975-18.148-12.957-29.95-12.957-22.66 0-41.033 18.371-41.033 41.031 0 3.216 0.363 6.348 1.062 9.351-34.102-1.711-64.336-18.047-84.574-42.872-3.532 6.06-5.556 13.108-5.556 20.628 0 14.236 7.244 26.795 18.254 34.153-6.726-0.213-13.053-2.059-18.585-5.132-4e-3 0.171-4e-3 0.343-4e-3 0.516 0 19.88 14.144 36.464 32.915 40.234-3.443 0.938-7.068 1.439-10.81 1.439-2.644 0-5.214-0.258-7.72-0.736 5.222 16.301 20.375 28.165 38.331 28.495-14.043 11.006-31.735 17.565-50.96 17.565-3.312 0-6.578-0.194-9.788-0.574 18.159 11.643 39.727 18.437 62.899 18.437 75.473 0 116.75-62.524 116.75-116.75 0-1.779-0.04-3.548-0.119-5.309 8.017-5.784 14.973-13.011 20.474-21.239z" />
-          </TwitterBirdSvg>
+          </svg>
           <p>Tweet result</p>
-        </TwitterButton>
-      </TwitterButtonWrapper>
+        </Button>
+      </a>
       <ResultsGraph paths={paths} pagesById={pagesById} />
       <ResultsList paths={paths} pagesById={pagesById} />
     </>

@@ -1,51 +1,10 @@
 import * as d3 from 'd3';
 import debounce from 'lodash/debounce';
 import React, {useCallback, useEffect, useRef} from 'react';
-import styled from 'styled-components';
+
+import styles from './BarChart.module.css';
 
 const DEFAULT_CHART_HEIGHT = 300;
-
-const BarChartWrapper = styled.div`
-  margin: 20px auto;
-  overflow: hidden;
-  background-color: ${({theme}) => theme.colors.creme};
-  border: solid 3px ${({theme}) => theme.colors.darkGreen};
-`;
-
-const BarChartSvg = styled.svg`
-  .bar rect {
-    fill: ${({theme}) => theme.colors.darkGreen};
-  }
-  text {
-    fill: ${({theme}) => theme.colors.darkGreen};
-  }
-  .bar text {
-    font-size: 14px;
-    text-anchor: middle;
-    @media (max-width: 600px) {
-      font-size: 8px;
-    }
-  }
-  .x-axis,
-  .y-axis {
-    font-size: 14px;
-    path,
-    line {
-      stroke: ${({theme}) => theme.colors.darkGreen};
-    }
-    @media (max-width: 600px) {
-      font-size: 10px;
-    }
-  }
-  .x-axis-label,
-  .y-axis-label {
-    font-size: 20px;
-    text-anchor: middle;
-    @media (max-width: 600px) {
-      font-size: 14px;
-    }
-  }
-`;
 
 export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
   const barChartRef = useRef<SVGSVGElement>(null);
@@ -154,8 +113,8 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
   }, [data, getBarChartWidth]);
 
   return (
-    <BarChartWrapper ref={barChartWrapperRef}>
-      <BarChartSvg ref={barChartRef} />
-    </BarChartWrapper>
+    <div className={styles.barChartWrapper} ref={barChartWrapperRef}>
+      <svg className={styles.barChartSvg} ref={barChartRef} />
+    </div>
   );
 };

@@ -1,45 +1,11 @@
 import React from 'react';
-import styled from 'styled-components';
 
 import {Logo} from '../common/Logo';
 import {StyledTextLink} from '../common/StyledTextLink';
+import styles from './Blog.module.css';
+import layout from './BlogLayout.module.css';
 import {NewsletterSignupForm} from './NewsletterSignupForm';
 import {BLOG_POSTS} from './posts/data';
-import {BlogDivider, BlogWrapper} from './styles';
-
-const Title = styled.h1`
-  margin: 20px auto;
-  text-align: center;
-  font-size: 32px;
-  font-weight: bold;
-  color: ${({theme}) => theme.colors.darkGreen};
-
-  @media (max-width: 600px) {
-    font-size: 28px;
-  }
-`;
-
-const BlogPostCardWrapper = styled.div`
-  a {
-    font-size: 28px;
-
-    @media (max-width: 600px) {
-      font-size: 24px;
-    }
-  }
-`;
-
-const BlogPostDate = styled.p`
-  font-size: 16px;
-  margin: 12px 0;
-  color: ${({theme}) => theme.colors.darkGreen};
-`;
-
-const BlogPostDescription = styled.p`
-  font-size: 20px;
-  line-height: 1.5;
-  color: ${({theme}) => theme.colors.darkGreen};
-`;
 
 const BlogPostCard: React.FC<{
   readonly id: string;
@@ -47,11 +13,11 @@ const BlogPostCard: React.FC<{
   readonly title: string;
   readonly description: string;
 }> = ({id, date, title, description}) => (
-  <BlogPostCardWrapper>
+  <div className={styles.blogPostCardWrapper}>
     <StyledTextLink text={title} href={`/blog/${id}`} />
-    <BlogPostDate>{date}</BlogPostDate>
-    <BlogPostDescription>{description}</BlogPostDescription>
-  </BlogPostCardWrapper>
+    <p className={styles.blogPostDate}>{date}</p>
+    <p className={styles.blogPostDescription}>{description}</p>
+  </div>
 );
 
 export const Blog: React.FC = () => (
@@ -60,10 +26,12 @@ export const Blog: React.FC = () => (
 
     <Logo />
 
-    <BlogWrapper>
-      <Title>A blog about building, maintaining, and promoting Six Degrees of Wikipedia</Title>
+    <div className={layout.blogWrapper}>
+      <h1 className={styles.title}>
+        A blog about building, maintaining, and promoting Six Degrees of Wikipedia
+      </h1>
 
-      <BlogDivider />
+      <div className={layout.blogDivider} />
       {BLOG_POSTS.map((postInfo) => (
         <React.Fragment key={postInfo.id}>
           <BlogPostCard
@@ -72,11 +40,11 @@ export const Blog: React.FC = () => (
             title={postInfo.title}
             description={postInfo.description}
           />
-          <BlogDivider />
+          <div className={layout.blogDivider} />
         </React.Fragment>
       ))}
 
       <NewsletterSignupForm />
-    </BlogWrapper>
+    </div>
   </>
 );
