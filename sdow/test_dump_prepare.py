@@ -1,0 +1,116 @@
+"""Differential fixtures for the optional Rust SQL dump preparer."""
+import gzip
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from sdow import dump_prepare, wikipedia_dump
+
+
+def write_dump(directory, name, columns, rows):
+    sql = [f'CREATE TABLE `{name}` (\n']
+    sql.extend(f'  `{column}` int,\n' for column in columns[:-1])
+    sql.append(f'  `{columns[-1]}` int\n) ENGINE=InnoDB;\n')
+    sql.append(f'INSERT INTO `{name}` VALUES\n')
+    sql.append(',\n'.join('(' + ','.join(row) + ')' for row in rows) + ';\n')
+    with gzip.open(directory / f'{name}.sql.gz', 'wb') as out:
+        out.write(''.join(sql).encode())
+
+
+def rows(db, table):
+    return db.execute(f'SELECT * FROM {table} ORDER BY 1').fetchall()
+
+
+class RustDumpPrepareTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_matches_python_for_titles_redirects_and_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            dumps = root / 'dumps'; dumps.mkdir()
+            # Includes escaped SQL punctuation/bytes, namespace filtering, a
+            # long redirect chain, a cycle, an external chain, and missing targets.
+            write_dump(dumps, 'page', ['page_id', 'page_namespace', 'page_title', 'page_is_redirect'], [
+                ('1','0',"'Alpha'",'0'), ('2','0',"'Beta'",'1'), ('3','0',"'Gamma'",'1'),
+                ('4','0',"'Delta'",'1'), ('5','0',"'LoopA'",'1'), ('6','0',"'LoopB'",'1'),
+                ('7','0',"'Outer'",'1'), ('8','0',"'Ext'",'1'), ('9','0',r"'Comma, (x) \'quote\' and \nline'",'0'),
+                ('10','1',"'Ignored'",'0'),
+                *[(str(i),'0',f"'Chain{i}'",'1') for i in range(11, 114)],
+                ('114','-1',"'NegativeNamespace'",'0'),
+            ])
+            redirects = [
+                ('2','0',"'Gamma'",'NULL'), ('3','0',"'Alpha'",'NULL'), ('4','0',"'Missing'",'NULL'),
+                ('5','0',"'LoopB'",'NULL'), ('6','0',"'LoopA'",'NULL'), ('7','0',"'Ext'",'NULL'),
+                ('8','0',"'Remote'", "'w'"),
+                *[(str(i),'0',f"'Chain{i + 1}'",'NULL') for i in range(11, 113)],
+                ('113','0',"'Alpha'",'NULL'),
+                ('114','-1',"'Alpha'",'NULL'),
+            ]
+            write_dump(dumps, 'redirect', ['rd_from', 'rd_namespace', 'rd_title', 'rd_interwiki'], redirects)
+            write_dump(dumps, 'linktarget', ['lt_id', 'lt_namespace', 'lt_title'], [
+                ('1','0',"'Alpha'"), ('2','0',"'Ext'"), ('3','0',"'Missing'"), ('4','1',"'Alpha'"),
+                ('5','0',r"'Comma, (x) \'quote\' and \nline'"),
+                ('6','-1',"'Alpha'"),
+            ])
+            python_work = root / 'python'; rust_work = root / 'rust'
+            python_work.mkdir(); rust_work.mkdir()
+            # `stream` creates the same tables itself; use the public preparation
+            # path for a behavior baseline and request no pagelinks stage.
+            wikipedia_dump.stream(dumps, python_work, prepare_only=True)
+            dump_prepare.prepare(dumps, rust_work)
+            py = sqlite3.connect(python_work / 'stage.sqlite')
+            rs = sqlite3.connect(rust_work / 'stage.sqlite')
+            for table in ('pages', 'target', 'direct', 'redirects', 'excluded_redirects'):
+                self.assertEqual(rows(py, table), rows(rs, table), table)
+            self.assertEqual((python_work / 'redirects.tsv').read_bytes(), (rust_work / 'redirects.tsv').read_bytes())
+            self.assertIn((2, 1), rows(rs, 'redirects'))
+            self.assertIn((3, 1), rows(rs, 'redirects'))
+            self.assertIn((7,), rows(rs, 'excluded_redirects'))
+            self.assertIn((8,), rows(rs, 'excluded_redirects'))
+            self.assertNotIn((11, 1), rows(rs, 'redirects'))
+            self.assertIn((13, 1), rows(rs, 'redirects'))
+            self.assertIn((9, b"Comma, (x) 'quote' and \nline", 0), rows(rs, 'pages'))
+            py.close(); rs.close()
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_unknown_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir(); work=root/'work'
+            write_dump(dumps, 'page', ['page_id', 'wrong_namespace', 'page_title', 'page_is_redirect'], [('1','0',"'A'",'0')])
+            result = subprocess.run([str(dump_prepare.executable(root)), str(dumps), str(work)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('unexpected page schema', result.stderr)
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_malformed_insert_tuple(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir(); work=root/'work'
+            write_dump(dumps, 'page', ['page_id', 'page_namespace', 'page_title', 'page_is_redirect'], [('1','0',"'A'",'0')])
+            with gzip.open(dumps / 'page.sql.gz', 'ab') as out:
+                out.write(b"INSERT INTO `page` VALUES (2,0,'unterminated,0);\n")
+            result = subprocess.run([str(dump_prepare.executable(root)), str(dumps), str(work)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertRegex(result.stderr, r'unterminated quoted SQL field|malformed page INSERT|tuple spans lines')
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_truncated_gzip_and_prevents_partial_output_reuse(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir(); work=root/'work'
+            write_dump(dumps, 'page', ['page_id', 'page_namespace', 'page_title', 'page_is_redirect'], [('1','0',"'A'",'0')])
+            write_dump(dumps, 'redirect', ['rd_from', 'rd_namespace', 'rd_title', 'rd_interwiki'], [('1','0',"'A'",'NULL')])
+            write_dump(dumps, 'linktarget', ['lt_id', 'lt_namespace', 'lt_title'], [('1','0',"'A'")])
+            path=dumps/'linktarget.sql.gz'; path.write_bytes(path.read_bytes()[:-5])
+            binary=dump_prepare.executable(root)
+            failed=subprocess.run([str(binary),str(dumps),str(work)],capture_output=True,text=True)
+            self.assertNotEqual(failed.returncode,0)
+            self.assertIn('gzip failed',failed.stderr)
+            self.assertTrue((work/'stage.sqlite').exists())
+            retry=subprocess.run([str(binary),str(dumps),str(work)],capture_output=True,text=True)
+            self.assertNotEqual(retry.returncode,0)
+            self.assertIn('outputs already exist',retry.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()

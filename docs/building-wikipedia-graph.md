@@ -31,6 +31,14 @@ To resume an interrupted download, rerun the same downloader command with the sa
 
 For a resumable build, use `--prepare-only --binary-edges` with the same input and output paths; then pass the printed partial directory to `--resume-prepared PATH --binary-edges`. Keep the input dumps unchanged. An ordinary one-command build starts over after interruption and leaves its partial directory for inspection.
 
+To compare the standalone Rust preparation stage with Python, run it into a new private work directory:
+
+```sh
+python -m sdow.dump_prepare /path/to/dumps /path/to/preparation-work
+```
+
+It requires `rustc`, `gzip`, and SQLite development libraries available to the system linker. It writes the same `stage.sqlite` tables and `redirects.tsv` as the Python preparer. Use an empty work directory; after an error, the tool leaves partial files for inspection and refuses to reuse them. This command is an opt-in comparison tool and does not change the dataset build workflow.
+
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
 
 New builds use the [compact title index and inline redirect targets](data-source.md#current-dataset-schema). The backend also accepts older metadata with a separate redirects table. Datasets without the supplemental Unicode index retain SQLite's ASCII-only case matching.
