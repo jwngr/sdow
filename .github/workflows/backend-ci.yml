@@ -25,6 +25,44 @@ permissions:
   contents: read
 
 jobs:
+  terraform-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.changes.outputs.required }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect Terraform inputs
+        id: changes
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          python3 - <<'PYCODE'
+          import os
+          import re
+          import subprocess
+
+          required = True
+          try:
+              base = os.environ['PR_BASE']
+              head = os.environ['PR_HEAD']
+              if not all(re.fullmatch(r'[0-9a-f]{40}', value) and int(value, 16) for value in (base, head)):
+                  raise ValueError('Invalid comparison revisions')
+              diff = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z',
+                                              base + '...' + head])
+              paths = diff.decode('utf-8').split('\0')
+              required = any(path.startswith('infra/gcp/') or path in (
+                  '.terraform-version', '.github/workflows/backend-ci.yml') for path in paths)
+          except (ValueError, UnicodeError, subprocess.SubprocessError) as error:
+              print(f'Unable to determine changed files; running Terraform: {error}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f"required={'true' if required else 'false'}", file=output)
+          PYCODE
   backend:
     runs-on: ubuntu-latest
     steps:
@@ -67,6 +105,8 @@ jobs:
           if-no-files-found: error
           overwrite: true
   terraform:
+    needs: terraform-changes
+    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.terraform-changes.result == 'success' && needs.terraform-changes.outputs.required != 'false')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
