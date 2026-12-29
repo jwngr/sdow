@@ -12,17 +12,16 @@ New VMs require a CI bundle containing the executable worker. Check the active a
 
 Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application. Check [dataset status](deploying-a-dataset.md) on the serving VM. Use the selected graph, metadata and probe on the candidate unless planning a dataset change.
 
-Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
+Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. Replace the placeholders in the configuration:
 
 ```hcl
-service_account_id = "sdow-prod-api-20261226-01"
-instance_names     = ["sdow-prod-api-20261226-01"]
-disk_size_gb       = 24
+service_account_id = "sdow-prod-api-YYYYMMDD-NN"
+instance_names     = ["sdow-prod-api-YYYYMMDD-NN"]
 ```
 
-Set `disk_size_gb = 24` explicitly for the new production candidate. The [example root](../infra/gcp/example/main.tf) defaults to 32 GiB. Leave the serving disk unchanged. Before promotion, check `df -h /opt/sdow` with the actual dataset installed and allow room for another dataset, a history snapshot and the downloader’s 2 GiB reserve. Keep the candidate’s disk size when reconciling the production root.
+Set `disk_size_gb` for the new production candidate based on the actual dataset and history sizes. Leave the serving disk unchanged. Before promotion, check `df -h /opt/sdow` with the actual dataset installed and allow room for another dataset, a history snapshot and the downloader’s 2 GiB reserve. Keep the candidate’s disk size when reconciling the production root.
 
-Use the Wikipedia dataset date and deployment identifier for the artifact path. A deployment on December 26 using the December 1 dataset would use `20261201/20261226-01/`. These dates can differ. Existing resources keep their names until they are retired.
+Use the Wikipedia dataset date and deployment identifier for the artifact path: `DATASET_DATE/DEPLOYMENT_ID/`. These dates can differ. Existing resources keep their names until they are retired.
 
 1. Create a separate candidate with an immutable deployment artifact set, its own service account, a private backup bucket with uniform bucket-level access, and durable Terraform state. Use a new backup bucket for the candidate so disposable and live histories cannot collide. Keep the scheduled backup timer disabled until promotion. Keep the current VM and its artifacts available for rollback.
 2. Prevent public access while testing. The default bootstrap leaves the service stopped with `HISTORY_RESTORE_REQUIRED`. Follow [Restore a candidate](deploying-backend-code.md#restore-a-candidate) to initialize disposable history, install TLS, verify the isolated backup, restore the selected application and reboot. Complete search probes before the final history copy. Keep the live VM running throughout preparation.
