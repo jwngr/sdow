@@ -7,7 +7,7 @@ import {BlogTitle} from '../../BlogTitle';
 import {NewsletterSignupForm} from '../../NewsletterSignupForm';
 import {SEARCH_RESULTS_ANALYSIS_POST} from '../data';
 import * as data from './data';
-import elevenDegreesOfSeparationSearchImage from './elevenDegreesOfSeparationSearch.png';
+import elevenDegreesOfSeparationSearchImage from './elevenDegreesOfSeparationSearch.webp';
 import styles from './SearchResultsAnalysisPost.module.css';
 
 const {title, author, date} = SEARCH_RESULTS_ANALYSIS_POST;

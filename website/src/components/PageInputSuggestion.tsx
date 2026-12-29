@@ -1,6 +1,6 @@
 import React from 'react';
 
-import defaultPageThumbnail from '../images/defaultPageThumbnail.png';
+import defaultPageThumbnail from '../images/defaultPageThumbnail.webp';
 import styles from './PageInputSuggestion.module.css';
 
 export const PageInputSuggestion: React.FC<{

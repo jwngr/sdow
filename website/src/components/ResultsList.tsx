@@ -2,7 +2,7 @@ import * as d3 from 'd3';
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 
 import {fetchPageDetails} from '../api';
-import defaultPageThumbnail from '../images/defaultPageThumbnail.png';
+import defaultPageThumbnail from '../images/defaultPageThumbnail.webp';
 import {WikipediaPage, WikipediaPageDetails, WikipediaPageId} from '../types';
 import {LazyLoadWrapper} from './common/LazyLoadWrapper';
 import styles from './ResultsList.module.css';
