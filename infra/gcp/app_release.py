@@ -122,6 +122,13 @@ def finish_retirement(retired, digest):
         retired.rename(Path(temp) / 'finished-retirement')
 
 
+def sync_release(directory):
+    # Flush this filesystem before making a prepared release selectable. A VM
+    # reset can otherwise leave freshly installed Python files empty even after
+    # readiness checks have succeeded from the page cache.
+    subprocess.run(['sync', '-f', str(directory)], check=True, timeout=300)
+
+
 def prepare(uri, digest):
     """Caller holds exclusive() through preparation and any subsequent activation."""
     if not uri.endswith('/app.tar.gz'):
@@ -139,6 +146,7 @@ def prepare(uri, digest):
                 replacement = Path(temp) / 'release.json'
                 replacement.write_text(json.dumps(dict(uri=uri, sha256=digest)))
                 replacement.replace(marker)
+        sync_release(directory)
         return directory
     pending = directory / '.building'
     retired = directory.with_suffix('.retired')
@@ -166,12 +174,16 @@ def prepare(uri, digest):
         staged = scratch / 'building'
         staged.mkdir()
         (staged / pending.name).write_text(json.dumps({'uri': uri, 'sha256': digest}))
+        sync_release(staged)
         staged.rename(directory)
+        sync_release(directory)
         # Virtualenv scripts embed absolute paths, so build in the final directory.
         unpack(bundle, directory)
         build(directory)
         if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
             raise OSError('Release would consume disk reserve')
         validate(directory)
+        sync_release(directory)
         pending.replace(marker)
+        sync_release(directory)
     return installed(digest)
