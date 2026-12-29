@@ -1,8 +1,8 @@
 # Build and search a packed Wikipedia graph
 
-The packed backend keeps the graph in memory-mapped files and uses a supervised Rust worker to find all shortest paths. Each dataset consists of an immutable `graph.bin` and matching `metadata.sqlite`; publish a new directory rather than editing a live graph. Search history remains in a separate SQLite database.
+The packed backend stores forward and reverse links compactly in a memory-mapped graph and uses a supervised Rust worker to find all shortest paths. Each dataset consists of an immutable `graph.bin` and matching `metadata.sqlite`; publish a new directory rather than editing a live graph. Search history remains in a separate SQLite database.
 
-The graph uses the `sdow-packed-v3` format. For compatible updates, use the [dataset deployer](deploying-a-dataset.md). For a [replacement server](deploying-a-new-server.md), keep the previous VM and its matching dataset for rollback. An application rollback alone leaves the graph and metadata in place, so use it only if the previous release supports the installed dataset.
+For compatible updates, use the [dataset deployer](deploying-a-dataset.md). For a [replacement server](deploying-a-new-server.md), keep the previous VM and its matching dataset for rollback. An application rollback alone leaves the graph and metadata in place, so use it only if the previous release supports the installed dataset.
 
 ### Packed graph layout
 
@@ -44,7 +44,7 @@ To compare Rust link mapping, external sorting, and graph packing against the Py
 python -m sdow.rust_graph /path/to/preparation-work/stage.sqlite /path/to/dumps/pagelinks.sql.gz /path/to/graph-work /path/to/graph.bin
 ```
 
-The command writes a deduplicated binary `edges.bin` checkpoint and an SDW3 graph. Temporary sort runs use delta-varint compression and are removed after success or an ordinary reported failure. The page lookup limit defaults to 100,000,000 IDs through `SDOW_DUMP_PREPARE_MAX_PAGE_ID`; the linktarget limit defaults to 150,000,000 through `SDOW_GRAPH_MAX_TARGET_ID`. The December retained linktarget maximum is about 133.7 million. Raise either limit only after checking memory: each lookup slot uses four bytes, in addition to the graph mapping and reverse-transpose scratch space. Reverse scratch defaults to 2^28 32-bit words (1 GiB); set `SDOW_GRAPH_REVERSE_WORDS` lower to trade more scans for less memory. This remains an opt-in comparison path, not part of the normal build workflow.
+The command writes a deduplicated binary `edges.bin` checkpoint and a packed graph. Temporary sort runs use delta-varint compression and are removed after success or an ordinary reported failure. The page lookup limit defaults to 100,000,000 IDs through `SDOW_DUMP_PREPARE_MAX_PAGE_ID`; the linktarget limit defaults to 150,000,000 through `SDOW_GRAPH_MAX_TARGET_ID`. The December retained linktarget maximum is about 133.7 million. Raise either limit only after checking memory: each lookup slot uses four bytes, in addition to the graph mapping and reverse-transpose scratch space. Reverse scratch defaults to 2^28 32-bit words (1 GiB); set `SDOW_GRAPH_REVERSE_WORDS` lower to trade more scans for less memory. This remains an opt-in comparison path, not part of the normal build workflow.
 
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. The builder requires a redirect dump containing the `rd_interwiki` column.
 
