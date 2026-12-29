@@ -18,7 +18,7 @@ A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. Check the m
 
 Deploy the updated backend before switching datasets. It registers the deterministic SQLite function `title_hash` and can still read older metadata with `is_redirect`, a separate `redirects` table and a `NOCASE` index. Keep the original metadata with its graph for rollback. Register `title_hash` before rebuilding the index or running an integrity check manually.
 
-The manifest records the dump date and input checksums as well as graph information. The graph and metadata must come from the same build. To deploy updated data and preserve search history, follow [deploying a replacement server](deploying-a-new-server.md).
+The manifest records the dump date and input checksums as well as graph information. The graph and metadata must come from the same build. To deploy updated data and preserve search history, follow the [dataset deployment procedure](deploying-a-dataset.md).
 
 ## Search history schema
 

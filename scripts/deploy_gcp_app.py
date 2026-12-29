@@ -40,7 +40,8 @@ def remote(target, action, **kwargs):
     config = {key: target[key] for key in ('project', 'zone', 'instance', 'id', 'bucket', 'digests', 'probe')}
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, 'w') as archive:
-        for name in ('app_release.py', 'activate_release.py', 'download_artifacts.py'):
+        for name in ('app_release.py', 'activate_release.py', 'download_artifacts.py',
+                     'dataset_release.py', 'dataset_stage.py'):
             archive.write(GCP / name, name)
         archive.write(GCP / 'release_command.py', '__main__.py')
         # Keep the request out of SSH argv, process listings and sudo logs.

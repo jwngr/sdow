@@ -148,11 +148,19 @@ class SwitchTest(unittest.TestCase):
 
     def test_cli_checks_both_pauses_and_releases(self):
         with mock.patch.object(switch, 'verify_pause') as verify, \
-                mock.patch.object(switch.deploy, 'remote', return_value=dict(sha256='a'*64)) as remote:
+                mock.patch.object(switch.deploy, 'remote', return_value=dict(sha256='a'*64, dataset={'id': 'bootstrap'})) as remote:
             self.assertEqual(self.cli(), 0)
         self.assertEqual([call.args[0]['id'] for call in verify.call_args_list], ['2', '1'])
         self.assertEqual(remote.call_count, 2)
         self.assertEqual(self.cloud.old['status'], 'TERMINATED')
+
+    def test_stale_dataset_blocks_cutover_before_stopping_vm(self):
+        candidate = dict(id='bootstrap', graph='a'*64, metadata='b'*64)
+        live = dict(id='c'*64, graph='a'*64, metadata='d'*64)
+        with mock.patch.object(switch.deploy, 'remote', side_effect=[
+                dict(sha256='a'*64, dataset=item) for item in (candidate, live)]):
+            self.assertEqual(self.cli(paused=False), 1)
+        self.assertEqual(self.cloud.ops, [])
 
     def test_missing_release_object_blocks_cutover_without_disclosing_storage_path(self):
         for index, role in enumerate(('active', 'previous')):
@@ -168,7 +176,7 @@ class SwitchTest(unittest.TestCase):
                 with self.subTest(paused=paused, results=results), \
                         mock.patch.object(switch, 'verify_pause'), \
                         mock.patch.object(switch.deploy, 'remote',
-                                          side_effect=[dict(sha256=d*64) for d in results]):
+                                          side_effect=[dict(sha256=d*64, dataset={'id': 'bootstrap'}) for d in results]):
                     self.assertEqual(self.cli(paused), 1)
                     self.assertEqual(self.cloud.ops, [])
 

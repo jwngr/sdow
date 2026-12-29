@@ -36,7 +36,7 @@ The command should print the rehearsal VM’s hostname and your OS Login usernam
 
 ## Exercise failures
 
-Remove the disposable staging promotion marker before fault injection. Keep the timer disabled. Transfer only `app_release.py`, `activate_release.py`, `download_artifacts.py`, `release_command.py` and `rehearse_release.py` from `infra/gcp` to a private root-owned directory on the disposable VM over IAP. Run from that directory with the independently verified numeric VM ID.
+Remove the disposable staging promotion marker before fault injection. Keep the timer disabled. Transfer only `app_release.py`, `activate_release.py`, `download_artifacts.py`, `release_command.py`, `dataset_release.py`, `dataset_stage.py` and `rehearse_release.py` from `infra/gcp` to a private root-owned directory on the disposable VM over IAP. Run from that directory with the independently verified numeric VM ID.
 
 ```sh
 sudo python3 rehearse_release.py --disposable-instance-id "$INSTANCE_ID"

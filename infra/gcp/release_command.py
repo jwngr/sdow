@@ -15,10 +15,11 @@ import zipfile
 from pathlib import Path
 
 if __package__:
-    from . import activate_release as api, app_release as app
+    from . import activate_release as api, app_release as app, dataset_release as dataset
 else:
     import activate_release as api
     import app_release as app
+    import dataset_release as dataset
 
 
 def metadata(key):
@@ -147,9 +148,26 @@ def run(request):
     current = inspect(target)
     if action == 'status':
         return dict(current, running=running_release())
+    if action.startswith('dataset-'):
+        data = dataset.state(target)
+        if action == 'dataset-status':
+            return dataset.status(data)
+        api.check_current(current)
+        serving_ip(request['ip'])
+        if digest(current, target) != request['expected']:
+            raise RuntimeError('Running app selection differs from the release record')
+        if action == 'dataset-deploy':
+            check_backup()
+        return dataset.change(request, data, current['active'])
+
+    data = dataset.state(target)
+    dataset.check_configuration(data)
     if action == 'check-cutover':
         verify_cutover(current, request['paused'])
-        return dict(sha256=digest(current, target))
+        active = data['active']
+        if not request['paused'] and dataset.running() != str(dataset.directory(active)):
+            raise RuntimeError('Unexpected running dataset')
+        return dict(sha256=digest(current, target), dataset={k: active[k] for k in ('id', 'graph', 'metadata')})
     if action == 'recover':
         api.recover()
         return api.state()
@@ -175,7 +193,7 @@ def run(request):
             raise RuntimeError('Release record differs from host. Check status and reconcile first.')
 
     if action == 'publish':
-        api.verify(current['active'], target['probe'])
+        api.verify(current['active'], data['active']['probe'])
     elif action == 'bootstrap':
         api.activate(api.BOOTSTRAP, target['probe'], rollback=True)
     elif action in ('deploy', 'restore', 'rollback', 'reconcile'):

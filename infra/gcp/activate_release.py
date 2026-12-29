@@ -138,6 +138,10 @@ def switch(release, probe):
             sync_parent(OVERRIDE)
     else:
         atomic(OVERRIDE, config)
+    restart(release, probe)
+
+
+def restart(release, probe):
     for action in (['daemon-reload'], ['reset-failed', SERVICE], ['restart', SERVICE]):
         check_pause()
         subprocess.run(['systemctl', *action], check=True, timeout=120)
@@ -156,7 +160,11 @@ def recover():
 def activate(target, probe, *, rollback=False):
     current = state()
     check_current(current)
-    if rollback:
+    # The known search belongs to the installed dataset, even on app rollback.
+    dataset = CONTROL / 'dataset.json'
+    if dataset.exists():
+        probe = json.loads(dataset.read_text())['active']['probe']
+    elif rollback:
         probe = current.get('probe', probe)
     if target == current['active']:
         verify(target, probe)

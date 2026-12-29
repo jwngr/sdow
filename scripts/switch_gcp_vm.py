@@ -76,6 +76,7 @@ def verify_release(target, vm, digest, paused):
     release = deploy.remote(target, 'check-cutover', paused=paused)
     if release['sha256'] != digest:
         raise ValueError('Release mismatch on ' + target['instance'] + '. Refusing cutover.')
+    return release['dataset']
 
 
 def switch(project, zone, old_name, new_name, address_name, expected_ip, *, verify):
@@ -183,9 +184,14 @@ def guarded_switch(args):
 
         def verify(source, candidate):
             digest = record['active']['sha256']
-            verify_release(new, candidate, digest, args.writes_paused)
+            after = verify_release(new, candidate, digest, args.writes_paused)
             if source['status'] == 'RUNNING':
-                verify_release(old, source, digest, args.writes_paused)
+                before = verify_release(old, source, digest, args.writes_paused)
+                # The two bootstrap datasets are already pinned in the reviewed targets.
+                # A later data deployment can make those pins stale.
+                if (before['id'] != 'bootstrap' or after['id'] != 'bootstrap') and any(
+                        before[k] != after[k] for k in ('graph', 'metadata')):
+                    raise ValueError('Selected datasets differ. Prepare the candidate with the active dataset.')
 
         return switch(args.project, args.zone, args.old, args.new, args.address,
                       args.expected_ip, verify=verify)

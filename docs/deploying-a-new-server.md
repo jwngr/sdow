@@ -10,7 +10,7 @@ New VMs require a CI bundle containing the executable worker. Check the active a
 
 ## Prepare the candidate
 
-Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application.
+Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application. Check [dataset status](deploying-a-dataset.md) on the serving VM. If it has a managed dataset, use that exact graph, metadata and probe on the candidate. The switch refuses a stale selection.
 
 Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
 

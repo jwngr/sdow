@@ -1,6 +1,6 @@
 # Deploy backend code on the current VM
 
-Use this manual procedure only for reviewed, backward-compatible Python, locked dependency and Rust changes. The running service must support the installed graph, metadata and history schema. Host packages, systemd options, TLS, nginx, backups and database migrations are outside this procedure. Keep using the [replacement procedure](deploying-a-new-server.md) for infrastructure or dataset changes.
+Use this manual procedure only for reviewed, backward-compatible Python, locked dependency and Rust changes. The running service must support the installed graph, metadata and history schema. Host packages, systemd options, TLS, nginx, backups and database migrations are outside this procedure. Keep using the [replacement procedure](deploying-a-new-server.md) for infrastructure changes. Use the [dataset deployer](deploying-a-dataset.md) for compatible data updates.
 
 ## Prepare
 
