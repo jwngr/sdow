@@ -6,10 +6,11 @@ import {Table} from '../../../charts/Table';
 import {StyledTextLink} from '../../../common/StyledTextLink';
 import {NewsletterSignupForm} from '../../NewsletterSignupForm';
 import {BlogDivider, BlogWrapper} from '../../styles';
+import {SEARCH_RESULTS_ANALYSIS_POST} from '../data';
 import * as data from './data';
 import elevenDegreesOfSeparationSearchImage from './elevenDegreesOfSeparationSearch.png';
 
-const TITLE = 'Insights On Hitler And More From The First 500,000 Searches';
+const {title, author, date} = SEARCH_RESULTS_ANALYSIS_POST;
 
 const Title = styled.h1`
   margin: 20px auto;
@@ -103,11 +104,11 @@ const Stat = styled.div`
 
 export const SearchResultsAnalysisPost = () => (
   <BlogWrapper>
-    <title>{`${TITLE} | Blog | Six Degrees of Wikipedia`}</title>
+    <title>{`${title} | Blog | Six Degrees of Wikipedia`}</title>
 
-    <Title>{TITLE}</Title>
+    <Title>{title}</Title>
     <Subtitle>
-      <StyledTextLink text="Jacob Wenger" href="https://jwn.gr" /> | March 14, 2018
+      <StyledTextLink text={author} href="https://jwn.gr" /> | {date}
     </Subtitle>
 
     <P>

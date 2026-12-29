@@ -25,3 +25,7 @@ export const getRandomWikipediaFact = randomDraw(wikipediaFacts);
 export const getNumberWithCommas = (val: number): string => {
   return val.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 };
+
+export function assertNever(x: never): never {
+  throw new Error(`Unexpected object: ${x}`);
+}
