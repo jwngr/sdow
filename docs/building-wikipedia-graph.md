@@ -2,7 +2,16 @@
 
 The packed backend keeps the graph in memory-mapped files and uses a supervised Rust worker to find all shortest paths. Each dataset consists of an immutable `graph.bin` and matching `metadata.sqlite`; publish a new directory rather than editing a live graph. Search history remains in a separate SQLite database.
 
-New builds store adjacency offsets as 32-bit integers, saving 8 bytes per possible page ID across the forward and reverse graphs compared with the previous 64-bit format. Readers accept both formats, so existing datasets remain usable. Older application versions cannot read newly built graphs; update the application before deploying a new dataset, and retain an older dataset if rolling back.
+New builds use `sdow-packed-v2`. Deploy the Python reader and Rust worker together before switching to v2 data. Both readers also accept v1 graphs with 32-bit or 64-bit offsets. Keep the previous dataset and its matching metadata for rollback to an older application.
+
+### Packed graph layout
+
+All fixed-width integers are little-endian. The file starts with four zero bytes, ASCII `SDW2`, then the page ID range and edge count as two u32s. The forward block comes first, followed by the reverse block. Each block contains:
+
+1. Two u32s giving the encoded payload length in bytes and number of nonempty lists.
+2. Sorted neighbor IDs encoded as unsigned LEB128 differences, starting from zero for each list. Each direction must fit in fewer than 2^32 bytes of encoded links.
+3. One entry per 64 possible page IDs with a u32 count of preceding nonempty lists and a u64 bitmap. The number of set bits below a page's bit plus the preceding count gives its row.
+4. A u32 payload byte offset and u32 link count per nonempty list, then a final u32 offset equal to the payload length. Search compares frontier costs using these counts before reading any links.
 
 ## Build a dataset
 

@@ -9,6 +9,8 @@ from array import array
 from collections import deque
 from pathlib import Path
 
+from pack_graph import MAGIC, write_direction
+
 
 
 def oracle(out, source, target):
@@ -47,6 +49,17 @@ def run(out, directory, executables):
                 edges.extend(row); offsets.append(len(edges))
             if sys.byteorder != 'little': offsets.byteswap(); edges.byteswap()
             offsets.tofile(f); edges.tofile(f)
+    check(out, graph, executables)
+    count = sum(map(len, out))
+    with graph.open('wb') as f:
+        f.write(struct.pack('<8sII', MAGIC, n, count))
+        for rows in (out, incoming):
+            write_direction(f, n, count, ((a, b) for a, row in enumerate(rows) for b in row))
+    check(out, graph, executables)
+
+
+def check(out, graph, executables):
+    n = len(out)
     pairs = [(a,b) for a in range(n) for b in range(n)]
     expected = [sorted(oracle(out,a,b)) for a,b in pairs]
     for exe in executables:
