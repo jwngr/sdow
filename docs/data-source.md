@@ -6,18 +6,16 @@ The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/
 
 ## Current dataset schema
 
-The schema below describes the [published December 1 dataset](#latest) and new builds. Earlier releases can use a different graph format and a separate redirects table.
-
-A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. Check the manifest’s `format` field for the graph version. New v3 builds index forward and reverse links by consecutive internal IDs and store a sorted mapping back to Wikipedia page IDs. Older versions use Wikipedia IDs directly. The metadata database contains:
+A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. The graph indexes forward and reverse links by consecutive internal IDs and stores a sorted mapping back to Wikipedia page IDs. The metadata database contains:
 
 - `pages` stores the page ID, sanitized title, `is_redirect` flag and nullable `target_id`. The flag and resolved mapping are independent because Wikimedia dumps can disagree. Unresolved redirects have a null target.
 - `pages_title_hash_index` stores a signed CRC32 of each UTF-8 title with ASCII letters lowercased. Lookups recheck candidates using SQLite `NOCASE` to handle collisions.
 - `unicode_title_keys` indexes non-ASCII titles for Unicode case folding.
 - `packed_dataset_info`: the Wikimedia wiki identifier.
 - `packed_graph_info`: the graph's ID range (`nodes`), edge count (`edges`), and SHA-256 (`sha256`).
-- `packed_source_info`: the dump date, when known. Older datasets do not contain this table.
+- `packed_source_info`: the dump date, when known.
 
-Deploy the updated backend before switching datasets. It registers the deterministic SQLite function `title_hash` and can still read older metadata with `is_redirect`, a separate `redirects` table and a `NOCASE` index. Keep the original metadata with its graph for rollback. Register `title_hash` before rebuilding the index or running an integrity check manually.
+The backend registers the deterministic SQLite function `title_hash`. Register `title_hash` before rebuilding the index or running an integrity check manually.
 
 The manifest records the dump date and input checksums as well as graph information. The graph and metadata must come from the same build. To deploy updated data and preserve search history, follow the [dataset deployment procedure](deploying-a-dataset.md).
 
@@ -37,10 +35,10 @@ The **December 1, 2026** packed release uses Standard storage. Download all four
 
 | Item | Download URL | File size | Estimated US download cost |
 | --- | --- | ---: | ---: |
-| Wikipedia link graph | [gs://sdow-prod-datasets/latest/graph.bin.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/graph.bin.gz) | 2.38 GB | $0.27 |
-| Article titles and redirects | [gs://sdow-prod-datasets/latest/metadata.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/metadata.sqlite.gz) | 0.57 GB | $0.06 |
-| Dataset manifest and source information | [gs://sdow-prod-datasets/latest/manifest.json](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/manifest.json) | &lt;0.01 GB | &lt;$0.01 |
-| SHA-256 checksums for verifying downloads | [gs://sdow-prod-datasets/latest/SHA256SUMS](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/SHA256SUMS) | &lt;0.01 GB | &lt;$0.01 |
+| Graph | [graph.bin.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/graph.bin.gz) | 2.38 GB | $0.27 |
+| Titles and redirects | [metadata.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/metadata.sqlite.gz) | 0.57 GB | $0.06 |
+| Manifest | [manifest.json](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/manifest.json) | &lt;0.01 GB | &lt;$0.01 |
+| Checksums | [SHA256SUMS](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/SHA256SUMS) | &lt;0.01 GB | &lt;$0.01 |
 | **Total** | | **2.95 GB** | **$0.33** |
 
 The total uses unrounded file sizes, so rounded costs may differ by a cent.
@@ -52,19 +50,18 @@ gzip -d graph.bin.gz metadata.sqlite.gz
 shasum -a 256 -c SHA256SUMS
 ```
 
-Keep the graph and metadata together. Check the dump date in `manifest.json`. The current checksums also cover the manifest. The archived December 2026 v1 checksums cover only the data files; for that release, also compare `graph_sha256` in the manifest with the graph hash in `SHA256SUMS`. A publication replaces files one at a time. If any file is missing or a checksum fails, retry the whole download in a fresh directory before [running the graph](building-wikipedia-graph.md).
+Keep the graph and metadata together. Check the dump date in `manifest.json`. A publication replaces files one at a time. If any file is missing or a checksum fails, retry the whole download in a fresh directory before [running the graph](building-wikipedia-graph.md).
 
 ### All releases
 
-Each new packed release replaces `latest/`. Previous packed releases move to `archive/YYYYMMDD/` and use the same checksum procedure. When a date already contains a different packed graph format, the additional release is stored under `archive/YYYYMMDD/<format>/`. The 37 historical SQLite exports use the [older schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
+Each packed release replaces `latest/`. Archived releases are stored under `archive/YYYYMMDD/`. Historical SQLite exports use the [historical schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
 
 <details>
-<summary>Browse all 39 releases, newest first</summary>
+<summary>Browse all releases, newest first</summary>
 
 | Dump date | Download URL | Compressed size | Estimated US download cost |
 | --- | --- | ---: | ---: |
-| December 1, 2026, v3 ([latest](#latest)) | [gs://sdow-prod-datasets/latest/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/latest/) | 2.95 GB | $0.33 |
-| December 1, 2026, v1 | [gs://sdow-prod-datasets/archive/20261201/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/archive/20261201/) | 4.58 GB | $0.60 |
+| December 1, 2026 | [gs://sdow-prod-datasets/latest/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/latest/) | 2.95 GB | $0.33 |
 | December 20, 2023 | [gs://sdow-prod-datasets/archive/20231220/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20231220/sdow.sqlite.gz) | 4.07 GB | $0.53 |
 | January 1, 2021 | [gs://sdow-prod-datasets/archive/20210101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20210101/sdow.sqlite.gz) | 3.92 GB | $0.51 |
 | December 1, 2020 | [gs://sdow-prod-datasets/archive/20201201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20201201/sdow.sqlite.gz) | 3.89 GB | $0.51 |

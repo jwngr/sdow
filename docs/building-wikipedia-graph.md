@@ -2,8 +2,7 @@
 
 The packed backend keeps the graph in memory-mapped files and uses a supervised Rust worker to find all shortest paths. Each dataset consists of an immutable `graph.bin` and matching `metadata.sqlite`; publish a new directory rather than editing a live graph. Search history remains in a separate SQLite database.
 
-New builds use `sdow-packed-v3`. Deploy the Python reader and Rust worker together before switching to v3 data. Both readers also accept v2 graphs and both v1 offset widths.
-For compatible updates, use the [dataset deployer](deploying-a-dataset.md). For a [replacement server](deploying-a-new-server.md), keep the previous VM and its matching dataset for rollback. An application rollback alone leaves the graph and metadata in place, so use it only if the previous release supports both formats on the serving VM.
+The graph uses the `sdow-packed-v3` format. For compatible updates, use the [dataset deployer](deploying-a-dataset.md). For a [replacement server](deploying-a-new-server.md), keep the previous VM and its matching dataset for rollback. An application rollback alone leaves the graph and metadata in place, so use it only if the previous release supports the installed dataset.
 
 ### Packed graph layout
 
@@ -47,9 +46,9 @@ python -m sdow.rust_graph /path/to/preparation-work/stage.sqlite /path/to/dumps/
 
 The command writes a deduplicated binary `edges.bin` checkpoint and an SDW3 graph. Temporary sort runs use delta-varint compression and are removed after success or an ordinary reported failure. The page lookup limit defaults to 100,000,000 IDs through `SDOW_DUMP_PREPARE_MAX_PAGE_ID`; the linktarget limit defaults to 150,000,000 through `SDOW_GRAPH_MAX_TARGET_ID`. The December retained linktarget maximum is about 133.7 million. Raise either limit only after checking memory: each lookup slot uses four bytes, in addition to the graph mapping and reverse-transpose scratch space. Reverse scratch defaults to 2^28 32-bit words (1 GiB); set `SDOW_GRAPH_REVERSE_WORDS` lower to trade more scans for less memory. This remains an opt-in comparison path, not part of the normal build workflow.
 
-Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
+Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. The builder requires a redirect dump containing the `rd_interwiki` column.
 
-New builds use the [compact title index and inline redirect targets](data-source.md#current-dataset-schema). The backend also accepts older metadata with a separate redirects table. Datasets without the supplemental Unicode index retain SQLite's ASCII-only case matching.
+The metadata includes a [compact title index and inline redirect targets](data-source.md#current-dataset-schema).
 
 For a private rehearsal, stop before publication. Check the manifest date, source checksums, graph format and counts. Start the API below with a disposable history database and `SDOW_VERIFY_GRAPH=1`. Test article, redirect and Unicode lookups and compare known paths with a build from the same dump. Record the actual file sizes and free space before planning a cutover.
 
