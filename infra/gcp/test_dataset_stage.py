@@ -26,6 +26,7 @@ class DatasetStageTest(unittest.TestCase):
 
     def test_prepare_downloads_and_rechecks_reused_files(self):
         def fetch(uri, digest, path):
+            self.assertTrue(path.parents[2].name.startswith('sdow-download-'))
             path.write_bytes(b'graph' if uri.endswith('graph.bin.gz') else b'metadata')
         # The staging code is normally run as root; simulate file ownership in this unit test.
         original_stat = Path.stat
@@ -49,11 +50,17 @@ class DatasetStageTest(unittest.TestCase):
                 stage.prepare('bucket', 'prefix', self.graph, self.metadata)
 
     def test_preflight_uses_isolated_history_and_graph_verification(self):
+        settings = 'SDOW_RUST_MAX_WORKER_MIB=256 SDOW_RUST_MAX_POOL_MIB=384 OTHER=secret SDOW_OFFLINE=0'
+        self.enterContext(mock.patch.object(stage.subprocess, 'check_output', return_value=settings))
         with mock.patch.object(stage.shutil, 'chown'), mock.patch.object(stage.subprocess, 'run') as run:
             stage.preflight(self.root / 'release', self.root / 'dataset',
                             {'source': 'A', 'target': 'B', 'path': [1, 2]})
         args, kwargs = run.call_args
         self.assertEqual(args[0][:4], ['/usr/sbin/runuser', '-u', 'sdowtrial', '--'])
+        self.assertEqual(kwargs['env']['SDOW_RUST_MAX_WORKER_MIB'], '256')
+        self.assertEqual(kwargs['env']['SDOW_RUST_MAX_POOL_MIB'], '384')
+        self.assertNotIn('OTHER', kwargs['env'])
+        self.assertEqual(kwargs['env']['SDOW_OFFLINE'], '1')
         self.assertEqual(kwargs['env']['SDOW_VERIFY_GRAPH'], '1')
         self.assertNotEqual(Path(kwargs['env']['SDOW_SEARCHES_DATABASE']).parent, self.root / 'dataset')
         self.assertTrue(kwargs['check'])

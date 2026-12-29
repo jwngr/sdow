@@ -130,7 +130,7 @@ class SwitchTest(unittest.TestCase):
                     digests=dict(app='a'*64, graph='b'*64, metadata='c'*64),
                     probe=dict(source='A', target='C', path=[1, 2, 3]))
 
-    def cli(self, paused=True, object_error=None):
+    def cli(self, paused=True, object_error=None, allow_change=False):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, number in [('old-vm', '1'), ('new-vm', '2')]:
             (folder / name).write_text(json.dumps(self.target(name, number)))
@@ -139,6 +139,8 @@ class SwitchTest(unittest.TestCase):
                 '--expected-ip', '192.0.2.10', '--candidate-checked',
                 '--writes-paused' if paused else '--accept-history-gap',
                 '--old-target', str(folder / 'old-vm'), '--new-target', str(folder / 'new-vm')]
+        if allow_change:
+            args.append('--allow-dataset-change')
         record = dict(ip='192.0.2.10', active=dict(sha256='a'*64), previous=dict(sha256='c'*64))
         with mock.patch('sys.argv', args), mock.patch.object(switch.releases, 'open_bucket'), \
                 mock.patch.object(switch.releases, 'exclusive'), \
@@ -148,7 +150,8 @@ class SwitchTest(unittest.TestCase):
 
     def test_cli_checks_both_pauses_and_releases(self):
         with mock.patch.object(switch, 'verify_pause') as verify, \
-                mock.patch.object(switch.deploy, 'remote', return_value=dict(sha256='a'*64, dataset={'id': 'bootstrap'})) as remote:
+                mock.patch.object(switch.deploy, 'remote', return_value=dict(
+                    sha256='a'*64, dataset=dict(id='bootstrap', graph='b'*64, metadata='c'*64))) as remote:
             self.assertEqual(self.cli(), 0)
         self.assertEqual([call.args[0]['id'] for call in verify.call_args_list], ['2', '1'])
         self.assertEqual(remote.call_count, 2)
@@ -161,6 +164,18 @@ class SwitchTest(unittest.TestCase):
                 dict(sha256='a'*64, dataset=item) for item in (candidate, live)]):
             self.assertEqual(self.cli(paused=False), 1)
         self.assertEqual(self.cloud.ops, [])
+
+    def test_bootstrap_rollback_requires_explicit_change_to_pinned_candidate(self):
+        candidate = dict(id='bootstrap', graph='b'*64, metadata='c'*64)
+        restored = dict(candidate, graph='d'*64)
+        for allow, destination, expected in [(False, candidate, 1), (True, dict(candidate, metadata='e'*64), 1),
+                                             (True, candidate, 0)]:
+            with self.subTest(allow=allow, destination=destination), mock.patch.object(switch, 'verify_pause'), \
+                    mock.patch.object(switch.deploy, 'remote', side_effect=[
+                        dict(sha256='a'*64, dataset=item) for item in (destination, restored)]):
+                self.assertEqual(self.cli(allow_change=allow), expected)
+                if expected:
+                    self.assertEqual(self.cloud.ops, [])
 
     def test_missing_release_object_blocks_cutover_without_disclosing_storage_path(self):
         for index, role in enumerate(('active', 'previous')):

@@ -10,7 +10,7 @@ New VMs require a CI bundle containing the executable worker. Check the active a
 
 ## Prepare the candidate
 
-Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application. Check [dataset status](deploying-a-dataset.md) on the serving VM. If it has a managed dataset, use that exact graph, metadata and probe on the candidate. The switch refuses a stale selection.
+Follow the [backend release guide](deploying-backend-code.md) to prepare private target files for both VMs and initialize the serving release record if missing. Use the same private deployment bucket for both. Terraform still pins the original bootstrap. A new disk can start with an older application. Check [dataset status](deploying-a-dataset.md) on the serving VM. Use the selected graph, metadata and probe on the candidate unless planning a dataset change.
 
 Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using the UTC deployment date and a two-digit sequence for deployments on the same day. Use the same name for both so their relationship is clear. A deployment on December 26, 2026 could use these names.
 
@@ -74,6 +74,8 @@ A lossless cutover requires a brief search outage. Stop new searches and the his
    ```sh
    python3 scripts/switch_gcp_vm.py --project PROJECT --zone ZONE --old OLD_VM --new NEW_VM --address RESERVED_ADDRESS_NAME --expected-ip RESERVED_IP --old-target /private/active.json --new-target /private/candidate.json --candidate-checked --writes-paused
    ```
+
+   The switch compares both dataset checksums even when both VMs use their bootstrap files. Only for a deliberate dataset change, verify the new graph and metadata digests against the candidate target and append `--allow-dataset-change`. This flag only permits the pair pinned in that file. If either VM has rolled back since preparation, review both selections again.
 
    The command locks the release record, checks both pinned VM identities, persistent pauses and loaded service configurations over IAP, and refuses a release mismatch before stopping the old VM. If the candidate is stale, resume the old writer and timer, keep the candidate isolated, remove its pause marker and restart it, then repeat the backup, restore and final transfer. Never run initialization on existing history. It does not delete either VM or disk. If it stops the old VM but cannot complete the move, inspect both VMs and the reserved address and recover manually. The pause cannot be checked over SSH while the old VM is stopped.
 5. On the candidate, record the production IP, start the service, enable scheduled backups and verify health before opening public traffic:

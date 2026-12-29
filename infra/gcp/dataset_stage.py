@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -54,7 +55,7 @@ def prepare(bucket, prefix, graph, metadata):
         return directory
     if shutil.disk_usage(parent).free < MIN_FREE_BYTES:
         raise OSError('Insufficient free disk space for dataset reserve')
-    with tempfile.TemporaryDirectory(dir=parent) as temp:
+    with tempfile.TemporaryDirectory(prefix='sdow-download-', dir=parent) as temp:
         staged = Path(temp) / 'dataset/data'
         staged.mkdir(mode=0o755, parents=True)
         for obj, filename, digest in zip(objects, ('graph.bin', 'metadata.sqlite'), (graph, metadata)):
@@ -90,13 +91,23 @@ finally:
 '''
 
 
+def memory_limits():
+    # Read only the two service settings we need. Never forward unrelated variables.
+    settings = subprocess.check_output(
+        ['systemctl', 'show', 'sdow-trial.service', '-p', 'Environment', '--value'],
+        text=True, timeout=10)
+    env = dict(item.split('=', 1) for item in shlex.split(settings))
+    return {key: env[key] for key in ('SDOW_RUST_MAX_WORKER_MIB', 'SDOW_RUST_MAX_POOL_MIB')
+            if key in env}
+
+
 def preflight(root, data, probe):
     root, data = Path(root), Path(data)
     with tempfile.TemporaryDirectory(prefix='sdow-preflight-') as temp:
         scratch = Path(temp)
         shutil.chown(scratch, user='sdowtrial')
         history = scratch / 'searches.sqlite'
-        env = {'PATH': '/usr/bin:/bin', 'HOME': str(scratch), 'SDOW_DATA_DIR': str(data),
+        env = {**memory_limits(), 'PATH': '/usr/bin:/bin', 'HOME': str(scratch), 'SDOW_DATA_DIR': str(data),
                'SDOW_SEARCHES_DATABASE': str(history), 'SDOW_RUST_SEARCH_BINARY': str(root / 'rust-search'),
                'SDOW_VERIFY_GRAPH': '1', 'SDOW_OFFLINE': '1'}
         subprocess.run(['/usr/sbin/runuser', '-u', 'sdowtrial', '--', str(root / 'venv/bin/python'), '-B', '-c', _PROBE,
