@@ -113,11 +113,16 @@ class PublishDatasetTest(unittest.TestCase):
 
         bucket.blob.side_effect = blob
         bucket.get_blob.side_effect = uploaded.get
-        with mock.patch.object(publisher, 'open_bucket', return_value=bucket):
+        with mock.patch.object(publisher, 'open_bucket', return_value=bucket), \
+             mock.patch.object(publisher, 'copy_once') as archive_copy:
             dest = publisher.publish(self.root, 'example', 'billing')
             self.assertEqual(dest, 'gs://example/latest/')
             self.assertEqual(list(contents), ['latest/graph.bin.gz', 'latest/metadata.sqlite.gz',
                                               'latest/manifest.json', 'latest/SHA256SUMS'])
+            self.assertEqual([call.args[2] for call in archive_copy.call_args_list], [
+                'archive/20261201/' + name for name in
+                ('manifest.json', 'graph.bin.gz', 'metadata.sqlite.gz', 'SHA256SUMS')])
+            self.assertTrue(all(call.args[3] == 'COLDLINE' for call in archive_copy.call_args_list))
             self.assertEqual(gzip.decompress(contents['latest/graph.bin.gz']), (self.root / 'graph.bin').read_bytes())
             self.assertEqual(gzip.decompress(contents['latest/metadata.sqlite.gz']), (self.root / 'metadata.sqlite').read_bytes())
             manifest_hash = hashlib.sha256(contents['latest/manifest.json']).hexdigest()
@@ -127,6 +132,88 @@ class PublishDatasetTest(unittest.TestCase):
             contents.clear()
             publisher.publish(self.root, 'example', 'billing')
             self.assertEqual(list(contents), ['latest/SHA256SUMS'])
+
+    def test_retry_same_completed_latest_only_when_all_files_match(self):
+        bucket = mock.Mock()
+        files = {name: {'size': 100, 'crc32c': 'sum-' + name} for name in publisher.PACKED}
+        current = {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(size=files[name]['size'], crc32c=files[name]['crc32c'],
+                            storage_class='STANDARD', cache_control='no-store')
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        current['latest/manifest.json'].download_as_bytes.return_value = json.dumps({
+            'source': {'date': '20261201'},
+        }).encode()
+        bucket.list_blobs.side_effect = lambda prefix: current.values() if prefix == 'latest/' else []
+        self.assertEqual(publisher.rotate(bucket, '20261201', files), current)
+        bucket.delete_blob.assert_not_called()
+        files['metadata.sqlite.gz']['crc32c'] = 'different'
+        with self.assertRaisesRegex(ValueError, 'newer'):
+            publisher.rotate(bucket, '20261201', files)
+        bucket.delete_blob.assert_not_called()
+
+    def test_interrupted_archive_resumes_after_latest_is_published(self):
+        bucket = mock.Mock()
+        objects = {}
+        failed = False
+
+        def blob(key):
+            obj = mock.Mock(name=key, generation=123, cache_control='no-store')
+            obj.name = key
+
+            def upload(filename, if_generation_match, checksum):
+                data = Path(filename).read_bytes()
+                info = publisher.fingerprint(Path(filename))
+                obj.size, obj.crc32c = info['size'], info['crc32c']
+                obj.download_as_bytes.return_value = data
+                objects[key] = obj
+
+            obj.upload_from_filename = upload
+            return obj
+
+        def copy(_bucket, source, key, storage_class):
+            nonlocal failed
+            if key.endswith('metadata.sqlite.gz') and not failed:
+                failed = True
+                raise RuntimeError('interrupted archive')
+            existing = objects.get(key)
+            if existing:
+                publisher.verify_copy({'size': source.size, 'crc32c': source.crc32c}, existing, storage_class)
+                return
+            archived = mock.Mock(size=source.size, crc32c=source.crc32c,
+                                 storage_class=storage_class, generation=456)
+            archived.name = key
+            archived.download_as_bytes.return_value = source.download_as_bytes()
+            objects[key] = archived
+
+        bucket.blob.side_effect = blob
+        bucket.get_blob.side_effect = objects.get
+        bucket.list_blobs.side_effect = lambda prefix: [o for k, o in objects.items() if k.startswith(prefix)]
+        with mock.patch.object(publisher, 'open_bucket', return_value=bucket), \
+             mock.patch.object(publisher, 'copy_once', side_effect=copy):
+            with self.assertRaisesRegex(RuntimeError, 'interrupted archive'):
+                publisher.publish(self.root, 'example', 'billing')
+            self.assertIn('latest/SHA256SUMS', objects)
+            self.assertNotIn('archive/20261201/SHA256SUMS', objects)
+            publisher.publish(self.root, 'example', 'billing')
+            # A retry after the archive completed must also remain harmless.
+            publisher.publish(self.root, 'example', 'billing')
+        self.assertEqual({k for k in objects if k.startswith('archive/')},
+                         {'archive/20261201/' + name for name in publisher.PACKED})
+        bucket.delete_blob.assert_not_called()
+
+    def test_conflicting_target_archive_is_rejected_before_latest_changes(self):
+        bucket = mock.Mock()
+        conflicting = mock.Mock(size=1, crc32c='other', storage_class='COLDLINE')
+        conflicting.name = 'archive/20261201/graph.bin.gz'
+        bucket.list_blobs.side_effect = lambda prefix: [conflicting] if prefix == 'archive/' else []
+        with mock.patch.object(publisher, 'open_bucket', return_value=bucket), \
+             mock.patch.object(publisher, 'rotate') as rotate:
+            with self.assertRaisesRegex(ValueError, 'conflicting'):
+                publisher.publish(self.root, 'example', 'billing')
+        rotate.assert_not_called()
+        bucket.delete_blob.assert_not_called()
 
     def test_refuses_fine_grained_access(self):
         bucket = mock.Mock()

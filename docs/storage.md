@@ -15,7 +15,7 @@ All buckets use uniform bucket-level access. Private buckets enforce public acce
 
 The datasets bucket contains only public material. Requester Pays requires downloaders to supply an eligible billing project. The bucket's project pays for storage. Deploy a published dataset separately to update the running server.
 
-The [current download](data-source.md#latest) lives in `latest/` (Standard). The [publisher](building-wikipedia-graph.md#publish-a-dataset) writes previous versions directly to `archive/YYYYMMDD/` (Coldline), with a graph-format subdirectory when that date already contains another packed format. Budget for retrieval fees and minimum storage charges. Keep [historical exports](data-source.md#all-releases) and reports indefinitely.
+The [current download](data-source.md#latest) lives in `latest/` (Standard). The [publisher](building-wikipedia-graph.md#publish-a-dataset) also writes each release to `archive/YYYYMMDD/` (Coldline), with a graph-format subdirectory when that date already contains another packed format. Budget for retrieval fees and minimum storage charges. Keep [historical exports](data-source.md#all-releases) and reports indefinitely.
 
 ## Live search history
 
