@@ -20,10 +20,14 @@ permissions:
 
 jobs:
   frontend-ci:
+    outputs:
+      measurements: ${{ steps.metrics.outputs.measurements }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
@@ -43,38 +47,61 @@ jobs:
           start=$(date +%s%N)
           npm run build
           echo "duration_ms=$(( ($(date +%s%N) - start) / 1000000 ))" >> "$GITHUB_OUTPUT"
-      - name: Report build metrics to Runbeacon
+      - name: Measure frontend
+        id: metrics
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         shell: bash
         env:
-          RUN_BEACON_TOKEN: ${{ secrets.RUN_BEACON_TOKEN }}
-          RUN_BEACON_URL: ${{ vars.RUN_BEACON_URL }}
           BUILD_MS: ${{ steps.build.outputs.duration_ms }}
         run: |
-          if [[ -z "$RUN_BEACON_TOKEN" || -z "$RUN_BEACON_URL" ]]; then
-            echo "::warning::Runbeacon is not configured"
-            exit 0
-          fi
           gzip_bytes() {
             find website/dist/assets -type f -name "*.$1" -print0 | sort -z | xargs -0 cat | gzip -c | wc -c
           }
-          payload=$(jq -n \
+          measurements=$(jq -cn \
             --argjson js "$(gzip_bytes js)" \
             --argjson css "$(gzip_bytes css)" \
             --argjson lines "$(git ls-files -z '*.ts' '*.tsx' | xargs -0 cat | wc -l)" \
-            --argjson files "$(git ls-files '*.ts' '*.tsx' | wc -l)" '{
+            --argjson files "$(git ls-files '*.ts' '*.tsx' | wc -l)" \
+            '[$js, $css, (env.BUILD_MS | tonumber), $lines, $files]')
+          echo "measurements=$measurements" >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: frontend-ci
+    if: github.repository == 'jwngr/sdow' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.frontend-ci.outputs.measurements != ''
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 2
+    continue-on-error: true
+    steps:
+      # Keep the token off the runner that executes the build and dependencies.
+      - name: Report build metrics to Runbeacon
+        shell: bash
+        env:
+          RUN_BEACON_TOKEN: ${{ secrets.RUN_BEACON_TOKEN }}
+          MEASUREMENTS: ${{ needs.frontend-ci.outputs.measurements }}
+        run: |
+          if [[ -z "$RUN_BEACON_TOKEN" ]]; then
+            echo "::warning::Runbeacon is not configured"
+            exit 0
+          fi
+          payload=$(jq -cen '
+            env.MEASUREMENTS | fromjson |
+            select(type == "array" and length == 5 and
+              all(.[]; type == "number" and . >= 0 and . <= 9007199254740991 and . == floor)) |
+            {
               branch: env.GITHUB_REF_NAME,
               commit: env.GITHUB_SHA,
               runId: env.GITHUB_RUN_ID,
               metrics: {
-                "pwa.js_gzip_size": $js,
-                "pwa.css_gzip_size": $css,
-                "pwa.build_time": (env.BUILD_MS | tonumber),
-                "code.typescript_lines": $lines,
-                "code.typescript_files": $files
+                "pwa.js_gzip_size": .[0],
+                "pwa.css_gzip_size": .[1],
+                "pwa.build_time": .[2],
+                "code.typescript_lines": .[3],
+                "code.typescript_files": .[4]
               }
             }')
-          curl --proto '=https' --fail-with-body --silent --show-error --max-time 15 --retry 2 \
-            --header "Authorization: Bearer $RUN_BEACON_TOKEN" \
-            --json "$payload" "${RUN_BEACON_URL%/}/api/v1/runs"
+          printf 'Authorization: Bearer %s\n' "$RUN_BEACON_TOKEN" | \
+            curl --disable --proto '=https' --fail --silent --show-error --max-time 15 --retry 2 \
+              --header @- --output /dev/null --json "$payload" \
+              https://runbeacon-production.up.railway.app/api/v1/runs
