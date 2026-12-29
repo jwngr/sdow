@@ -14,17 +14,16 @@ from pathlib import Path
 def executable(work):
   work = Path(work)
   binary = work / '.rust-graph-build'
-  if not binary.exists():
-    compiler = shutil.which('rustc')
-    if not compiler:
-      raise RuntimeError('The Rust graph builder requires rustc')
-    source = Path(__file__).resolve().parent / 'rust' / 'graph_pack.rs'
-    temporary = work / '.rust-graph-build.tmp'
-    try:
-      subprocess.run([compiler, '--edition=2021', '-O', str(source), '-lsqlite3', '-o', str(temporary)], check=True)
-      os.replace(temporary, binary)
-    finally:
-      temporary.unlink(missing_ok=True)
+  compiler = shutil.which('rustc')
+  if not compiler:
+    raise RuntimeError('The Rust graph builder requires rustc')
+  source = Path(__file__).resolve().parent / 'rust' / 'graph_pack.rs'
+  temporary = work / '.rust-graph-build.tmp'
+  try:
+    subprocess.run([compiler, '--edition=2021', '-O', str(source), '-lsqlite3', '-o', str(temporary)], check=True)
+    os.replace(temporary, binary)
+  finally:
+    temporary.unlink(missing_ok=True)
   return binary
 
 

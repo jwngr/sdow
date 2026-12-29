@@ -18,7 +18,12 @@ use std::path::{Path, PathBuf};
 
 #[link(name = "sqlite3")]
 unsafe extern "C" {
-    fn sqlite3_open(filename: *const i8, db: *mut *mut Sqlite) -> i32;
+    fn sqlite3_open_v2(
+        filename: *const i8,
+        db: *mut *mut Sqlite,
+        flags: i32,
+        vfs: *const i8,
+    ) -> i32;
     fn sqlite3_close(db: *mut Sqlite) -> i32;
     fn sqlite3_prepare_v2(
         db: *mut Sqlite,
@@ -50,6 +55,18 @@ const MAX_REVERSE_WORDS: usize = 1 << 28;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn page_id_limit() -> io::Result<u32> {
+    match env::var("SDOW_DUMP_PREPARE_MAX_PAGE_ID") {
+        Ok(value) => value
+            .parse()
+            .map_err(|_| invalid("SDOW_DUMP_PREPARE_MAX_PAGE_ID must be a u32")),
+        Err(env::VarError::NotPresent) => Ok(100_000_000),
+        Err(_) => Err(invalid(
+            "SDOW_DUMP_PREPARE_MAX_PAGE_ID is not valid Unicode",
+        )),
+    }
 }
 
 fn read_u64<R: Read>(r: &mut R) -> io::Result<Option<u64>> {
@@ -435,6 +452,10 @@ fn read_delta<R: Read>(r: &mut R) -> io::Result<u32> {
 }
 
 fn pack_graph_inner(nodes: u32, edges: &Path, graph: &Path) -> io::Result<()> {
+    let limit = page_id_limit()?;
+    if u64::from(nodes) > u64::from(limit) + 1 {
+        return Err(invalid(&format!("page ID range {nodes} exceeds SDOW_DUMP_PREPARE_MAX_PAGE_ID ({limit}); raise the limit only after checking available memory")));
+    }
     let metadata = fs::metadata(edges)?;
     let original_modified = metadata.modified().ok();
     if metadata.len() % 8 != 0 {
@@ -714,10 +735,15 @@ impl Database {
         let path = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| invalid("SQLite path contains NUL"))?;
         let mut db = std::ptr::null_mut();
-        let rc = unsafe { sqlite3_open(path.as_ptr(), &mut db) };
+        let rc = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db, 1, std::ptr::null()) };
         if rc == SQLITE_OK {
             Ok(Self(db))
         } else {
+            if !db.is_null() {
+                unsafe {
+                    sqlite3_close(db);
+                }
+            }
             Err(io::Error::other(format!(
                 "could not open stage database (SQLite {rc})"
             )))
@@ -789,15 +815,7 @@ fn stage_maps(stage: &Path) -> io::Result<(u32, Vec<u32>, Vec<u32>)> {
         return Err(invalid("stage has no pages"));
     }
     let max_target = db.scalar("SELECT COALESCE(MAX(id),0) FROM target")?;
-    let page_limit = env::var("SDOW_DUMP_PREPARE_MAX_PAGE_ID")
-        .ok()
-        .map(|value| {
-            value
-                .parse::<u32>()
-                .map_err(|_| invalid("SDOW_DUMP_PREPARE_MAX_PAGE_ID must be a u32"))
-        })
-        .transpose()?
-        .unwrap_or(100_000_000);
+    let page_limit = page_id_limit()?;
     if max_page > page_limit {
         return Err(invalid(&format!("page ID {max_page} exceeds SDOW_DUMP_PREPARE_MAX_PAGE_ID ({page_limit}); raise the limit only after checking available memory")));
     }
@@ -854,7 +872,7 @@ fn stage_maps(stage: &Path) -> io::Result<(u32, Vec<u32>, Vec<u32>)> {
     ))
 }
 
-fn field_u32(field: &Option<Vec<u8>>, name: &str) -> io::Result<u32> {
+fn field_u64(field: &Option<Vec<u8>>, name: &str) -> io::Result<u64> {
     let bytes = field
         .as_ref()
         .ok_or_else(|| invalid(&format!("NULL {name} in pagelinks")))?;
@@ -909,10 +927,14 @@ fn build_graph(stage: &Path, pagelinks: &Path, work: &Path, graph: &Path) -> io:
                 if row[1].as_deref() != Some(b"0") {
                     return Ok(());
                 }
-                let original_source =
-                    field_u32(&row[0], "pl_from").map_err(|e| e.to_string())? as usize;
-                let linktarget =
-                    field_u32(&row[2], "pl_target_id").map_err(|e| e.to_string())? as usize;
+                let original_source = field_u64(&row[0], "pl_from").map_err(|e| e.to_string())?;
+                let linktarget = field_u64(&row[2], "pl_target_id").map_err(|e| e.to_string())?;
+                let Ok(original_source) = usize::try_from(original_source) else {
+                    return Ok(());
+                };
+                let Ok(linktarget) = usize::try_from(linktarget) else {
+                    return Ok(());
+                };
                 let Some(&source) = source_map.get(original_source) else {
                     return Ok(());
                 };

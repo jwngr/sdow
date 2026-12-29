@@ -116,7 +116,7 @@ class GraphPackTest(unittest.TestCase):
               `pl_target_id` int
             ) ENGINE=x;
             INSERT INTO `pagelinks` VALUES
-              (1,0,11),(3,0,10),(1,0,12),(4,0,10),(5,0,10),(1,0,13),(1,1,10),(999,0,10);
+              (1,0,11),(3,0,10),(1,0,12),(4,0,10),(5,0,10),(1,0,13),(1,1,10),(999,0,10),(1,0,4294967296);
             ''')
         work = self.work / 'build'
         graph = self.work / 'graph.bin'
@@ -130,7 +130,9 @@ class GraphPackTest(unittest.TestCase):
         bad_dump = dumps / 'bad.sql.gz'
         with gzip.open(bad_dump, 'wb') as out:
             out.write(b'''CREATE TABLE `pagelinks` (
-              `pl_from` int, `pl_from_namespace` int, `pl_target_id` int
+              `pl_from` int,
+              `pl_from_namespace` int,
+              `pl_target_id` int
             ) ENGINE=x;
             INSERT INTO `pagelinks` VALUES (1,0,11),(broken);
             ''')
@@ -140,6 +142,21 @@ class GraphPackTest(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertFalse(failed_graph.exists())
         self.assertFalse(list((self.work / 'failed-work').glob('.graph-sort-runs-*')))
+
+        for index, row in enumerate((b"(1,'oops',11)", b'(anything,1,garbage)', b"(1,'0',11)")):
+            with gzip.open(bad_dump, 'wb') as out:
+                out.write(b'CREATE TABLE `pagelinks` (\n `pl_from` int,\n `pl_from_namespace` int,\n `pl_target_id` int\n);\nINSERT INTO `pagelinks` VALUES ' + row + b';\n')
+            failed = self.command('build', stage, bad_dump, self.work / f'bad-{index}', self.work / f'bad-{index}.bin',
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn(b'malformed pagelinks numeric tuple', failed.stderr)
+
+        with gzip.open(bad_dump, 'wb') as out:
+            out.write(b'error\n')
+        failed = self.command('build', stage, bad_dump, self.work / 'empty-work', self.work / 'empty.bin',
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b'missing pagelinks schema', failed.stderr)
 
         with sqlite3.connect(stage) as db:
             db.execute('INSERT INTO target VALUES (?, ?)', (100_000_001, 1))
@@ -188,6 +205,20 @@ class GraphPackTest(unittest.TestCase):
         result = self.command('pack', 3, edges, output, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(output.read_bytes(), b'keep')
+
+    def test_missing_stage_is_not_created_and_pack_range_is_bounded(self):
+        missing = self.work / 'missing.sqlite'
+        result = self.command('build', missing, self.work / 'no-dump.gz', self.work / 'work', self.work / 'graph.bin',
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(missing.exists())
+        edges = self.work / 'empty-edges.bin'; edges.write_bytes(b'')
+        result = self.command('pack', 5, edges, self.work / 'capped-graph.bin',
+                              env=dict(os.environ, SDOW_DUMP_PREPARE_MAX_PAGE_ID='3'),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b'exceeds SDOW_DUMP_PREPARE_MAX_PAGE_ID (3)', result.stderr)
+        self.assertFalse((self.work / 'capped-graph.bin').exists())
 
 
 if __name__ == '__main__':
