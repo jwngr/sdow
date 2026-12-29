@@ -130,7 +130,7 @@ class SwitchTest(unittest.TestCase):
                     digests=dict(app='a'*64, graph='b'*64, metadata='c'*64),
                     probe=dict(source='A', target='C', path=[1, 2, 3]))
 
-    def cli(self, paused=True, object_error=None, allow_change=False):
+    def cli(self, paused=True, object_error=None, allow_change=None):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         for name, number in [('old-vm', '1'), ('new-vm', '2')]:
             (folder / name).write_text(json.dumps(self.target(name, number)))
@@ -140,7 +140,7 @@ class SwitchTest(unittest.TestCase):
                 '--writes-paused' if paused else '--accept-history-gap',
                 '--old-target', str(folder / 'old-vm'), '--new-target', str(folder / 'new-vm')]
         if allow_change:
-            args.append('--allow-dataset-change')
+            args.extend(['--allow-dataset-change', *allow_change])
         record = dict(ip='192.0.2.10', active=dict(sha256='a'*64), previous=dict(sha256='c'*64))
         with mock.patch('sys.argv', args), mock.patch.object(switch.releases, 'open_bucket'), \
                 mock.patch.object(switch.releases, 'exclusive'), \
@@ -168,12 +168,24 @@ class SwitchTest(unittest.TestCase):
     def test_bootstrap_rollback_requires_explicit_change_to_pinned_candidate(self):
         candidate = dict(id='bootstrap', graph='b'*64, metadata='c'*64)
         restored = dict(candidate, graph='d'*64)
-        for allow, destination, expected in [(False, candidate, 1), (True, dict(candidate, metadata='e'*64), 1),
-                                             (True, candidate, 0)]:
+        pins = [candidate['graph'], candidate['metadata']]
+        for allow, destination, expected in [(None, candidate, 1), (pins, dict(candidate, metadata='e'*64), 1),
+                                             (pins, candidate, 0)]:
             with self.subTest(allow=allow, destination=destination), mock.patch.object(switch, 'verify_pause'), \
                     mock.patch.object(switch.deploy, 'remote', side_effect=[
                         dict(sha256='a'*64, dataset=item) for item in (destination, restored)]):
                 self.assertEqual(self.cli(allow_change=allow), expected)
+                if expected:
+                    self.assertEqual(self.cloud.ops, [])
+
+    def test_reverse_cutover_can_pin_retained_managed_pair(self):
+        retained = dict(id='a'*64, graph='d'*64, metadata='e'*64)
+        live = dict(id='bootstrap', graph='f'*64, metadata='b'*64)
+        for pins, expected in [(['b'*64, 'c'*64], 1), (['d'*64, 'e'*64], 0)]:
+            with self.subTest(pins=pins), mock.patch.object(switch, 'verify_pause'), \
+                    mock.patch.object(switch.deploy, 'remote', side_effect=[
+                        dict(sha256='a'*64, dataset=item) for item in (retained, live)]):
+                self.assertEqual(self.cli(allow_change=pins), expected)
                 if expected:
                     self.assertEqual(self.cloud.ops, [])
 

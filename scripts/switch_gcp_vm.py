@@ -185,14 +185,14 @@ def guarded_switch(args):
         def verify(source, candidate):
             digest = record['active']['sha256']
             after = verify_release(new, candidate, digest, args.writes_paused)
+            # A retained rollback VM may select a newer pair than its immutable bootstrap.
+            expected = args.allow_dataset_change
+            if expected and [after['graph'], after['metadata']] != expected:
+                raise ValueError('Candidate differs from the explicitly requested dataset.')
             if source['status'] == 'RUNNING':
                 before = verify_release(old, source, digest, args.writes_paused)
-                # After a rollback both VMs can say bootstrap but serve different data.
-                if any(before[k] != after[k] for k in ('graph', 'metadata')):
-                    if not args.allow_dataset_change:
-                        raise ValueError('Selected datasets differ. Prepare the candidate with the active dataset.')
-                    if any(after[k] != new['digests'][k] for k in ('graph', 'metadata')):
-                        raise ValueError('Candidate differs from the reviewed dataset in its target file.')
+                if not expected and any(before[k] != after[k] for k in ('graph', 'metadata')):
+                    raise ValueError('Selected datasets differ. Prepare the candidate with the active dataset.')
 
         return switch(args.project, args.zone, args.old, args.new, args.address,
                       args.expected_ip, verify=verify)
@@ -208,8 +208,8 @@ def main():
     p.add_argument('--expected-ip', required=True)
     p.add_argument('--candidate-checked', action='store_true', required=True,
                    help='confirm that the snapshot was installed and candidate health and TLS were checked')
-    p.add_argument('--allow-dataset-change', action='store_true',
-                   help='intentionally switch to the graph and metadata pinned in the candidate target')
+    p.add_argument('--allow-dataset-change', nargs=2, metavar=('GRAPH_SHA256', 'METADATA_SHA256'),
+                   help='intentionally switch to this exact pair of uncompressed destination digests')
     history = p.add_mutually_exclusive_group(required=True)
     history.add_argument('--accept-history-gap', action='store_true',
                          help='accept loss of searches written after the snapshot')
