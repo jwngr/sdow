@@ -52,7 +52,7 @@ jobs:
         id: browser
         continue-on-error: true
         working-directory: website
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps --only-shell chromium
       - name: Measure page transfer
         id: transfer
         if: steps.browser.outcome == 'success'
