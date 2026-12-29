@@ -94,6 +94,38 @@ class PipelineTest(unittest.TestCase):
                                     capture_output=True, check=True, timeout=10)
             self.assertEqual(result.stdout.splitlines(), ['READY', '[[0, 64, 16448], [0, 63, 16448]]', '[]'])
 
+    def test_dense_ids_preserve_gaps_and_path_order(self):
+        from contextlib import closing
+        from sdow.pack_graph import write_dense_header, write_direction
+        from sdow.packed_graph import PackedGraph
+        edges = [(0, 63), (0, 30000), (63, 70000), (30000, 70000)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'graph.bin'
+            with path.open('wb') as out:
+                mapping, active = write_dense_header(out, 80000, 4, edges)
+                for pairs in (edges, sorted((b, a) for a, b in edges)):
+                    write_direction(out, active, 4, ((mapping[a], mapping[b]) for a, b in pairs))
+            with closing(PackedGraph(path)) as graph:
+                self.assertEqual((graph.nodes, graph.active), (80000, 4))
+                self.assertEqual(graph.fetch_outgoing_links_count([0, 1, 70000, 79999]), 2)
+                self.assertEqual([(v, list(row)) for v, row in graph.fetch_incoming_links([70000])],
+                                 [(70000, [63, 30000])])
+            result = subprocess.run([self.worker, path], input='0 70000\n1 70000\n79999 79999\n',
+                                    text=True, check=True, capture_output=True, timeout=10)
+            self.assertEqual(result.stdout.splitlines(), ['READY', '[[0, 30000, 70000], [0, 63, 70000]]',
+                                                          '[]', '[[79999]]'])
+            good = path.read_bytes()
+            for invalid in (good[:19], good[:16] + struct.pack('<I', 80001) + good[20:]):
+                path.write_bytes(invalid)
+                with self.assertRaises(ValueError):
+                    PackedGraph(path)
+                self.assertNotEqual(subprocess.run([self.worker, path], input=b'', capture_output=True).returncode, 0)
+            # Duplicate external IDs must not silently return another page.
+            path.write_bytes(good[:24] + bytes(4) + good[28:])
+            with closing(PackedGraph(path)) as graph, self.assertRaises(ValueError):
+                graph.fetch_outgoing_links_count([0])
+            self.assertNotEqual(subprocess.run([self.worker, path], input=b'0 70000\n', capture_output=True).returncode, 0)
+
     def test_rejects_invalid_sparse_graphs(self):
         from contextlib import closing
         from sdow.packed_graph import MAGIC, PackedGraph
@@ -396,11 +428,11 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual((root / mode / 'redirects.tsv').read_text(), '3\t2\n4\t2\n')
             subprocess.run([sys.executable, '-m', 'sdow.pack_graph', str(root / 'stream')], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
             data = (root / 'stream' / 'graph.bin').read_bytes()
-            self.assertEqual(struct.unpack_from('<8sII', data), (b'\0\0\0\0SDW2', 8, 2))
+            self.assertEqual(struct.unpack_from('<8s6I', data), (b'\0\0\0\0SDW3', 8, 2, 3, 1, 2, 5))
             # Each block has two one-byte lists, one group and two index entries.
             block = struct.Struct('<II2BIQ5I')
-            self.assertEqual(block.unpack_from(data, 16), (2, 2, 2, 5, 0, 6, 0, 1, 1, 1, 2))
-            self.assertEqual(block.unpack_from(data, 16 + block.size), (2, 2, 1, 2, 0, 36, 0, 1, 1, 1, 2))
+            self.assertEqual(block.unpack_from(data, 32), (2, 2, 1, 2, 0, 3, 0, 1, 1, 1, 2))
+            self.assertEqual(block.unpack_from(data, 32 + block.size), (2, 2, 0, 1, 0, 6, 0, 1, 1, 1, 2))
             # The optional binary sorter and direct forward packer must publish
             # the exact same graph as the established text pipeline.
             binary_artifact = root / 'binary-artifact'

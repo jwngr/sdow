@@ -6,7 +6,7 @@ The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/
 
 ## Current dataset schema
 
-A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. The graph contains forward and reverse adjacency arrays indexed by Wikipedia page ID. The metadata database contains:
+A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. The graph contains forward and reverse adjacency arrays indexed by consecutive internal IDs, with a sorted mapping back to Wikipedia page IDs. The metadata database contains:
 
 - `pages`: `id`, sanitized `title`, and `is_redirect` (0 or 1).
 - `redirects`: `source_id` and resolved local `target_id`; excluded interwiki redirects have no resolved entry.

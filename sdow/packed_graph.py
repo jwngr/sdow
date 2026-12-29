@@ -1,10 +1,12 @@
 """Read the packed Wikipedia graph."""
+import bisect
 import mmap
 import os
 import struct
 
 # A zero node count cannot occur in a v1 graph.
 MAGIC = b'\0\0\0\0SDW2'
+DENSE_MAGIC = b'\0\0\0\0SDW3'
 
 
 class PackedGraph:
@@ -14,11 +16,14 @@ class PackedGraph:
       if os.fstat(self.file.fileno()).st_size < 8:
         raise ValueError('Packed graph header is truncated')
       self.data = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
-      self.format = 'sdow-packed-v2' if self.data[:8] == MAGIC else 'sdow-packed-v1'
-      if self.format == 'sdow-packed-v2':
+      self.dense = self.data[:8] == DENSE_MAGIC
+      if self.dense or self.data[:8] == MAGIC:
+        self.format = 'sdow-packed-v3' if self.dense else 'sdow-packed-v2'
         self._read_index()
       else:
+        self.format = 'sdow-packed-v1'
         self._read_legacy()
+        self.active = self.nodes
     except BaseException:
       if hasattr(self, 'data'):
         self.data.close()
@@ -26,20 +31,24 @@ class PackedGraph:
       raise
 
   def _read_index(self):
-    if len(self.data) < 16:
+    if len(self.data) < (20 if self.dense else 16):
       raise ValueError('Packed graph header is truncated')
     self.nodes, self.edges = struct.unpack_from('<II', self.data, 8)
     self.blocks = []
-    pos = 16
+    self.active = struct.unpack_from('<I', self.data, 16)[0] if self.dense else self.nodes
+    pos = 20 + 4 * self.active if self.dense else 16
+    if self.dense and (self.active > self.nodes or self.active > 2 * self.edges or
+                       (self.edges and not self.active) or pos > len(self.data)):
+      raise ValueError('Invalid dense ID range')
     for _ in range(2):
       if not self.nodes or pos + 8 > len(self.data):
         raise ValueError('Invalid packed graph header')
       size, rows = struct.unpack_from('<II', self.data, pos)
       base = pos + 8
       groups = base + size
-      entries = groups + 12 * ((self.nodes + 63) // 64)
+      entries = groups + 12 * ((self.active + 63) // 64)
       pos = entries + 8 * rows + 4
-      if (pos > len(self.data) or rows > min(self.nodes, self.edges) or
+      if (pos > len(self.data) or rows > min(self.active, self.edges) or
           not self.edges <= size <= 5 * self.edges or
           struct.unpack_from('<I', self.data, entries)[0] != 0 or
           struct.unpack_from('<I', self.data, pos - 4)[0] != size):
@@ -66,17 +75,30 @@ class PackedGraph:
     self.data.close()
     self.file.close()
 
+  def _original(self, index):
+    page_id = struct.unpack_from('<I', self.data, 20 + 4 * index)[0]
+    if (page_id >= self.nodes or
+        (index and struct.unpack_from('<I', self.data, 16 + 4 * index)[0] >= page_id) or
+        (index + 1 < self.active and struct.unpack_from('<I', self.data, 24 + 4 * index)[0] <= page_id)):
+      raise ValueError('Invalid dense page IDs')
+    return page_id
+
   def _range(self, direction, page_id):
     """Return absolute byte bounds and link count, without reading neighbors."""
     if page_id < 0 or page_id >= self.nodes:
       return (0, 0, 0)
-    if self.format == 'sdow-packed-v2':
+    if self.dense:
+      index = bisect.bisect_left(range(self.active), page_id, key=self._original)
+      if index == self.active or self._original(index) != page_id:
+        return (0, 0, 0)
+      page_id = index
+    if self.format != 'sdow-packed-v1':
       base, groups, entries, rows = self.blocks[direction]
       group = groups + 12 * (page_id // 64)
       rank, mask = struct.unpack_from('<IQ', self.data, group)
       # Check the full group before interpreting a missing bit as an empty list.
       if group + 12 == entries:
-        if mask >> ((self.nodes - 1) % 64 + 1):
+        if mask >> ((self.active - 1) % 64 + 1):
           raise ValueError('Invalid packed graph padding')
         next_rank = rows
       else:
@@ -128,9 +150,9 @@ class PackedGraph:
           raise ValueError('Invalid packed delta')
         if i and page_id == previous:
           raise ValueError('Duplicate packed neighbor')
-      if page_id >= self.nodes:
+      if page_id >= self.active:
         raise ValueError('Packed graph contains an invalid page ID')
-      yield page_id
+      yield self._original(page_id) if self.dense else page_id
     if start != end:
       raise ValueError('Packed link count mismatch')
 

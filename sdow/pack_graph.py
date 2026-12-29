@@ -10,12 +10,13 @@ import sqlite3
 import struct
 import subprocess
 import sys
+from array import array
 from pathlib import Path
 
 if __package__:
-  from .packed_graph import MAGIC
+  from .packed_graph import MAGIC, DENSE_MAGIC
 else:
-  from packed_graph import MAGIC
+  from packed_graph import MAGIC, DENSE_MAGIC
 
 
 def max_rss_bytes(who):
@@ -64,7 +65,8 @@ def write_direction(out, nodes, count, pairs):
   if emitted != count:
     raise ValueError('Edge count changed')
   size += out.write(data)
-  struct.pack_into('<IQ', groups, group * 12, rank, mask)
+  if nodes:
+    struct.pack_into('<IQ', groups, group * 12, rank, mask)
   rows = len(entries) // 8
   for empty in range(group + 1, len(groups) // 12):
     struct.pack_into('<I', groups, empty * 12, rows)
@@ -123,6 +125,25 @@ def sorted_pairs(work, source, binary, reverse):
       sorter.wait()
 
 
+def write_dense_header(out, nodes, count, pairs):
+  """Number the union of sources and targets in page ID order, including ID zero."""
+  mapping = array('I', [0]) * nodes
+  for a, b in pairs:
+    if not (0 <= a < nodes and 0 <= b < nodes):
+      raise ValueError('Invalid edge endpoint')
+    mapping[a] = mapping[b] = 1
+  active = array('I')
+  for page_id, used in enumerate(mapping):
+    if used:
+      mapping[page_id] = len(active)
+      active.append(page_id)
+  out.write(struct.pack('<8sIII', DENSE_MAGIC, nodes, count, len(active)))
+  if sys.byteorder != 'little':
+    active.byteswap()
+  active.tofile(out)
+  return mapping, len(active)
+
+
 def pack(work, binary=False):
   with contextlib.closing(sqlite3.connect(work / 'stage.sqlite')) as db:
     nodes = db.execute('SELECT MAX(id) + 1 FROM pages').fetchone()[0]
@@ -138,10 +159,12 @@ def pack(work, binary=False):
     raise ValueError('Packed format requires a nonempty page set and fewer than 2^32 IDs and edges')
   graph = work / 'graph.bin'
   with graph.open('wb', buffering=1024 * 1024) as out:
-    out.write(struct.pack('<8sII', MAGIC, nodes, count))
+    with edges.open('rb') as source:
+      pairs = binary_pairs(source) if binary else text_pairs(source, False)
+      mapping, active = write_dense_header(out, nodes, count, pairs)
     for reverse in (False, True):
       with edges.open('rb') as source, sorted_pairs(work, source, binary, reverse) as pairs:
-        write_direction(out, nodes, count, pairs)
+        write_direction(out, active, count, ((mapping[a], mapping[b]) for a, b in pairs))
   return {'nodes_in_id_range': nodes, 'edges': count, 'graph_bytes': graph.stat().st_size,
           'main_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_SELF),
           'sort_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_CHILDREN)}

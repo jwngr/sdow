@@ -104,6 +104,8 @@ enum Layout {
 struct Graph {
     map: Mapping,
     n: usize,
+    external_n: usize,
+    dense_ids: Option<usize>,
     m: usize,
     layout: Layout,
 }
@@ -116,17 +118,38 @@ impl Graph {
     fn new(path: &str) -> io::Result<Self> {
         let map = Mapping::open(path)?;
         let d = map.bytes();
-        let indexed = d.starts_with(b"\0\0\0\0SDW2");
+        let dense = d.starts_with(b"\0\0\0\0SDW3");
+        let indexed = dense || d.starts_with(b"\0\0\0\0SDW2");
         let header = if indexed { 8 } else { 0 };
         if d.len() < header + 8 {
             return Err(io::Error::other("short graph"));
         }
-        let n = word(d, header) as usize;
+        let external_n = word(d, header) as usize;
         let m = word(d, header + 4) as usize;
+        let (n, dense_ids, index_start) = if dense {
+            if d.len() < 20 {
+                return Err(io::Error::other("short graph"));
+            }
+            let n = word(d, 16) as usize;
+            let end = 20usize
+                .checked_add(
+                    4usize
+                        .checked_mul(n)
+                        .ok_or_else(|| io::Error::other("invalid graph header"))?,
+                )
+                .ok_or_else(|| io::Error::other("invalid graph header"))?;
+            if external_n == 0 || n > external_n || n > 2 * m || (m > 0 && n == 0) || end > d.len()
+            {
+                return Err(io::Error::other("invalid graph header"));
+            }
+            (n, Some(20), end)
+        } else {
+            (external_n, None, 16)
+        };
         let layout = if indexed {
-            let mut pos = 16;
+            let mut pos = index_start;
             let mut read_index = || -> io::Result<Index> {
-                if n == 0 || pos + 8 > d.len() {
+                if (!dense && n == 0) || pos + 8 > d.len() {
                     return Err(io::Error::other("invalid graph header"));
                 }
                 let size = word(d, pos) as usize;
@@ -162,7 +185,48 @@ impl Graph {
                 .ok_or_else(|| io::Error::other("invalid graph length"))?;
             Layout::Legacy(width)
         };
-        Ok(Self { map, n, m, layout })
+        Ok(Self {
+            map,
+            n,
+            external_n,
+            dense_ids,
+            m,
+            layout,
+        })
+    }
+
+    fn original(&self, v: u32) -> u32 {
+        if let Some(base) = self.dense_ids {
+            let i = v as usize;
+            assert!(i < self.n, "invalid dense ID");
+            let data = self.map.bytes();
+            let id = word(data, base + 4 * i);
+            assert!(
+                (id as usize) < self.external_n
+                    && (i == 0 || word(data, base + 4 * (i - 1)) < id)
+                    && (i + 1 == self.n || id < word(data, base + 4 * (i + 1))),
+                "invalid dense IDs"
+            );
+            id
+        } else {
+            v
+        }
+    }
+
+    fn dense(&self, id: u32) -> Option<u32> {
+        if self.dense_ids.is_none() {
+            return Some(id);
+        }
+        let (mut lo, mut hi) = (0, self.n);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self.original(mid as u32).cmp(&id) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Some(mid as u32),
+            }
+        }
+        None
     }
 
     // Each group covers 64 page IDs. Only set bits have a link-count entry.
@@ -372,6 +436,9 @@ fn write_paths(g: &Graph, s: u32, t: u32, response: &mut Response) -> fmt::Resul
     if s == t {
         return write!(response, "[[{s}]]");
     }
+    let (Some(s), Some(t)) = (g.dense(s), g.dense(t)) else {
+        return response.write_str("[]");
+    };
     let (mut a, mut b) = (Side::new(s), Side::new(t));
     while !a.front.is_empty() && !b.front.is_empty() {
         let (side, opposite, dir) = if expand_forward(g, &a.front, &b.front) {
@@ -423,9 +490,9 @@ fn write_paths(g: &Graph, s: u32, t: u32, response: &mut Response) -> fmt::Resul
                         b.visit_paths(meeting, t, &mut right, &mut |suffix| {
                             write!(response, "{separator}[")?;
                             let mut nodes = prefix.iter().rev().chain(&suffix[1..]);
-                            write!(response, "{}", nodes.next().unwrap())?;
+                            write!(response, "{}", g.original(*nodes.next().unwrap()))?;
                             for node in nodes {
-                                write!(response, ", {node}")?;
+                                write!(response, ", {}", g.original(*node))?;
                             }
                             response.write_char(']')?;
                             separator = ", ";
@@ -468,7 +535,7 @@ fn run() -> io::Result<()> {
             .map(|v| v.parse())
             .collect::<Result<_, _>>()
             .map_err(io::Error::other)?;
-        if pair.len() != 2 || pair.iter().any(|&v| v as usize >= g.n) {
+        if pair.len() != 2 || pair.iter().any(|&v| v as usize >= g.external_n) {
             return Err(io::Error::other("invalid query"));
         }
         // Match the supervisor's byte limit, which includes the line ending.

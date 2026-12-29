@@ -10,9 +10,9 @@ from collections import deque
 from pathlib import Path
 
 if __package__:
-    from .pack_graph import MAGIC, write_direction
+    from .pack_graph import MAGIC, write_dense_header, write_direction
 else:
-    from pack_graph import MAGIC, write_direction
+    from pack_graph import MAGIC, write_dense_header, write_direction
 
 
 def oracle(out, source, target):
@@ -57,6 +57,13 @@ def run(out, directory, executables):
         f.write(struct.pack('<8sII', MAGIC, n, count))
         for rows in (out, incoming):
             write_direction(f, n, count, ((a, b) for a, row in enumerate(rows) for b in row))
+    check(out, graph, executables)
+    with graph.open('wb') as f:
+        pairs = ((a, b) for a, row in enumerate(out) for b in row)
+        mapping, active = write_dense_header(f, n, count, pairs)
+        for rows in (out, incoming):
+            pairs = ((mapping[a], mapping[b]) for a, row in enumerate(rows) for b in row)
+            write_direction(f, active, count, pairs)
     check(out, graph, executables)
 
 
