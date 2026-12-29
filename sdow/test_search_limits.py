@@ -19,6 +19,7 @@ class SearchLimitsTest(unittest.TestCase):
         # Load the real routes without opening a graph or caching a mock server
         # in sys.modules for the packed graph integration tests.
         self.database = mock.Mock(wikipedia_base='https://en.wikipedia.org')
+        self.database.sdow_conn.execute.return_value.fetchall.return_value = []
         with mock.patch('sdow.database.Database', return_value=self.database):
             server = runpy.run_module('sdow.server')
         self.client = server['app'].test_client()
