@@ -94,9 +94,13 @@ def rust_search_error_handler(error):
       'Rust worker restart rate limit exceeded': 'restart_limit',
       'Rust graph worker exited during search': 'worker_exited',
   }
-  logging.warning({'event': 'rust_search_unavailable', 'reason': reasons.get(str(error), 'other'),
+  reason = reasons.get(str(error), 'other')
+  logging.warning({'event': 'rust_search_unavailable', 'reason': reason,
                    **safe_error(error)})
-  return jsonify({'error': 'Search could not be completed within the local resource limits. Please try again.'}), 503
+  response = {'error': 'Search could not be completed within the local resource limits. Please try again.'}
+  if reason in ('search_timeout', 'queue_timeout'):
+    response['code'] = 'timeout'
+  return jsonify(response), 503
 
 
 @app.errorhandler(InvalidRequest)

@@ -30,7 +30,13 @@ export class SearchError extends Error {
 }
 
 export function reportSearch(attempt: SearchAttempt): void {
-  if (location.origin !== 'https://www.sixdegreesofwikipedia.com') return;
+  const script = document.getElementById('runbeacon');
+  if (
+    !(script instanceof HTMLScriptElement) ||
+    location.origin !== script.dataset.origin ||
+    !script.dataset.site
+  )
+    return;
   // The browser collector accepts scalar values only; missing data is omitted.
   const attrs: Record<string, string | number> = {
     outcome: attempt.outcome,
@@ -42,13 +48,10 @@ export function reportSearch(attempt: SearchAttempt): void {
   if (attempt.outcome === 'error') attrs.failureReason = attempt.failureReason;
   // The pageview SDK adds browser context. Send the allowlisted search event
   // directly so it stays independent of that SDK's initialization and context.
-  void fetch('https://runbeacon.dev/api/v1/events', {
+  void fetch(new URL('/api/v1/events', script.src), {
     method: 'POST',
     headers: {'Content-Type': 'text/plain'},
-    body: JSON.stringify({
-      site: 'da9db9ca-6987-4c94-a2e8-045e2c92dd04',
-      events: [{name: 'search', attrs}],
-    }),
+    body: JSON.stringify({site: script.dataset.site, events: [{name: 'search', attrs}]}),
     keepalive: true,
     credentials: 'omit',
     referrerPolicy: 'no-referrer',

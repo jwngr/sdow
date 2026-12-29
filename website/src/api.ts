@@ -55,7 +55,8 @@ export async function fetchShortestPaths({
   let data: unknown;
   try {
     data = await response.json();
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw error;
     if (!response.ok) {
       throw new SearchError(
         responseFailure(response.status),
@@ -63,7 +64,7 @@ export async function fetchShortestPaths({
       );
     }
     throw new SearchError(
-      'unexpected_response',
+      error instanceof TypeError ? 'network_error' : 'unexpected_response',
       'Whoops... something is broken and has been reported. In the mean time, please try a different search.'
     );
   }
@@ -71,7 +72,9 @@ export async function fetchShortestPaths({
   if (!response.ok) {
     const error = data as Partial<ShortestPathsErrorResponse> | null;
     throw new SearchError(
-      responseFailure(response.status),
+      response.status === 503 && error?.code === 'timeout'
+        ? 'timeout'
+        : responseFailure(response.status),
       typeof error?.error === 'string'
         ? `Failed to find shortest path: ${error.error}`
         : 'Whoops... Six Degrees of Wikipedia is temporarily unavailable. Please try again in a few seconds.'

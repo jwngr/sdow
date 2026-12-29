@@ -22,6 +22,7 @@ export interface ShortestPathsApiResponse {
 
 export interface ShortestPathsErrorResponse {
   readonly error: string;
+  readonly code?: string;
 }
 
 export interface BlogPostInfo {
