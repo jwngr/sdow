@@ -1,0 +1,23 @@
+@font-face {
+  font-family: 'Quicksand';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src:
+    local('Quicksand Regular '),
+    local('Quicksand-Regular'),
+    url('typeface-quicksand/files/quicksand-latin-400.woff2') format('woff2'),
+    url('typeface-quicksand/files/quicksand-latin-400.woff') format('woff');
+}
+
+@font-face {
+  font-family: 'Quicksand';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src:
+    local('Quicksand Bold '),
+    local('Quicksand-Bold'),
+    url('typeface-quicksand/files/quicksand-latin-700.woff2') format('woff2'),
+    url('typeface-quicksand/files/quicksand-latin-700.woff') format('woff');
+}
