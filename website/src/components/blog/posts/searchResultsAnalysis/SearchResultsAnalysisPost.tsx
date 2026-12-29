@@ -3,6 +3,7 @@ import {BarChart} from '../../../charts/BarChart';
 import {Table} from '../../../charts/Table';
 import {StyledTextLink} from '../../../common/StyledTextLink';
 import layout from '../../BlogLayout.module.css';
+import {BlogTitle} from '../../BlogTitle';
 import {NewsletterSignupForm} from '../../NewsletterSignupForm';
 import {SEARCH_RESULTS_ANALYSIS_POST} from '../data';
 import * as data from './data';
@@ -13,7 +14,7 @@ const {title, author, date} = SEARCH_RESULTS_ANALYSIS_POST;
 
 export const SearchResultsAnalysisPost = () => (
   <div className={layout.blogWrapper}>
-    <title>{`${title} | Blog | Six Degrees of Wikipedia`}</title>
+    <BlogTitle postTitle={title} />
 
     <h1 className={styles.title}>{title}</h1>
     <p className={styles.subtitle}>
