@@ -152,6 +152,34 @@ class GraphPackTest(unittest.TestCase):
         self.assertFalse(capped_graph.exists())
         self.assertFalse(list((self.work / 'capped-work').glob('.graph-sort-runs-*')))
 
+    def test_build_multimerge_with_partial_final_chunk(self):
+        stage = self.work / 'merge-stage.sqlite'
+        with sqlite3.connect(stage) as db:
+            db.executescript('''
+              CREATE TABLE pages(id INTEGER PRIMARY KEY, title BLOB, is_redirect INTEGER);
+              CREATE TABLE target(id INTEGER PRIMARY KEY, page INTEGER);
+              CREATE TABLE redirects(src INTEGER PRIMARY KEY, dst INTEGER);
+              CREATE TABLE excluded_redirects(id INTEGER PRIMARY KEY);
+            ''')
+            db.executemany('INSERT INTO pages VALUES (?, ?, 0)', ((i, str(i).encode()) for i in range(1, 131)))
+            db.executemany('INSERT INTO target VALUES (?, ?)', ((1000 + i, i) for i in range(1, 131)))
+        dumps = self.work / 'merge-dumps'
+        dumps.mkdir()
+        pagelinks = dumps / 'pagelinks.sql.gz'
+        rows = ','.join(f'({source},0,{1000 + source + 1})' for source in range(1, 130))
+        with gzip.open(pagelinks, 'wb') as out:
+            out.write(('CREATE TABLE `pagelinks` (\n `pl_from` int,\n `pl_from_namespace` int,\n `pl_target_id` int\n) ENGINE=x;\n'
+                       f'INSERT INTO `pagelinks` VALUES {rows};\n').encode())
+        work = self.work / 'merge-work'
+        graph = self.work / 'merge-graph.bin'
+        result = self.command('build', stage, pagelinks, work, graph,
+                              env=dict(os.environ, SDOW_GRAPH_SORT_CHUNK_KEYS='2'),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        keys = [(source << 32) | (source + 1) for source in range(1, 130)]
+        self.assertEqual((work / 'edges.bin').read_bytes(), b''.join(struct.pack('<Q', key) for key in keys))
+        self.assertEqual(graph.read_bytes(), self.reference_pack(keys, 131))
+
     def test_pack_refuses_existing_output_without_changing_it(self):
         edges = self.work / 'edges.bin'
         edges.write_bytes(struct.pack('<Q', (1 << 32) | 2))

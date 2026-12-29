@@ -134,7 +134,10 @@ impl RunReader {
 
 fn write_run(path: &Path, values: &mut Vec<u64>) -> io::Result<()> {
     values.sort_unstable();
-    let mut output = BufWriter::with_capacity(1024 * 1024, File::create(path)?);
+    let mut output = BufWriter::with_capacity(
+        1024 * 1024,
+        File::options().write(true).create_new(true).open(path)?,
+    );
     let mut previous = 0;
     let mut first = true;
     values.dedup();
@@ -182,7 +185,10 @@ fn merge_to_run(paths: &[PathBuf], path: &Path) -> io::Result<()> {
             heap.push(Reverse((key, i)));
         }
     }
-    let mut output = BufWriter::with_capacity(1024 * 1024, File::create(path)?);
+    let mut output = BufWriter::with_capacity(
+        1024 * 1024,
+        File::options().write(true).create_new(true).open(path)?,
+    );
     let mut previous = None;
     while let Some(Reverse((key, i))) = heap.pop() {
         if previous != Some(key) {
@@ -938,6 +944,7 @@ fn build_graph(stage: &Path, pagelinks: &Path, work: &Path, graph: &Path) -> io:
         drop(target_map);
         if !chunk.is_empty() {
             let path = run_dir.join(format!("run-{serial:08}"));
+            serial += 1;
             write_run(&path, &mut chunk)?;
             runs.push(path);
         }
