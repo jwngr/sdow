@@ -6,7 +6,7 @@ The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/
 
 ## Current dataset schema
 
-The schema below describes new builds. The [published December 1 dataset](#latest) still uses the v1 graph and a separate redirects table. Updating the application alone does not shrink installed files.
+The schema below describes the [published December 1 dataset](#latest) and new builds. Earlier releases can use a different graph format and a separate redirects table.
 
 A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. Check the manifest’s `format` field for the graph version. New v3 builds index forward and reverse links by consecutive internal IDs and store a sorted mapping back to Wikipedia page IDs. Older versions use Wikipedia IDs directly. The metadata database contains:
 
@@ -37,11 +37,11 @@ The **December 1, 2026** packed release uses Standard storage. Download all four
 
 | Item | Download URL | File size | Estimated US download cost |
 | --- | --- | ---: | ---: |
-| Wikipedia link graph | [gs://sdow-prod-datasets/latest/graph.bin.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/graph.bin.gz) | 3.89 GB | $0.44 |
-| Article titles and redirects | [gs://sdow-prod-datasets/latest/metadata.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/metadata.sqlite.gz) | 0.69 GB | $0.08 |
+| Wikipedia link graph | [gs://sdow-prod-datasets/latest/graph.bin.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/graph.bin.gz) | 2.38 GB | $0.27 |
+| Article titles and redirects | [gs://sdow-prod-datasets/latest/metadata.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/metadata.sqlite.gz) | 0.57 GB | $0.06 |
 | Dataset manifest and source information | [gs://sdow-prod-datasets/latest/manifest.json](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/manifest.json) | &lt;0.01 GB | &lt;$0.01 |
 | SHA-256 checksums for verifying downloads | [gs://sdow-prod-datasets/latest/SHA256SUMS](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/latest/SHA256SUMS) | &lt;0.01 GB | &lt;$0.01 |
-| **Total** | | **4.58 GB** | **$0.51** |
+| **Total** | | **2.95 GB** | **$0.33** |
 
 The total uses unrounded file sizes, so rounded costs may differ by a cent.
 
@@ -52,18 +52,19 @@ gzip -d graph.bin.gz metadata.sqlite.gz
 shasum -a 256 -c SHA256SUMS
 ```
 
-Keep the graph and metadata together. Check the dump date in `manifest.json`. The December 2026 checksums cover only the two data files, so also compare `graph_sha256` in its manifest with the graph hash in `SHA256SUMS`. New releases checksum the manifest too. A publication replaces files one at a time. If any file is missing or a checksum fails, retry the whole download in a fresh directory before [running the graph](building-wikipedia-graph.md).
+Keep the graph and metadata together. Check the dump date in `manifest.json`. The current checksums also cover the manifest. The archived December 2026 v1 checksums cover only the data files; for that release, also compare `graph_sha256` in the manifest with the graph hash in `SHA256SUMS`. A publication replaces files one at a time. If any file is missing or a checksum fails, retry the whole download in a fresh directory before [running the graph](building-wikipedia-graph.md).
 
 ### All releases
 
 Each new packed release replaces `latest/`. Previous packed releases move to `archive/YYYYMMDD/` and use the same checksum procedure. When a date already contains a different packed graph format, the additional release is stored under `archive/YYYYMMDD/<format>/`. The 37 historical SQLite exports use the [older schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
 
 <details>
-<summary>Browse all 38 releases, newest first</summary>
+<summary>Browse all 39 releases, newest first</summary>
 
 | Dump date | Download URL | Compressed size | Estimated US download cost |
 | --- | --- | ---: | ---: |
-| December 1, 2026 ([latest](#latest)) | [gs://sdow-prod-datasets/latest/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/latest/) | 4.58 GB | $0.51 |
+| December 1, 2026, v3 ([latest](#latest)) | [gs://sdow-prod-datasets/latest/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/latest/) | 2.95 GB | $0.33 |
+| December 1, 2026, v1 | [gs://sdow-prod-datasets/archive/20261201/](https://console.cloud.google.com/storage/browser/sdow-prod-datasets/archive/20261201/) | 4.58 GB | $0.60 |
 | December 20, 2023 | [gs://sdow-prod-datasets/archive/20231220/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20231220/sdow.sqlite.gz) | 4.07 GB | $0.53 |
 | January 1, 2021 | [gs://sdow-prod-datasets/archive/20210101/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20210101/sdow.sqlite.gz) | 3.92 GB | $0.51 |
 | December 1, 2020 | [gs://sdow-prod-datasets/archive/20201201/sdow.sqlite.gz](https://console.cloud.google.com/storage/browser/_details/sdow-prod-datasets/archive/20201201/sdow.sqlite.gz) | 3.89 GB | $0.51 |

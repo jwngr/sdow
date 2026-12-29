@@ -5,13 +5,13 @@ terraform {
     bucket = "sdow-prod-tfstate-1e99c77d"
     # Keep the promoted deployment's existing prefix. Use init -reconfigure
     # so the previous deployment's state stays separate.
-    prefix = "candidates/sdow-prod-api-20261227-03"
+    prefix = "candidates/sdow-prod-api-20261229-01"
   }
 }
 
 locals {
   project_id    = "sdow-prod"
-  deployment_id = "20261227-03"
+  deployment_id = "20261229-01"
   vm_name       = "sdow-prod-api-${local.deployment_id}"
   vm_account    = "${local.vm_name}@${local.project_id}.iam.gserviceaccount.com"
 }
@@ -59,9 +59,9 @@ module "sdow" {
   service_account_id  = local.vm_name
   instance_names      = [local.vm_name]
   ssh_public_key      = var.ssh_public_key
-  app_sha256          = "58bf29a7ec028427e88d2ce612aab070bbe9e8fe1fe55db087fb5a96959fc11f"
-  graph_sha256        = "80676e27c15684d52cdb173654b2c15d8cb29780046f2bb759cc99c7c98cbffd"
-  metadata_sha256     = "fa0baff29ebe2cab1d881ce284710d3000ad6169befa9aabc23dee2c9d300cb9"
+  app_sha256          = "31369b1098f60b12f2064032f63fce08f9a6beb79bd2fd15408c3ee81bd5eaff"
+  graph_sha256        = "96af7113ef2607ffdc554453b05fce76abc2e7d379561b60c6b8120dff8e0e0d"
+  metadata_sha256     = "5151c3b319b4dd13cc62e639cd18e179494423d988acbef90d68a902ec09e96a"
   public_network_tags = []
 }
 
