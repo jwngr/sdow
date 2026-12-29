@@ -84,6 +84,8 @@ jobs:
           terraform -chdir=infra/gcp/production test
           terraform -chdir=infra/gcp/hosting-production init -backend=false -input=false
           terraform -chdir=infra/gcp/hosting-production validate
+          terraform -chdir=infra/gcp/staging-preview init -backend=false -input=false
+          terraform -chdir=infra/gcp/staging-preview validate
           terraform -chdir=infra/gcp/storage init -backend=false -input=false
           terraform -chdir=infra/gcp/storage validate
           terraform -chdir=infra/gcp/storage test

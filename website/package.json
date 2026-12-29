@@ -33,13 +33,11 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.1",
     "prettier": "3.10.3",
-    "source-map-explorer": "2.5.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-eslint": "8.77.0",
     "vite": "8.4.5"
   },
   "scripts": {
-    "analyze": "source-map-explorer build/static/js/*",
     "lint": "prettier --check 'src/**/*.{js,jsx,ts,tsx,json,css}' && echo 'Running ESLint...' && eslint src --report-unused-disable-directives --max-warnings 0 && echo 'All files pass linting!'",
     "format": "prettier --write 'src/**/*.{js,jsx,ts,tsx,json,css}'",
     "start": "vite",
