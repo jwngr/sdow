@@ -9,7 +9,3 @@
 body {
   background-color: #68ceff;
 }
-
-.ReactModal__Overlay {
-  z-index: 5;
-}

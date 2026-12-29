@@ -12,7 +12,6 @@
     "react": "19.3.1",
     "react-autosuggest": "10.1.0",
     "react-dom": "19.3.1",
-    "react-modal": "3.16.3",
     "react-router-dom": "7.18.8",
     "styled-components": "6.7.0",
     "typeface-quicksand": "1.1.13"
@@ -26,7 +25,6 @@
     "@types/react": "19.3.4",
     "@types/react-autosuggest": "10.1.11",
     "@types/react-dom": "19.3.0",
-    "@types/react-modal": "3.16.3",
     "@typescript/native": "npm:typescript@7.1.2",
     "@vitejs/plugin-react": "6.4.0",
     "eslint": "10.17.0",

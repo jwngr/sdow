@@ -1,5 +1,4 @@
 import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
-import ReactModal from 'react-modal';
 import {useLocation, useNavigate} from 'react-router-dom';
 import styled from 'styled-components';
 
@@ -24,18 +23,36 @@ const loadResults = () => (resultsModule ??= import('./Results'));
 
 class ResultsLoadError extends Error {}
 
-ReactModal.setAppElement('#root');
-
-const Modal = styled(ReactModal)`
-  position: absolute;
-  top: 60px;
-  right: 20px;
+const AboutDialog = styled.dialog`
+  position: fixed;
+  inset: 60px 20px auto auto;
+  max-height: calc(100% - 80px);
   width: 400px;
   padding: 12px;
-  z-index: 10;
   text-align: justify;
   border: solid 3px ${({theme}) => theme.colors.darkGreen};
   background: ${({theme}) => theme.colors.creme};
+
+  &::backdrop {
+    background: rgb(255 255 255 / 75%);
+  }
+
+  button {
+    float: right;
+    margin-left: 8px;
+    width: 28px;
+    height: 28px;
+    background: transparent;
+    border: 0;
+    color: ${({theme}) => theme.colors.darkGreen};
+    cursor: pointer;
+    font-size: 24px;
+    line-height: 1;
+  }
+
+  :focus-visible {
+    outline: 2px solid currentColor;
+  }
 
   p {
     font-size: 16px;
@@ -60,8 +77,8 @@ const Modal = styled(ReactModal)`
 
   @media (max-width: 600px) {
     width: 80%;
-    top: 104px;
-    left: 10%;
+    inset: 104px auto auto 10%;
+    max-height: calc(100% - 124px);
   }
 `;
 
@@ -135,7 +152,7 @@ export const Home: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [showModal, setShowModal] = useState(false);
+  const aboutDialog = useRef<HTMLDialogElement>(null);
 
   const searchParamsFromUrl = new URLSearchParams(location.search);
   const [sourcePageTitle, setSourcePageTitle] = useState(searchParamsFromUrl.get('source') || '');
@@ -149,9 +166,6 @@ export const Home: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  const handleOpenModal = () => setShowModal(true);
-  const handleCloseModal = () => setShowModal(false);
 
   const runSearch = useCallback(async (source: string, target: string, requestId: number) => {
     abortControllerRef.current?.abort();
@@ -269,9 +283,12 @@ export const Home: React.FC = () => {
         }}
       />
 
-      <NavLinks handleOpenModal={handleOpenModal} />
+      <NavLinks handleOpenModal={() => aboutDialog.current?.showModal()} />
 
-      <Modal isOpen={showModal} onRequestClose={handleCloseModal}>
+      <AboutDialog ref={aboutDialog} aria-label="About Six Degrees of Wikipedia" closedby="any">
+        <button type="button" aria-label="Close" onClick={() => aboutDialog.current?.close()}>
+          ×
+        </button>
         <p>
           <b>Six Degrees of Wikipedia</b> finds the shortest paths between Wikipedia pages by
           following links from one page to another. It is inspired by the concept of{' '}
@@ -294,7 +311,7 @@ export const Home: React.FC = () => {
         <p>
           Wikipedia data as of <b>December 1, 2026</b>
         </p>
-      </Modal>
+      </AboutDialog>
 
       <P>Find the shortest paths from</P>
       <form
