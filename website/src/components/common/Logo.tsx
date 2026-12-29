@@ -1,8 +1,8 @@
 import React from 'react';
 import {Link} from 'react-router-dom';
 
-import logo from '../../images/logo.png';
-import logo2x from '../../images/logo@2x.png';
+import logo from '../../images/logo.webp';
+import logo2x from '../../images/logo@2x.webp';
 import styles from './Logo.module.css';
 
 export const Logo: React.FC<{readonly onClick?: React.MouseEventHandler<HTMLAnchorElement>}> = ({
