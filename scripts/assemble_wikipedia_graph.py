@@ -22,15 +22,25 @@ from sdow.packed_graph import PackedGraph
 
 def create_metadata(work, wiki):
   db = sqlite3.connect(work / 'metadata.sqlite')
+  db.create_function('casefold', 1, str.casefold, deterministic=True)
   db.execute('ATTACH DATABASE ? AS source', (str(work / 'stage.sqlite'),))
   db.executescript('''
     CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT NOT NULL, is_redirect INTEGER NOT NULL);
     CREATE TABLE redirects (source_id INTEGER PRIMARY KEY, target_id INTEGER NOT NULL);
     CREATE TABLE packed_dataset_info (wiki TEXT NOT NULL);
+    CREATE TABLE unicode_title_keys (
+      title_key TEXT NOT NULL, page_id INTEGER NOT NULL,
+      PRIMARY KEY (title_key, page_id)
+    ) WITHOUT ROWID;
     INSERT INTO redirects SELECT src, dst FROM source.redirects;
     INSERT INTO pages SELECT p.id, CAST(p.title AS TEXT), p.is_redirect FROM source.pages p;
     CREATE INDEX pages_title_index ON pages(title COLLATE NOCASE);
   ''')
+  # ASCII titles already have a NOCASE index. In the UTF-8 dump, titles with
+  # more bytes than characters need the supplemental Unicode index.
+  db.execute('''INSERT INTO unicode_title_keys
+                SELECT casefold(CAST(title AS TEXT)), id FROM source.pages
+                WHERE length(title) > length(CAST(title AS TEXT));''')
   db.execute('INSERT INTO packed_dataset_info VALUES (?)', (wiki,))
   db.commit()
   result = db.execute('PRAGMA quick_check').fetchone()[0]

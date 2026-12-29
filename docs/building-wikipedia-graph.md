@@ -19,6 +19,8 @@ For a resumable build, use `--prepare-only --binary-edges` with the same input a
 
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
 
+New builds index Unicode case variants in `metadata.sqlite` for title lookup. Existing datasets remain usable with SQLite's ASCII-only case matching. Build and deploy a new dataset to enable Unicode case matching.
+
 ## Publish a dataset
 
 Publish only a fresh, closed English Wikipedia build. Keep search history, backups and credentials separate. Use one publisher at a time, a signed-in Google Cloud CLI and a billing project authorized for Requester Pays. The datasets bucket uses uniform IAM access.

@@ -200,6 +200,71 @@ class PipelineTest(unittest.TestCase):
                 database.sdow_conn.close()
                 database.searches_conn.close()
 
+    def test_unicode_titles_in_new_and_legacy_metadata(self):
+        import sqlite3
+
+        from scripts.assemble_wikipedia_graph import create_metadata
+        from sdow.database import Database
+        from sdow.pack_graph import pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            with sqlite3.connect(work / 'stage.sqlite') as stage:
+                stage.executescript('''
+                    CREATE TABLE pages (id INTEGER PRIMARY KEY, title BLOB, is_redirect INTEGER);
+                    CREATE TABLE redirects (src INTEGER PRIMARY KEY, dst INTEGER);
+                    INSERT INTO redirects VALUES (5, 1);
+                ''')
+                stage.executemany('INSERT INTO pages VALUES (?, ?, ?)', [
+                    (1, 'École'.encode(), 0),
+                    (2, 'école'.encode(), 0),
+                    (3, 'Straße'.encode(), 0),
+                    (4, b'Strasse', 0),
+                    (5, 'Établissement_scolaire'.encode(), 1),
+                    (6, 'Öffentlich'.encode(), 1),
+                    (7, 'Fußweg'.encode(), 0),
+                ])
+            (work / 'edges.tsv').write_text('1\t2\n')
+            pack(work)
+            graph = work / 'graph.bin'
+            searches = work / 'searches.sqlite'
+            searches.touch()
+            create_metadata(work, 'enwiki')
+            metadata_path = work / 'metadata.sqlite'
+            with sqlite3.connect(metadata_path) as metadata:
+                metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER, edges INTEGER)')
+                metadata.execute('INSERT INTO packed_graph_info VALUES (8, 1)')
+                plan = metadata.execute(
+                    'EXPLAIN QUERY PLAN SELECT page_id FROM unicode_title_keys WHERE title_key = ?',
+                    ('école',),
+                ).fetchall()
+                self.assertIn('SEARCH unicode_title_keys USING PRIMARY KEY', str(plan))
+
+            def open_database():
+                database = Database(str(metadata_path), str(searches), str(graph))
+                self.addCleanup(database.searches_conn.close)
+                self.addCleanup(database.sdow_conn.close)
+                self.addCleanup(database.rust_search.close)
+                return database
+
+            database = open_database()
+            self.assertEqual(database.fetch_page('école'), (2, 'école', False))
+            self.assertEqual(database.fetch_page('ÉCOLE'), (1, 'École', False))
+            self.assertEqual(database.fetch_page('STRASSE'), (4, 'Strasse', False))
+            self.assertEqual(database.fetch_page('Straße'), (3, 'Straße', False))
+            self.assertEqual(database.fetch_page('FUSSWEG'), (7, 'Fußweg', False))
+            self.assertEqual(database.fetch_page('établissement scolaire'), (1, 'École', True))
+            with self.assertRaises(ValueError):
+                database.fetch_page('öffentlich')
+
+            with sqlite3.connect(metadata_path) as metadata:
+                metadata.execute('DROP TABLE unicode_title_keys')
+            legacy_database = open_database()
+            self.assertEqual(legacy_database.fetch_page('strasse'), (4, 'Strasse', False))
+            self.assertEqual(legacy_database.fetch_page('École'), (1, 'École', False))
+            with self.assertRaises(ValueError):
+                legacy_database.fetch_page('établissement scolaire')
+
     def test_redirect_schema_requires_interwiki_field(self):
         from sdow.wikipedia_dump import rows
         with tempfile.TemporaryDirectory() as tmp:
