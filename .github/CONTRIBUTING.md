@@ -11,3 +11,7 @@ python -m unittest discover -s sdow -p 'test_*.py' -v
 python -m unittest discover -s scripts -p 'test_*.py' -v
 python -m unittest discover -s infra/gcp -p 'test_*.py' -v
 ```
+
+Backend CI and local Terraform version managers read the same pin from `.terraform-version`.
+
+Changes to `trusted-staging-preview.yml` do not take effect until the caller is repinned to a reviewed commit and the staging workload identity trust policy is updated to trust that same revision. Coordinate those changes separately.

@@ -8,6 +8,7 @@ on:
       - 'sdow/**'
       - 'scripts/**'
       - 'infra/**'
+      - '.terraform-version'
       - 'tests/**'
       - 'sql/**'
       - 'downloads/**'
@@ -72,8 +73,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
+      - name: Read Terraform version
+        id: terraform-version
+        run: |
+          version=$(cat .terraform-version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected an exact Terraform version" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: hashicorp/setup-terraform@v4
         with:
+          terraform_version: ${{ steps.terraform-version.outputs.version }}
           terraform_wrapper: false
       - name: Validate Terraform
         run: |
