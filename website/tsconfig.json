@@ -14,7 +14,13 @@
     "skipLibCheck": true,
 
     // Miscellaneous configuration.
-    "jsx": "react-jsx", // Use React JSX.
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
+    // Match the React compatibility aliases provided by @preact/preset-vite.
+    "paths": {
+      "react": ["./node_modules/preact/compat"],
+      "react-dom": ["./node_modules/preact/compat"]
+    },
     "strict": true, // Enable strict type checking.
     "noEmit": true, // Don't emit JS files - let vite create dist/.
     "resolveJsonModule": true // Allow importing JSON files.

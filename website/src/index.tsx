@@ -1,6 +1,6 @@
 import 'typeface-quicksand';
 
-import {createRoot} from 'react-dom/client';
+import {createRoot} from 'preact/compat/client';
 
 import './index.css';
 

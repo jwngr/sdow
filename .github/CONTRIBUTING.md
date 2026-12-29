@@ -1,6 +1,6 @@
 # Contributing
 
-The application has a Rust search worker, a Python Flask API, and a React/TypeScript website. To build a dataset and run the API locally, follow [the packed graph guide](../docs/building-wikipedia-graph.md). A smaller `simplewiki` dump can be selected with `--wiki simplewiki` when downloading.
+The application has a Rust search worker, a Python Flask API, and a Preact/TypeScript website. To build a dataset and run the API locally, follow [the packed graph guide](../docs/building-wikipedia-graph.md). A smaller `simplewiki` dump can be selected with `--wiki simplewiki` when downloading.
 
 To run the website, install Node.js using the version in `website/.nvmrc`, then run `npm ci` and `npm start` in `website/`. The development site runs at `http://localhost:3000`.
 

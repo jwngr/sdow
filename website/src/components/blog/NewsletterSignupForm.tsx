@@ -111,7 +111,7 @@ export const NewsletterSignupForm: React.FC = () => {
           name="EMAIL"
           placeholder="Email"
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => setEmail(e.currentTarget.value)}
         />
 
         <FormInput
@@ -119,7 +119,7 @@ export const NewsletterSignupForm: React.FC = () => {
           name="FNAME"
           placeholder="First name"
           value={firstName}
-          onChange={(e) => setFirstName(e.target.value)}
+          onChange={(e) => setFirstName(e.currentTarget.value)}
         />
 
         {/* From MailChimp: do not remove this or risk form bot signups */}

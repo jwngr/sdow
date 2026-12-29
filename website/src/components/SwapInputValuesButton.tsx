@@ -37,7 +37,7 @@ const SwapButton = styled.svg`
 
 export const SwapInputValuesButton: React.FC<{
   readonly canSwap: boolean;
-  readonly onClick: React.MouseEventHandler;
+  readonly onClick: React.MouseEventHandler<SVGSVGElement>;
 }> = ({canSwap, onClick}) => {
   if (!canSwap) {
     return <P>to</P>;
