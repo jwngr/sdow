@@ -44,6 +44,7 @@ class PipelineTest(unittest.TestCase):
             for mode in ('stream', 'fast'):
                 subprocess.run([sys.executable, '-m', 'sdow.wikipedia_dump', mode, str(source), str(root / mode)], cwd=ROOT, check=True)
                 self.assertEqual((root / mode / 'edges.tsv').read_text(), '1\t2\n1\t5\n1\t7\n2\t2\n')
+
     @classmethod
     def setUpClass(cls):
         cls.worker = search_worker()
@@ -61,19 +62,20 @@ class PipelineTest(unittest.TestCase):
             work = Path(tmp)
             executable(work)
             rng = random.Random(56)
-            keys = [(rng.randrange(16) << 32) | rng.randrange(17) for _ in range(250)]
+            keys = [(rng.randrange(16) << 32) | rng.randrange(17) for _ in range(257)]
             data = b''.join(struct.pack('<Q', k) for k in keys)
-            with mock.patch.dict(os.environ, {'SDOW_EDGE_SORT_CHUNK_KEYS':'5', 'SDOW_EDGE_SORT_FAN_IN':'3'}):
-                for direction in ('forward', 'reverse'):
-                    process = sort_process(work, direction, subprocess.PIPE, subprocess.PIPE)
-                    output, _ = process.communicate(data)
-                    self.assertEqual(process.returncode, 0)
-                    result = [x[0] for x in struct.iter_unpack('<Q', output)]
-                    expected = sorted(set(keys if direction == 'forward' else [((k & 0xffffffff) << 32) | (k >> 32) for k in keys]))
-                    self.assertEqual(result, expected)
-                process = sort_process(work, 'forward', subprocess.PIPE, subprocess.PIPE)
-                process.communicate(data + b'X')
-                self.assertNotEqual(process.returncode, 0)
+            for chunk, fan_in in (('5', '3'), ('4', '64')):
+                with mock.patch.dict(os.environ, {'SDOW_EDGE_SORT_CHUNK_KEYS': chunk, 'SDOW_EDGE_SORT_FAN_IN': fan_in}):
+                    for direction in ('forward', 'reverse'):
+                        process = sort_process(work, direction, subprocess.PIPE, subprocess.PIPE)
+                        output, _ = process.communicate(data)
+                        self.assertEqual(process.returncode, 0)
+                        result = [x[0] for x in struct.iter_unpack('<Q', output)]
+                        expected = sorted(set(keys if direction == 'forward' else [((k & 0xffffffff) << 32) | (k >> 32) for k in keys]))
+                        self.assertEqual(result, expected)
+                    process = sort_process(work, 'forward', subprocess.PIPE, subprocess.PIPE)
+                    process.communicate(data + b'X')
+                    self.assertNotEqual(process.returncode, 0)
 
     def test_binary_packer_matches_text_on_larger_graph(self):
         import random, sqlite3
