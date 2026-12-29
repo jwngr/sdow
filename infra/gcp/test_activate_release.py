@@ -14,9 +14,7 @@ A, B = 'a' * 64, 'b' * 64
 class VerificationTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.server = self.root / 'sdow/server.py'
-        self.server.parent.mkdir()
-        self.server.write_text(f'HISTORY_PROBE_HEADER = {api.HISTORY_PROBE_HEADER!r}')
+        self.supported = True
         self.probe = dict(source='A', target='B', path=[1, 2])
         self.enterContext(mock.patch.object(api, 'directory', return_value=self.root))
         self.enterContext(mock.patch.object(api, 'Path'))
@@ -31,6 +29,7 @@ class VerificationTest(unittest.TestCase):
     def responses(self, history):
         ready = io.BytesIO()
         ready.status = 200
+        ready.headers = {api.HISTORY_PROBE_HEADER: 'supported'} if self.supported else {}
         search = io.BytesIO(b'{"paths": [[1,2]]}')
         search.headers = {} if history is None else {api.HISTORY_PROBE_HEADER: history}
         self.urlopen.side_effect = [ready, search]
@@ -62,7 +61,7 @@ class VerificationTest(unittest.TestCase):
                     api.verify(A, self.probe)
 
     def test_legacy_bundle_requires_a_new_same_pair_row_without_response_header(self):
-        self.server.write_text('')
+        self.supported = False
         self.insert_row_during_probe(None)
         api.verify(api.BOOTSTRAP, self.probe)
         self.responses(None)

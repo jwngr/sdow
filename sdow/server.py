@@ -112,12 +112,19 @@ def invalid_request_handler(error):
   return response
 
 
+def _direct_loopback():
+  return request.remote_addr == '127.0.0.1' and 'X-Forwarded-For' not in request.headers
+
+
 @app.route('/ok', methods=['GET'])
 def ok_endpoint():
   '''Health check endpoint.'''
-  return jsonify({
+  reply = jsonify({
       'timestamp': int(round(time.time() * 1000))
   })
+  if _direct_loopback():
+    reply.headers[HISTORY_PROBE_HEADER] = 'supported'
+  return reply
 
 
 @app.before_request
@@ -263,8 +270,7 @@ def shortest_paths_route():
     logging.error({'event': 'history_write_failed', **safe_error(e)})
 
   reply = jsonify(response)
-  if (request.headers.get(HISTORY_PROBE_HEADER) == '1'
-      and request.remote_addr == '127.0.0.1' and 'X-Forwarded-For' not in request.headers):
+  if request.headers.get(HISTORY_PROBE_HEADER) == '1' and _direct_loopback():
     reply.headers[HISTORY_PROBE_HEADER] = 'written' if history_written else 'failed'
   return reply
 

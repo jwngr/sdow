@@ -89,6 +89,7 @@ def verify(release, probe):
         try:
             with urllib.request.urlopen('http://127.0.0.1:8000/ok', timeout=2) as response:
                 if response.status == 200:
+                    supports_history_probe = response.headers.get(HISTORY_PROBE_HEADER) == 'supported'
                     break
         except OSError:
             pass
@@ -104,7 +105,6 @@ def verify(release, probe):
     headers = {'Content-Type': 'application/json'}
     # Already-retained bundles have no history acknowledgement. Preserve
     # their row-based check so bootstrap and emergency rollback still work.
-    supports_history_probe = HISTORY_PROBE_HEADER in (root / 'sdow/server.py').read_text()
     db_context = nullcontext() if supports_history_probe else closing(
         sqlite3.connect(HISTORY.as_uri() + '?mode=ro', uri=True))
     with db_context as db:

@@ -86,6 +86,14 @@ class SearchLimitsTest(unittest.TestCase):
         self.database.insert_result.assert_called_once()
         get.assert_not_called()
 
+    def test_only_direct_loopback_readiness_advertises_history_probe(self):
+        header = 'X-Sdow-History-Probe'
+        self.assertEqual(self.client.get('/ok').headers[header], 'supported')
+        proxied = self.client.get('/ok', headers={'X-Forwarded-For': '192.0.2.10'})
+        self.assertNotIn(header, proxied.headers)
+        remote = self.client.get('/ok', environ_overrides={'REMOTE_ADDR': '192.0.2.10'})
+        self.assertNotIn(header, remote.headers)
+
     def test_direct_loopback_probe_reports_its_own_history_commit(self):
         header = 'X-Sdow-History-Probe'
 
