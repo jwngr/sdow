@@ -1,5 +1,6 @@
 import json
 import logging
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,10 +10,27 @@ from flask import Flask
 from google.cloud.logging_v2.handlers.handlers import CloudLoggingFilter, CloudLoggingHandler
 from google.cloud.logging_v2.resource import Resource
 
-from sdow.logging_utils import RemoveRequestMetadata, deployment_versions, safe_error
+from sdow.logging_utils import RemoveRequestMetadata, dataset_date, deployment_versions, safe_error
 
 
 class LoggingPrivacyTest(unittest.TestCase):
+    def test_dataset_date_requires_matching_graph_and_valid_date(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            versions = {'graph_sha256': 'b' * 64}
+            self.assertIsNone(dataset_date(data, versions))
+            with sqlite3.connect(':memory:') as metadata:
+                metadata.execute('CREATE TABLE packed_source_info (dump_date TEXT)')
+                metadata.execute("INSERT INTO packed_source_info VALUES ('20250101')")
+                self.assertEqual(dataset_date(data, {}, metadata), '2025-01-01')
+            manifest = data / 'manifest.json'
+            manifest.write_text(json.dumps({'graph_sha256': 'b' * 64, 'source': {'date': '20261201'}}))
+            self.assertEqual(dataset_date(data, versions), '2026-12-01')
+            self.assertIsNone(dataset_date(data, {'graph_sha256': 'c' * 64}))
+            self.assertIsNone(dataset_date(data, {}))
+            manifest.write_text(json.dumps({'graph_sha256': 'b' * 64, 'source': {'date': '20261301'}}))
+            self.assertIsNone(dataset_date(data, versions))
+
     def test_google_filter_cannot_infer_http_or_trace_metadata(self):
         app = Flask(__name__)
         with app.test_request_context('/private-path?search=private-query', headers={

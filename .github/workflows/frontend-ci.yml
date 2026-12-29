@@ -58,6 +58,10 @@ jobs:
         continue-on-error: true
         working-directory: website
         run: npx playwright install --with-deps --only-shell chromium
+      - name: Test search analytics
+        if: steps.browser.outcome == 'success'
+        working-directory: website
+        run: node tests/search-analytics.mjs
       - name: Measure page transfer
         id: transfer
         if: steps.browser.outcome == 'success'

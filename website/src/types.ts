@@ -11,6 +11,7 @@ export interface WikipediaPageDetails {
 }
 
 export interface ShortestPathsApiResponse {
+  readonly datasetDate?: string | null;
   readonly paths: readonly number[][];
   readonly pages: Record<string, WikipediaPage>;
   readonly sourcePageTitle: string;

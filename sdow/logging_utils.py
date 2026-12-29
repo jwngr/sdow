@@ -3,6 +3,8 @@ import json
 import logging
 import os
 import re
+import sqlite3
+from datetime import datetime
 from pathlib import Path
 
 
@@ -27,6 +29,28 @@ def deployment_versions(data_dir):
             if isinstance(value := digests.get(name), str) and re.fullmatch(r'[0-9a-f]{64}', value)}
   except (OSError, ValueError, TypeError, KeyError, AttributeError):
     return {}
+
+
+def dataset_date(data_dir, versions, metadata=None):
+  """Return the date in deployed metadata or a graph-matched manifest."""
+  try:
+    if metadata is not None:
+      rows = metadata.execute('SELECT dump_date FROM packed_source_info').fetchall()
+      if len(rows) == 1 and isinstance(rows[0][0], str) and re.fullmatch(r'\d{8}', rows[0][0]):
+        return datetime.strptime(rows[0][0], '%Y%m%d').date().isoformat()
+  except (sqlite3.Error, ValueError):
+    pass
+  try:
+    manifest = json.loads((Path(data_dir) / 'manifest.json').read_text())
+    digest = versions.get('graph_sha256')
+    if not digest or manifest['graph_sha256'] != digest:
+      return None
+    value = manifest['source']['date']
+    if not isinstance(value, str) or not re.fullmatch(r'\d{8}', value):
+      return None
+    return datetime.strptime(value, '%Y%m%d').date().isoformat()
+  except (OSError, ValueError, TypeError, KeyError):
+    return None
 
 
 def safe_error(error):

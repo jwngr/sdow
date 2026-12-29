@@ -15,6 +15,7 @@ A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. Check the m
 - `unicode_title_keys` indexes non-ASCII titles for Unicode case folding.
 - `packed_dataset_info`: the Wikimedia wiki identifier.
 - `packed_graph_info`: the graph's ID range (`nodes`), edge count (`edges`), and SHA-256 (`sha256`).
+- `packed_source_info`: the dump date, when known. Older datasets do not contain this table.
 
 Deploy the updated backend before switching datasets. It registers the deterministic SQLite function `title_hash` and can still read older metadata with `is_redirect`, a separate `redirects` table and a `NOCASE` index. Keep the original metadata with its graph for rollback. Register `title_hash` before rebuilding the index or running an integrity check manually.
 
