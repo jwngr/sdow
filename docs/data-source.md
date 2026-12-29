@@ -6,6 +6,8 @@ The graph is built from Wikimedia SQL dumps: [`page`](https://www.mediawiki.org/
 
 ## Current dataset schema
 
+The schema below describes new builds. The [published December 1 dataset](#latest) still uses the v1 graph and a separate redirects table. Updating the application alone does not shrink installed files.
+
 A build creates `graph.bin`, `metadata.sqlite`, and `manifest.json`. Check the manifest’s `format` field for the graph version. New v3 builds index forward and reverse links by consecutive internal IDs and store a sorted mapping back to Wikipedia page IDs. Older versions use Wikipedia IDs directly. The metadata database contains:
 
 - `pages` stores the page ID, sanitized title, `is_redirect` flag and nullable `target_id`. The flag and resolved mapping are independent because Wikimedia dumps can disagree. Unresolved redirects have a null target.

@@ -33,7 +33,9 @@ For a resumable build, use `--prepare-only --binary-edges` with the same input a
 
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
 
-New builds index Unicode case variants in `metadata.sqlite` for title lookup. Existing datasets remain usable with SQLite's ASCII-only case matching. Build and deploy a new dataset to enable Unicode case matching.
+New builds use the [compact title index and inline redirect targets](data-source.md#current-dataset-schema). The backend also accepts older metadata with a separate redirects table. Datasets without the supplemental Unicode index retain SQLite's ASCII-only case matching.
+
+For a private rehearsal, stop before publication. Check the manifest date, source checksums, graph format and counts. Start the API below with a disposable history database and `SDOW_VERIFY_GRAPH=1`. Test article, redirect and Unicode lookups and compare known paths with a build from the same dump. Record the actual file sizes and free space before planning a cutover.
 
 ## Publish a dataset
 
