@@ -59,7 +59,9 @@ gcloud storage cp --if-generation-match=0 /path/to/new/app.tar.gz /path/to/new/g
 
 Configure the candidate's `artifact_bucket`, `artifact_prefix`, and three digests. The downloader checks the bundle and the uncompressed data against those digests before installing them.
 
-Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The current decompressed graph and metadata occupy about 7.93 GiB.
+Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The December 1, 2026 v1 graph and metadata occupy about 7.93 GiB. Local benchmarks on the same data put v3 with compact metadata at about 3.81 GiB (2.85 GiB graph and 0.95 GiB metadata, rounded). Measure the actual uncompressed files before provisioning. Rebuilding is required to realize the savings.
+
+The startup script pins the artifact prefix and both data checksums. Changing them triggers VM replacement. Use the [candidate procedure](../../docs/deploying-a-new-server.md) for dataset changes. The [application deployer](../../docs/deploying-backend-code.md) leaves these files in place.
 
 ## Backups and health
 
