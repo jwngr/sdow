@@ -81,6 +81,9 @@ class Database(object):
         if len(datasets) != 1 or not isinstance(datasets[0][0], str) or not re.fullmatch(r'[a-z0-9_]+wiki', datasets[0][0]):
           raise ValueError('Packed dataset has an invalid wiki identifier')
         self.wikipedia_base = 'https://' + datasets[0][0][:-4].replace('_', '-') + '.wikipedia.org'
+      self._has_unicode_title_keys = self.sdow_conn.execute(
+          "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'unicode_title_keys'"
+      ).fetchone() is not None
       if os.environ.get('SDOW_VERIFY_GRAPH') == '1':
         if not info[0][2]:
           raise ValueError('Packed graph metadata has no checksum; rebuild the artifact to verify it')
@@ -134,13 +137,21 @@ class Database(object):
     def readable(title):
       return title.strip().replace('_', ' ')
 
-    # Unresolved redirects are not valid title lookups.
-    query = '''SELECT * FROM pages WHERE title = ? COLLATE NOCASE AND
-               (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id));'''
-    query_bindings = (sanitized_page_title,)
-    self.sdow_cursor.execute(query, query_bindings)
-
-    results = self.sdow_cursor.fetchall()
+    # Exclude unresolved redirects and preserve matches from the original
+    # index before looking for additional Unicode case variants.
+    query = '''SELECT * FROM pages WHERE {} AND
+               (is_redirect = 0 OR EXISTS (SELECT 1 FROM redirects WHERE source_id = pages.id))
+               ORDER BY id;'''
+    results = self.sdow_cursor.execute(
+        query.format('title = ? COLLATE NOCASE'), (sanitized_page_title,)
+    ).fetchall()
+    if not results and self._has_unicode_title_keys:
+      folded_title = sanitized_page_title.casefold()
+      results = self.sdow_cursor.execute(query.format('''id IN (
+          SELECT id FROM pages WHERE title = ? COLLATE NOCASE
+          UNION ALL
+          SELECT page_id FROM unicode_title_keys WHERE title_key = ?
+      )'''), (folded_title, folded_title)).fetchall()
 
     if not results:
       raise ValueError(

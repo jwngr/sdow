@@ -61,9 +61,13 @@ def run(out, directory, executables):
             p.stdin.close(); p.wait(timeout=10); p.stdout.close()
         assert p.returncode == 0
 
+executables = sys.argv[1:]
+if not executables:
+    sys.exit(f'Usage: {Path(sys.argv[0]).name} WORKER [WORKER ...]')
+
 rng = random.Random(19673)
 cases = [[[1,2],[3],[3],[]],[[],[],[]],[[0,1],[2],[1,3],[]]]
 cases += [[sorted(j for j in range(9) if rng.random()<p) for _ in range(9)] for p in (.06,.12,.23,.38) for _ in range(15)]
 with tempfile.TemporaryDirectory(prefix='sdow-worker-test-') as tmp:
-    for out in cases: run(out,Path(tmp),sys.argv[1:])
-print(f'Passed {len(cases)} graphs, all pairs, persistent workers: {sys.argv[1:]}')
+    for out in cases: run(out,Path(tmp),executables)
+print(f'Passed {len(cases)} graphs, all pairs, persistent workers: {executables}')
