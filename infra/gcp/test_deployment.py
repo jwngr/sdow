@@ -145,12 +145,11 @@ class DeploymentTest(unittest.TestCase):
             thread.start()
             self.addCleanup(backend.server_close)
             self.addCleanup(backend.shutdown)
-            with socket.socket() as sock:
+            with socket.socket() as sock, socket.socket() as timeout_sock:
                 sock.bind(('127.0.0.1', 0))
                 port = sock.getsockname()[1]
-            with socket.socket() as sock:
-                sock.bind(('127.0.0.1', 0))
-                timeout_port = sock.getsockname()[1]
+                timeout_sock.bind(('127.0.0.1', 0))
+                timeout_port = timeout_sock.getsockname()[1]
             conf = (GCP / 'nginx-https.conf').read_text()
             # Expose the rate decision only in the fixture so the test needs no timing threshold.
             conf = conf.replace('listen 443 ssl;', f'listen 127.0.0.1:{port} ssl;\n'
