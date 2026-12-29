@@ -107,7 +107,7 @@ jobs:
             env.MEASUREMENTS | fromjson |
             select(type == "array" and length == 5 and
               all(.[]; type == "number" and . >= 0 and . <= 9007199254740991 and . == floor)) |
-            {
+            {runs: [{
               branch: env.GITHUB_REF_NAME,
               commit: env.GITHUB_SHA,
               runId: env.GITHUB_RUN_ID,
@@ -118,22 +118,27 @@ jobs:
                 "code.typescript_lines": .[3],
                 "code.typescript_files": .[4]
               }
-            } |
+            }]} |
             if env.TRANSFER == "" then . else
               (env.TRANSFER | fromjson | select(type == "array" and length == 3 and
                 all(.[]; type == "number" and . >= 0 and . <= 9007199254740991 and . == floor))) as $transfer |
-              .metrics += {
+              .runs[0].metrics += {
                 "pwa.initial_js_transfer_bytes": $transfer[0],
                 "pwa.first_search_js_transfer_bytes": $transfer[1],
                 "pwa.initial_page_transfer_bytes": $transfer[2]
               } |
-              .units = {
+              .runs[0].units = {
                 "pwa.initial_js_transfer_bytes": "bytes",
                 "pwa.first_search_js_transfer_bytes": "bytes",
                 "pwa.initial_page_transfer_bytes": "bytes"
               }
             end')
-          printf 'Authorization: Bearer %s\n' "$RUN_BEACON_TOKEN" | \
+          response=$(printf 'Authorization: Bearer %s\\n' "$RUN_BEACON_TOKEN" | \
+
             curl --disable --proto '=https' --fail --silent --show-error --max-time 15 --retry 2 \
-              --header @- --output /dev/null --json "$payload" \
-              https://runbeacon-production.up.railway.app/api/v1/runs
+              --header @- --json "$payload" \
+              https://runbeacon-production.up.railway.app/api/v1/runs)
+          echo "$response" | jq -e '
+            .results | type == "array" and length == 1 and
+            (.[0].status == "accepted" or .[0].status == "duplicate")
+          ' > /dev/null || { echo "::warning::Runbeacon rejected the run or returned an invalid response"; exit 1; }
