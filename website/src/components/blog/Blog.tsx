@@ -1,6 +1,5 @@
 import React from 'react';
 
-import {Logo} from '../common/Logo';
 import {StyledTextLink} from '../common/StyledTextLink';
 import styles from './Blog.module.css';
 import layout from './BlogLayout.module.css';
@@ -24,8 +23,6 @@ const BlogPostCard: React.FC<{
 export const Blog: React.FC = () => (
   <>
     <BlogTitle />
-
-    <Logo />
 
     <div className={layout.blogWrapper}>
       <h1 className={styles.title}>

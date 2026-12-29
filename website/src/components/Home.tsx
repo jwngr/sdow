@@ -1,7 +1,7 @@
-import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate} from 'react-router-dom';
+import React, {FormEvent, useLayoutEffect, useRef, useState} from 'react';
 
 import {fetchShortestPaths} from '../api';
+import {submitSearch, type AppLocation} from '../navigation';
 import {getRandomPageTitle} from '../utils';
 import {Button} from './common/Button';
 import {Logo} from './common/Logo';
@@ -11,17 +11,26 @@ import {NavLinks} from './NavLinks';
 import {PageInput} from './PageInput';
 import {SwapInputValuesButton} from './SwapInputValuesButton';
 
-interface ShortestPathsState {
-  readonly Results: typeof import('./Results').Results;
-  readonly response: Awaited<ReturnType<typeof fetchShortestPaths>>;
-  readonly durationInSeconds: string;
+async function loadSearch({source, target}: AppLocation, signal: AbortSignal) {
+  const start = Date.now();
+  const [{response, durationInSeconds}, {Results}] = await Promise.all([
+    fetchShortestPaths({sourcePageTitle: source, targetPageTitle: target, signal}).then(
+      (response) => ({response, durationInSeconds: ((Date.now() - start) / 1000).toFixed(2)})
+    ),
+    import('./Results').catch(() => {
+      throw new Error('Could not load the results. Please reload the page and try again.');
+    }),
+  ]);
+  return {Results, response, durationInSeconds};
 }
 
-// Share the module request across searches without loading it before the first search.
-let resultsModule: Promise<typeof import('./Results')> | undefined;
-const loadResults = () => (resultsModule ??= import('./Results'));
-
-class ResultsLoadError extends Error {}
+function searchError(error: unknown) {
+  if (error instanceof TypeError) {
+    return 'Whoops... Six Degrees of Wikipedia is temporarily unavailable. Please try again in a few seconds.';
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return 'Whoops... something is broken and has been reported. In the mean time, please try a different search.';
+}
 
 const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
   const tokens = text.split('"');
@@ -36,140 +45,44 @@ const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
   );
 };
 
-export const Home: React.FC = () => {
-  const navigate = useNavigate();
-  const location = useLocation();
-
+export const Home: React.FC<{location: AppLocation}> = ({location}) => {
   const aboutDialog = useRef<HTMLDialogElement>(null);
 
-  const searchParamsFromUrl = new URLSearchParams(location.search);
-  const [sourcePageTitle, setSourcePageTitle] = useState(searchParamsFromUrl.get('source') || '');
-  const [targetPageTitle, setTargetPageTitle] = useState(searchParamsFromUrl.get('target') || '');
+  const [sourcePageTitle, setSourcePageTitle] = useState(location.source);
+  const [targetPageTitle, setTargetPageTitle] = useState(location.target);
 
-  const [sourcePagePlaceholderText, setSourcePagePlaceholderText] = useState(getRandomPageTitle());
-  const [targetPagePlaceholderText, setTargetPagePlaceholderText] = useState(getRandomPageTitle());
+  const [sourcePagePlaceholderText, setSourcePagePlaceholderText] = useState(getRandomPageTitle);
+  const [targetPagePlaceholderText, setTargetPagePlaceholderText] = useState(getRandomPageTitle);
 
-  const [shortestPathsState, setShortestPathsState] = useState<ShortestPathsState | null>(null);
-  const [isFetchingResults, setIsFetchingResults] = useState(false);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof loadSearch>> | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const requestIdRef = useRef(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const isFetchingResults = location.submitted && !result && !errorMessage;
 
-  const runSearch = useCallback(async (source: string, target: string, requestId: number) => {
-    abortControllerRef.current?.abort();
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    const startTimeInMilliseconds = Date.now();
-
-    setShortestPathsState(null);
-    setIsFetchingResults(true);
-    setErrorMessage(null);
-
-    try {
-      const [{response, durationInSeconds}, {Results}] = await Promise.all([
-        fetchShortestPaths({
-          sourcePageTitle: source,
-          targetPageTitle: target,
-          signal: controller.signal,
-        }).then((response) => ({
-          response,
-          durationInSeconds: ((Date.now() - startTimeInMilliseconds) / 1000).toFixed(2),
-        })),
-        loadResults().catch(() => {
-          throw new ResultsLoadError();
-        }),
-      ]);
-
-      if (requestId !== requestIdRef.current || controller.signal.aborted) return;
-      setShortestPathsState({Results, response, durationInSeconds});
-    } catch (error: unknown) {
-      if (requestId !== requestIdRef.current || controller.signal.aborted) return;
-      const errorText = error instanceof Error ? error.message : '';
-      if (error instanceof ResultsLoadError) {
-        setErrorMessage('Could not load the results. Please reload the page and try again.');
-      } else if (error instanceof TypeError) {
-        setErrorMessage(
-          'Whoops... Six Degrees of Wikipedia is temporarily unavailable. Please try again in a few seconds.'
-        );
-      } else {
-        const defaultErrorMessage =
-          'Whoops... something is broken and has been reported. In the mean time, please try a different search.';
-
-        setErrorMessage(errorText || defaultErrorMessage);
-      }
-    } finally {
-      if (requestId === requestIdRef.current) setIsFetchingResults(false);
-    }
-  }, []);
-
-  const submitSearch = useCallback(
-    (sourceValue: string, targetValue: string) => {
-      const source = sourceValue.trim() || sourcePagePlaceholderText;
-      const target = targetValue.trim() || targetPagePlaceholderText;
-      requestIdRef.current += 1;
-      abortControllerRef.current?.abort();
-      const searchParams = new URLSearchParams({source, target});
-      navigate({search: searchParams.toString()}, {state: {sdowSearch: true}});
-    },
-    [navigate, sourcePagePlaceholderText, targetPagePlaceholderText]
-  );
-
-  useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const source = params.get('source') ?? '';
-    const target = params.get('target') ?? '';
-    // URL history navigation is the external event that restores these controlled input values.
+  useLayoutEffect(() => {
+    // Restore the form when the browser moves to a different history entry.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSourcePageTitle(source);
-    setTargetPageTitle(target);
-    if ((location.state as {sdowSearch?: unknown} | null)?.sdowSearch === true) {
-      const requestId = ++requestIdRef.current;
-      void runSearch(source, target, requestId);
-      return;
-    }
-
-    requestIdRef.current += 1;
-    abortControllerRef.current?.abort();
-    abortControllerRef.current = null;
-    setShortestPathsState(null);
-    setIsFetchingResults(false);
+    setSourcePageTitle(location.source);
+    setTargetPageTitle(location.target);
+    setResult(null);
     setErrorMessage(null);
-  }, [location.key, location.search, location.state, runSearch]);
+    if (!location.submitted) return;
 
-  useEffect(
-    () => () => {
-      requestIdRef.current += 1;
-      abortControllerRef.current?.abort();
-    },
-    []
-  );
+    const controller = new AbortController();
+    const {signal} = controller;
+    void loadSearch(location, signal).then(
+      (result) => {
+        if (!signal.aborted) setResult(result);
+      },
+      (error: unknown) => {
+        if (!signal.aborted) setErrorMessage(searchError(error));
+      }
+    );
+    return () => controller.abort();
+  }, [location]);
 
   return (
     <div>
-      <Logo
-        onClick={(event) => {
-          if (
-            event.button !== 0 ||
-            event.metaKey ||
-            event.ctrlKey ||
-            event.altKey ||
-            event.shiftKey
-          ) {
-            return;
-          }
-          event.preventDefault();
-          requestIdRef.current += 1;
-          abortControllerRef.current?.abort();
-          abortControllerRef.current = null;
-          setSourcePageTitle('');
-          setTargetPageTitle('');
-
-          setShortestPathsState(null);
-          setIsFetchingResults(false);
-          setErrorMessage(null);
-          navigate({search: ''}, {replace: true, state: null});
-        }}
-      />
+      <Logo replace />
 
       <NavLinks handleOpenModal={() => aboutDialog.current?.showModal()} />
 
@@ -210,7 +123,10 @@ export const Home: React.FC = () => {
       <form
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
-          submitSearch(sourcePageTitle, targetPageTitle);
+          submitSearch(
+            sourcePageTitle.trim() || sourcePagePlaceholderText,
+            targetPageTitle.trim() || targetPagePlaceholderText
+          );
         }}
       >
         <div className={styles.inputFlexContainer}>
@@ -246,11 +162,8 @@ export const Home: React.FC = () => {
         <ErrorMessage text={errorMessage} />
       ) : isFetchingResults ? (
         <Loading />
-      ) : shortestPathsState ? (
-        <shortestPathsState.Results
-          {...shortestPathsState.response}
-          durationInSeconds={shortestPathsState.durationInSeconds}
-        />
+      ) : result ? (
+        <result.Results {...result.response} durationInSeconds={result.durationInSeconds} />
       ) : null}
     </div>
   );

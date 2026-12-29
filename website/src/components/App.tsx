@@ -1,12 +1,16 @@
 import React, {lazy, Suspense, useEffect, useRef} from 'react';
-import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom';
 
 import {GOOGLE_ANALYTICS_MEASUREMENT_ID} from '../analytics';
+import {Redirect, useLocation} from '../navigation';
+import {SEARCH_RESULTS_ANALYSIS_POST_ID} from '../resources/constants';
+import {Logo} from './common/Logo';
 import {Home} from './Home';
 
 const AsyncBlog = lazy(() => import('./blog/Blog').then((module) => ({default: module.Blog})));
 const AsyncBlogPost = lazy(() =>
-  import('./blog/BlogPost').then((module) => ({default: module.BlogPost}))
+  import('./blog/posts/searchResultsAnalysis/SearchResultsAnalysisPost').then((module) => ({
+    default: module.SearchResultsAnalysisPost,
+  }))
 );
 
 declare global {
@@ -15,8 +19,7 @@ declare global {
   }
 }
 
-const AnalyticsPageViews: React.FC = () => {
-  const {pathname} = useLocation();
+function usePageViews(pathname: string) {
   const previousPathname = useRef(pathname);
 
   useEffect(() => {
@@ -34,34 +37,29 @@ const AnalyticsPageViews: React.FC = () => {
     });
     window.gtag?.('event', 'page_view', {page_location: pageLocation, page_referrer: pageReferrer});
   }, [pathname]);
-
-  return null;
-};
+}
 
 export const App: React.FC = () => {
+  const location = useLocation();
+  usePageViews(location.pathname);
+
+  let path = location.pathname.replace(/\/+$/, '') || '/';
+  try {
+    path = decodeURI(path);
+  } catch {
+    // Match malformed URLs literally so they still take the normal fallback.
+  }
+  if (path === '/') return <Home location={location} />;
+
+  const blog = /^\/blog(?:\/([^/]+))?$/i.exec(path);
+  if (!blog) return <Redirect to="/" />;
+
+  const postId = blog[1];
+  if (postId && postId !== SEARCH_RESULTS_ANALYSIS_POST_ID) return <Redirect to="/blog" />;
   return (
-    <BrowserRouter>
-      <AnalyticsPageViews />
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route
-          path="/blog"
-          element={
-            <Suspense fallback={null}>
-              <AsyncBlog />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/blog/:postId"
-          element={
-            <Suspense fallback={null}>
-              <AsyncBlogPost />
-            </Suspense>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
+    <>
+      <Logo />
+      <Suspense fallback={null}>{postId ? <AsyncBlogPost /> : <AsyncBlog />}</Suspense>
+    </>
   );
 };
