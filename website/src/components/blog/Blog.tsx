@@ -1,7 +1,8 @@
+import {Link} from '@tanstack/react-router';
 import React from 'react';
 
 import {Logo} from '../common/Logo';
-import {StyledTextLink} from '../common/StyledTextLink';
+import linkStyles from '../common/StyledTextLink.module.css';
 import styles from './Blog.module.css';
 import layout from './BlogLayout.module.css';
 import {BlogTitle} from './BlogTitle';
@@ -15,7 +16,9 @@ const BlogPostCard: React.FC<{
   readonly description: string;
 }> = ({id, date, title, description}) => (
   <div className={styles.blogPostCardWrapper}>
-    <StyledTextLink text={title} href={`/blog/${id}`} />
+    <Link className={linkStyles.link} to="/blog/$postId" params={{postId: id}}>
+      {title}
+    </Link>
     <p className={styles.blogPostDate}>{date}</p>
     <p className={styles.blogPostDescription}>{description}</p>
   </div>

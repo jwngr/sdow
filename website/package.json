@@ -7,10 +7,10 @@
     "node": "26.15.1"
   },
   "dependencies": {
+    "@tanstack/react-router": "1.172.1",
     "d3": "7.9.2",
     "preact": "11.3.0",
     "react-autosuggest": "10.1.0",
-    "react-router-dom": "7.18.8",
     "typeface-quicksand": "1.1.13"
   },
   "devDependencies": {

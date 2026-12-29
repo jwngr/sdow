@@ -1,13 +1,18 @@
-import React, {lazy, Suspense, useEffect, useRef} from 'react';
-import {BrowserRouter, Navigate, Route, Routes, useLocation} from 'react-router-dom';
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  lazyRouteComponent,
+  Navigate,
+  Outlet,
+  RouterProvider,
+  stringifySearchWith,
+  useLocation,
+} from '@tanstack/react-router';
+import {useEffect, useRef} from 'react';
 
 import {GOOGLE_ANALYTICS_MEASUREMENT_ID} from '../analytics';
 import {Home} from './Home';
-
-const AsyncBlog = lazy(() => import('./blog/Blog').then((module) => ({default: module.Blog})));
-const AsyncBlogPost = lazy(() =>
-  import('./blog/BlogPost').then((module) => ({default: module.BlogPost}))
-);
 
 declare global {
   interface Window {
@@ -15,8 +20,8 @@ declare global {
   }
 }
 
-const AnalyticsPageViews: React.FC = () => {
-  const {pathname} = useLocation();
+function Root() {
+  const pathname = useLocation({select: (location) => location.pathname});
   const previousPathname = useRef(pathname);
 
   useEffect(() => {
@@ -35,33 +40,51 @@ const AnalyticsPageViews: React.FC = () => {
     window.gtag?.('event', 'page_view', {page_location: pageLocation, page_referrer: pageReferrer});
   }, [pathname]);
 
-  return null;
-};
+  return <Outlet />;
+}
 
-export const App: React.FC = () => {
-  return (
-    <BrowserRouter>
-      <AnalyticsPageViews />
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route
-          path="/blog"
-          element={
-            <Suspense fallback={null}>
-              <AsyncBlog />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/blog/:postId"
-          element={
-            <Suspense fallback={null}>
-              <AsyncBlogPost />
-            </Suspense>
-          }
-        />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
-  );
-};
+const rootRoute = createRootRoute({
+  component: Root,
+  notFoundComponent: () => <Navigate to="/" replace />,
+});
+
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  component: Home,
+  validateSearch: (search: Record<string, unknown>): {source?: string; target?: string} => ({
+    source: typeof search.source === 'string' ? search.source : undefined,
+    target: typeof search.target === 'string' ? search.target : undefined,
+  }),
+});
+
+const blogRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/blog',
+  component: lazyRouteComponent(() => import('./blog/Blog'), 'Blog'),
+});
+
+const postRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/blog/$postId',
+  component: lazyRouteComponent(() => import('./blog/BlogPost'), 'BlogPost'),
+});
+
+const router = createRouter({
+  routeTree: rootRoute.addChildren([homeRoute, blogRoute, postRoute]),
+  // Wikipedia titles such as 1984 and true are plain strings, even in shared URLs.
+  parseSearch: (query) => Object.fromEntries(new URLSearchParams(query)),
+  stringifySearch: stringifySearchWith(String),
+});
+
+declare module '@tanstack/react-router' {
+  interface Register {
+    router: typeof router;
+  }
+
+  interface HistoryState {
+    sdowSearch?: number;
+  }
+}
+
+export const App = () => <RouterProvider router={router} />;

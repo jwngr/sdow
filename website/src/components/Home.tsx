@@ -1,5 +1,5 @@
+import {useLocation, useNavigate} from '@tanstack/react-router';
 import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate} from 'react-router-dom';
 
 import {fetchShortestPaths} from '../api';
 import {getRandomPageTitle} from '../utils';
@@ -38,13 +38,15 @@ const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
 
 export const Home: React.FC = () => {
   const navigate = useNavigate();
-  const location = useLocation();
+  // Read titles and submission ID together so a navigation never runs the previous search.
+  const {search, state} = useLocation();
+  const {source = '', target = ''} = search;
+  const searchId = state.sdowSearch;
 
   const aboutDialog = useRef<HTMLDialogElement>(null);
 
-  const searchParamsFromUrl = new URLSearchParams(location.search);
-  const [sourcePageTitle, setSourcePageTitle] = useState(searchParamsFromUrl.get('source') || '');
-  const [targetPageTitle, setTargetPageTitle] = useState(searchParamsFromUrl.get('target') || '');
+  const [sourcePageTitle, setSourcePageTitle] = useState(source);
+  const [targetPageTitle, setTargetPageTitle] = useState(target);
 
   const [sourcePagePlaceholderText, setSourcePagePlaceholderText] = useState(getRandomPageTitle());
   const [targetPagePlaceholderText, setTargetPagePlaceholderText] = useState(getRandomPageTitle());
@@ -108,21 +110,22 @@ export const Home: React.FC = () => {
       const target = targetValue.trim() || targetPagePlaceholderText;
       requestIdRef.current += 1;
       abortControllerRef.current?.abort();
-      const searchParams = new URLSearchParams({source, target});
-      navigate({search: searchParams.toString()}, {state: {sdowSearch: true}});
+      // Shared URLs only prefill the form. Distinguish repeated submissions of the same URL.
+      void navigate({
+        to: '/',
+        search: {source, target},
+        state: (previous) => ({sdowSearch: (previous.sdowSearch ?? 0) + 1}),
+      });
     },
     [navigate, sourcePagePlaceholderText, targetPagePlaceholderText]
   );
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
-    const source = params.get('source') ?? '';
-    const target = params.get('target') ?? '';
     // URL history navigation is the external event that restores these controlled input values.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setSourcePageTitle(source);
     setTargetPageTitle(target);
-    if ((location.state as {sdowSearch?: unknown} | null)?.sdowSearch === true) {
+    if (searchId !== undefined) {
       const requestId = ++requestIdRef.current;
       void runSearch(source, target, requestId);
       return;
@@ -134,7 +137,7 @@ export const Home: React.FC = () => {
     setShortestPathsState(null);
     setIsFetchingResults(false);
     setErrorMessage(null);
-  }, [location.key, location.search, location.state, runSearch]);
+  }, [source, target, searchId, runSearch]);
 
   useEffect(
     () => () => {
@@ -167,7 +170,7 @@ export const Home: React.FC = () => {
           setShortestPathsState(null);
           setIsFetchingResults(false);
           setErrorMessage(null);
-          navigate({search: ''}, {replace: true, state: null});
+          void navigate({to: '/', replace: true});
         }}
       />
 

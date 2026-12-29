@@ -13,7 +13,7 @@
     // Miscellaneous configuration.
     "jsx": "react-jsx",
     "jsxImportSource": "preact",
-    // React Router and react-autosuggest declarations assume React types absent from preact/compat.
+    // TanStack Router and react-autosuggest declarations assume React types absent from preact/compat.
     "skipLibCheck": true,
     // Match the React compatibility aliases provided by @preact/preset-vite.
     "paths": {

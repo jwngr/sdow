@@ -1,5 +1,5 @@
+import {Navigate, useParams} from '@tanstack/react-router';
 import {lazy, Suspense} from 'react';
-import {Navigate, Params, useParams} from 'react-router-dom';
 
 import {Logo} from '../common/Logo';
 
@@ -9,13 +9,8 @@ const AsyncSearchResultsAnalysisPost = lazy(() =>
   }))
 );
 
-interface BlogPostRouteParams extends Params {
-  readonly postId: string;
-}
-
 export const BlogPost: React.FC = () => {
-  const params = useParams<BlogPostRouteParams>();
-  const {postId} = params;
+  const {postId} = useParams({from: '/blog/$postId'});
 
   let blogPostContent: React.ReactNode;
   switch (postId) {
@@ -27,9 +22,6 @@ export const BlogPost: React.FC = () => {
       );
       break;
     default:
-      // Since the post ID comes from an arbitrary URL, it may not match a valid blog post ID. If
-      // this happens, redirect to the home page, replacing the current history stack.
-      // TODO: Make `postId` an typesafe enum of all blog post IDs.
       return <Navigate to="/blog" replace />;
   }
 
