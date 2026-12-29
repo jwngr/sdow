@@ -37,5 +37,44 @@ jobs:
         run: npm run lint
         working-directory: website
       - name: Build
-        run: npm run build
+        id: build
         working-directory: website
+        run: |
+          start=$(date +%s%N)
+          npm run build
+          echo "duration_ms=$(( ($(date +%s%N) - start) / 1000000 ))" >> "$GITHUB_OUTPUT"
+      - name: Report build metrics to Runbeacon
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        shell: bash
+        env:
+          RUN_BEACON_TOKEN: ${{ secrets.RUN_BEACON_TOKEN }}
+          RUN_BEACON_URL: ${{ vars.RUN_BEACON_URL }}
+          BUILD_MS: ${{ steps.build.outputs.duration_ms }}
+        run: |
+          if [[ -z "$RUN_BEACON_TOKEN" || -z "$RUN_BEACON_URL" ]]; then
+            echo "::warning::Runbeacon is not configured"
+            exit 0
+          fi
+          gzip_bytes() {
+            find website/dist/assets -type f -name "*.$1" -print0 | sort -z | xargs -0 cat | gzip -c | wc -c
+          }
+          payload=$(jq -n \
+            --argjson js "$(gzip_bytes js)" \
+            --argjson css "$(gzip_bytes css)" \
+            --argjson lines "$(git ls-files -z '*.ts' '*.tsx' | xargs -0 cat | wc -l)" \
+            --argjson files "$(git ls-files '*.ts' '*.tsx' | wc -l)" '{
+              branch: env.GITHUB_REF_NAME,
+              commit: env.GITHUB_SHA,
+              runId: env.GITHUB_RUN_ID,
+              metrics: {
+                "pwa.js_gzip_size": $js,
+                "pwa.css_gzip_size": $css,
+                "pwa.build_time": (env.BUILD_MS | tonumber),
+                "code.typescript_lines": $lines,
+                "code.typescript_files": $files
+              }
+            }')
+          curl --proto '=https' --fail-with-body --silent --show-error --max-time 15 --retry 2 \
+            --header "Authorization: Bearer $RUN_BEACON_TOKEN" \
+            --json "$payload" "${RUN_BEACON_URL%/}/api/v1/runs"
