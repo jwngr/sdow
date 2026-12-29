@@ -39,6 +39,14 @@ python -m sdow.dump_prepare /path/to/dumps /path/to/preparation-work
 
 It requires `rustc`, `gzip` on `PATH`, and the SQLite library available to the system linker. The database tables and redirect file match the Python preparation outputs. The dense page-ID lookups default to a maximum page ID of 100,000,000; set `SDOW_DUMP_PREPARE_MAX_PAGE_ID` to raise this bound only when the available memory can support the larger arrays. SQL lines default to a 64 MiB limit; set `SDOW_DUMP_MAX_LINE_BYTES` if a valid dump requires longer lines. Use an empty work directory; on failure, partial files remain for inspection and the command refuses to reuse them. `stage.sqlite` is published only after preparation completes. This opt-in comparison tool is not wired into the normal dataset build workflow; that integration is deferred.
 
+To compare Rust link mapping, external sorting, and graph packing against the Python path, use the prepared database and the same dump's pagelinks file:
+
+```sh
+python -m sdow.rust_graph /path/to/preparation-work/stage.sqlite /path/to/dumps/pagelinks.sql.gz /path/to/graph-work /path/to/graph.bin
+```
+
+The command writes a deduplicated binary `edges.bin` checkpoint and an SDW3 graph. Temporary sort runs use delta-varint compression and are removed after success or an ordinary reported failure. The page lookup limit defaults to 100,000,000 IDs through `SDOW_DUMP_PREPARE_MAX_PAGE_ID`; the linktarget limit defaults to 150,000,000 through `SDOW_GRAPH_MAX_TARGET_ID`. The December retained linktarget maximum is about 133.7 million. Raise either limit only after checking memory: each lookup slot uses four bytes, in addition to the graph mapping and reverse-transpose scratch space. Reverse scratch defaults to 2^28 32-bit words (1 GiB); set `SDOW_GRAPH_REVERSE_WORDS` lower to trade more scans for less memory. This remains an opt-in comparison path, not part of the normal build workflow.
+
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. Rebuild existing graph artifacts to apply this behavior. The builder requires a redirect dump containing the `rd_interwiki` column and rejects older schemas that omit it. Prepared checkpoints from before this change are rejected; start a new preparation.
 
 New builds use the [compact title index and inline redirect targets](data-source.md#current-dataset-schema). The backend also accepts older metadata with a separate redirects table. Datasets without the supplemental Unicode index retain SQLite's ASCII-only case matching.
