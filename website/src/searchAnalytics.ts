@@ -40,7 +40,8 @@ export function reportSearch(attempt: SearchAttempt): void {
   // The browser collector accepts scalar values only; missing data is omitted.
   const attrs: Record<string, string | number> = {
     outcome: attempt.outcome,
-    durationMs: Math.round(attempt.durationMs),
+    // Run Beacon reserves durationMs for top-level span durations.
+    searchDurationMs: Math.round(attempt.durationMs),
   };
   if (attempt.datasetDate !== null) attrs.datasetDate = attempt.datasetDate;
   if (attempt.degrees !== null) attrs.degrees = attempt.degrees;
