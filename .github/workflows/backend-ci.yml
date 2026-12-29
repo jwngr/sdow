@@ -106,7 +106,7 @@ jobs:
           overwrite: true
   terraform:
     needs: terraform-changes
-    if: always() && (github.event_name == 'push' || (needs.terraform-changes.result == 'success' && needs.terraform-changes.outputs.required != 'false'))
+    if: ${{ !cancelled() && (github.event_name == 'push' || (needs.terraform-changes.result == 'success' && needs.terraform-changes.outputs.required != 'false')) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
