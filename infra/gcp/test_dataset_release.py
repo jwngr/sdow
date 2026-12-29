@@ -17,7 +17,7 @@ class DatasetReleaseTest(unittest.TestCase):
         self.target = dict(bucket='test-deploy', digests=dict(app='a'*64, graph='b'*64, metadata='c'*64),
                            probe=self.probe)
         self.request = dict(target=self.target, action='dataset-deploy', ip='192.0.2.1', expected='a'*64,
-                            expected_dataset='bootstrap', prefix='datasets/test', graph='e'*64, metadata='f'*64,
+                            expected_selection=data.state(self.target), prefix='datasets/test', graph='e'*64, metadata='f'*64,
                             probe=dict(source='X', target='Y', path=[3, 4]))
         self.original = data.state(self.target)
         self.override = data.api.OVERRIDE.with_name('sdow-dataset.conf')
@@ -47,15 +47,24 @@ class DatasetReleaseTest(unittest.TestCase):
         self.preflight.assert_called_once_with(data.app.ROOT, self.new, self.request['probe'])
         self.restart.assert_called_once_with('bootstrap', self.request['probe'])
         self.assertFalse(data.api.STATE.exists())
-        rollback = dict(self.request, action='dataset-rollback', expected_dataset=result['active']['id'])
+        rollback = dict(self.request, action='dataset-rollback', expected_selection=data.state(self.target))
         self.assertEqual(command.run(rollback)['running'], str(self.old))
         self.assertFalse(self.override.exists())
         self.restart.assert_called_with('bootstrap', self.probe)
-        self.assertEqual(command.run(dict(rollback, expected_dataset='bootstrap')), result)
+        self.assertEqual(command.run(dict(rollback, expected_selection=data.state(self.target))), result)
         self.assertEqual(self.prepare.call_count, 1)
 
+    def test_rollback_rejects_changed_previous_with_same_active(self):
+        command.run(self.request)
+        observed = data.state(self.target)
+        stale = dict(observed, previous=dict(observed['previous'], id='other'))
+        with self.assertRaisesRegex(RuntimeError, 'selection changed'):
+            command.run(dict(self.request, action='dataset-rollback', expected_selection=stale))
+        self.assertEqual(data.state(self.target), observed)
+        self.assertEqual(self.restart.call_count, 1)
+
     def test_rejects_stale_target_and_conflicting_operations(self):
-        for changes in (dict(expected_dataset='other'), dict(expected='other')):
+        for changes in (dict(expected_selection={}), dict(expected='other')):
             with self.assertRaises(RuntimeError):
                 command.run(dict(self.request, **changes))
         self.override.parent.mkdir()
@@ -92,8 +101,10 @@ class DatasetReleaseTest(unittest.TestCase):
         self.assertIn('pending', command.run(dict(self.request, action='dataset-status')))
         for action in ('dataset-deploy', 'check-cutover', 'publish'):
             with self.assertRaisesRegex(RuntimeError, 'Interrupted dataset'):
-                command.run(dict(self.request, action=action))
-        restored = command.run(dict(self.request, action='dataset-recover'))
+                command.run(dict(self.request, action=action, expected_selection=data.state(self.target)))
+        with self.assertRaisesRegex(RuntimeError, 'selection changed'):
+            command.run(dict(self.request, action='dataset-recover'))
+        restored = command.run(dict(self.request, action='dataset-recover', expected_selection=data.state(self.target)))
         self.assertEqual(restored, dict(self.original, running=str(self.old)))
 
     def test_app_rollback_checks_selected_dataset_probe(self):

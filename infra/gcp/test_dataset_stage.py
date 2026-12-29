@@ -43,6 +43,8 @@ class DatasetStageTest(unittest.TestCase):
             self.assertEqual(download.call_count, 2)
             stage.prepare('bucket', 'prefix', self.graph, self.metadata)
             self.assertEqual(download.call_count, 2)
+            with self.assertRaisesRegex(ValueError, 'original verified'):
+                stage.prepare('bucket', 'typo', self.graph, self.metadata)
             (result / 'graph.bin').chmod(0o644)
             (result / 'graph.bin').write_bytes(b'bad')
             (result / 'graph.bin').chmod(0o444)

@@ -17,7 +17,8 @@ class DatasetCLITest(unittest.TestCase):
                            probe=dict(source='A', target='B', path=[1, 2]))
         self.path = root / 'target.json'
         self.path.write_text(json.dumps(self.target))
-        self.status = {'active': {'id': 'old'}}
+        self.selection = dict(active={'id': 'old'}, previous={'id': 'prior'})
+        self.status = dict(self.selection, running='/data')
         self.record = {'ip': '192.0.2.1', 'active': {'sha256': 'd'*64}}
         self.remote = self.enterContext(mock.patch.object(cli, 'remote', side_effect=[self.status, {'ok': True}]))
         self.open = self.enterContext(mock.patch.object(cli.releases, 'open_bucket'))
@@ -39,7 +40,7 @@ class DatasetCLITest(unittest.TestCase):
                      '--metadata-sha256', 'f'*64)
         self.assertEqual(self.remote.call_args_list, [mock.call(self.target, 'dataset-status'),
             mock.call(self.target, 'dataset-deploy', ip='192.0.2.1', expected='d'*64,
-                      expected_dataset='old', prefix='datasets/test', graph='e'*64,
+                      expected_selection=self.selection, prefix='datasets/test', graph='e'*64,
                       metadata='f'*64, probe=self.target['probe'])])
         self.read.assert_called_once_with(self.open.return_value, 'example')
 
@@ -50,8 +51,7 @@ class DatasetCLITest(unittest.TestCase):
                 self.remote.side_effect = [self.status, {'ok': True}]
                 self.run_cli(action)
                 kwargs = dict(ip='192.0.2.1', expected='d'*64)
-                if action == 'rollback':
-                    kwargs['expected_dataset'] = 'old'
+                kwargs['expected_selection'] = self.selection
                 self.remote.assert_called_with(self.target, 'dataset-' + action, **kwargs)
 
     def test_failed_preflight_never_opens_bucket(self):

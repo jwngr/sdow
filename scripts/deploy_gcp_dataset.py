@@ -45,8 +45,8 @@ def main():
     with releases.exclusive(bucket):
         record, _ = releases.read(bucket, target['project'])
         kwargs = dict(ip=record['ip'], expected=record['active']['sha256'])
-        if args.action in ('deploy', 'rollback'):
-            kwargs['expected_dataset'] = status['active']['id']
+        # A deploy followed by rollback can restore active while changing previous.
+        kwargs['expected_selection'] = {k: v for k, v in status.items() if k != 'running'}
         if args.action == 'deploy':
             kwargs.update(prefix=args.prefix, graph=args.graph_sha256,
                           metadata=args.metadata_sha256, probe=probe)

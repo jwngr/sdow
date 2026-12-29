@@ -33,6 +33,13 @@ def override(item):
     return f"[Service]\nEnvironment=SDOW_DATA_DIR={directory(item)}\n"
 
 
+def selected_directory(env):
+    # The server accepts per-file overrides, but a release must select one pair.
+    if 'SDOW_DATABASE' in env or 'SDOW_GRAPH_PATH' in env:
+        return None
+    return env.get('SDOW_DATA_DIR')
+
+
 def running():
     pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', api.SERVICE],
                                   text=True, timeout=10).strip()
@@ -42,7 +49,7 @@ def running():
         env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
     except (FileNotFoundError, ProcessLookupError):
         return None
-    return next((s.decode().split('=', 1)[1] for s in env if s.startswith(b'SDOW_DATA_DIR=')), None)
+    return selected_directory(dict(s.decode().split('=', 1) for s in env if s.startswith(b'SDOW_') and b'=' in s))
 
 
 def status(data):
@@ -75,6 +82,8 @@ def change(request, data, release):
     action = request['action']
     current = data['active']
     record = api.CONTROL / 'dataset.json'
+    if request['expected_selection'] != data:
+        raise RuntimeError('Dataset selection changed since status')
     if action == 'dataset-recover':
         if 'pending' not in data:
             raise RuntimeError('No interrupted dataset deployment')
@@ -84,8 +93,6 @@ def change(request, data, release):
         return status(data)
 
     check_configuration(data)
-    if request['expected_dataset'] != current['id']:
-        raise RuntimeError('Dataset changed since status')
     if action == 'dataset-deploy':
         if running() != str(directory(current)):
             raise RuntimeError('Unexpected running dataset')

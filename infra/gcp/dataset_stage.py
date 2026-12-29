@@ -50,7 +50,11 @@ def prepare(bucket, prefix, graph, metadata):
     directory = parent / name / 'data'
     if directory.parent.is_symlink():
         raise ValueError('Invalid dataset installation')
+    origin = f'gs://{bucket}/{prefix}'
     if directory.parent.exists():
+        # A cache hit cannot establish that another recovery location exists.
+        if json.loads((directory.parent / '.ready').read_text()).get('origin') != origin:
+            raise ValueError('Use the original verified dataset prefix for this installation')
         verify(directory, graph, metadata)
         return directory
     if shutil.disk_usage(parent).free < MIN_FREE_BYTES:
@@ -67,7 +71,7 @@ def prepare(bucket, prefix, graph, metadata):
         # Existing backends read the graph and bootstrap app digests from the parent.
         bootstrap = json.loads((app.ROOT / '.ready').read_text())
         digests = dict(bootstrap['digests'], graph=graph, metadata=metadata)
-        (staged.parent / '.ready').write_text(json.dumps(dict(digests=digests)))
+        (staged.parent / '.ready').write_text(json.dumps(dict(digests=digests, origin=origin)))
         staged.parent.rename(directory.parent)
     return directory
 
