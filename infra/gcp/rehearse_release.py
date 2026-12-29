@@ -59,26 +59,22 @@ def check_preparation(active):
         else:
             raise RuntimeError('Bad digest accepted')
         require(not (root / 'bad.tar.gz').exists(), 'Bad artifact published')
-        # Inject a compile error into a scratch copy after download. Skip only
-        # environment preparation, so we exercise the actual installer and rustc.
-        unpack, run = app.unpack, subprocess.run
+        # Remove the worker inputs in a scratch release after checksum
+        # verification, exercising the installer for either bundle format.
+        unpack = app.unpack
 
         def broken(bundle, directory):
             unpack(bundle, directory)
-            (directory / 'rust_search.rs').write_text('compile_error!("rehearsal");')
+            for name in ('rust-search', 'rust_search.rs'):
+                (directory / name).unlink(missing_ok=True)
 
-        def build_step(args, **kwargs):
-            if args[0] not in ('python3', 'venv/bin/pip'):
-                return run(args, stderr=subprocess.DEVNULL, **kwargs)
-
-        with mock.patch.object(app, 'ROOT', root), mock.patch.object(app, 'unpack', broken), \
-                mock.patch.object(subprocess, 'run', build_step):
+        with mock.patch.object(app, 'ROOT', root), mock.patch.object(app, 'unpack', broken):
             try:
                 app.prepare(manifest['uri'], active)
-            except subprocess.CalledProcessError as error:
-                require(error.cmd[0] == 'rustc', 'Unexpected build failure')
+            except ValueError as error:
+                require('missing its Rust worker' in str(error), 'Unexpected build failure')
             else:
-                raise RuntimeError('Invalid Rust source compiled')
+                raise RuntimeError('Release with no Rust worker was prepared')
             require(not (root / 'releases' / active / 'release.json').exists(), 'Bad build published')
 
 

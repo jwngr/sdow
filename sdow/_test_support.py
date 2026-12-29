@@ -1,6 +1,7 @@
 """Shared test helpers for the Rust search worker."""
 import atexit
 from functools import cache
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,7 +9,9 @@ import tempfile
 
 @cache
 def search_worker():
-    """Build once per test process and retain the temporary binary until exit."""
+    """Use the packaged release worker in CI or build one locally."""
+    if executable := os.environ.get('SDOW_TEST_RUST_SEARCH_BINARY'):
+        return Path(executable)
     directory = tempfile.TemporaryDirectory()
     worker = Path(directory.name) / 'rust-worker'
     source = Path(__file__).resolve().parent / 'rust' / 'search.rs'

@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import sqlite3
@@ -10,6 +11,62 @@ from unittest import mock
 
 from scripts import deploy_gcp_app as cli
 from infra.gcp import release_command as command
+
+
+class RevisionArtifactTest(unittest.TestCase):
+    def test_retry_after_partial_upload_and_record_same_content_from_two_revisions(self):
+        bucket = mock.Mock(name='bucket')
+        bucket.name = 'example-apps'
+        digest = 'd'*64
+        bundle_name = f'apps/{digest}/app.tar.gz'
+        first = 'a'*40
+        second = 'b'*40
+        first_record = f'apps/{digest}/revisions/{first}.json'
+        second_record = f'apps/{digest}/revisions/{second}.json'
+        objects = {}
+
+        def blob(name):
+            obj = mock.Mock()
+            obj.generation = 123
+
+            def upload(filename, *, if_generation_match):
+                self.assertEqual(if_generation_match, 0)
+                if name in objects:
+                    raise cli.PreconditionFailed('already present')
+                if name == first_record and not fail_once:
+                    fail_once.append(name)
+                    raise OSError('interrupted')
+                objects[name] = Path(filename).read_bytes()
+
+            def download(*, if_generation_match):
+                self.assertEqual(if_generation_match, obj.generation)
+                return objects[name]
+
+            obj.upload_from_filename.side_effect = upload
+            obj.download_as_bytes.side_effect = download
+            return obj
+
+        def bundle(revision, temp):
+            (temp / 'app.tar.gz').write_bytes(b'app')
+            return digest
+
+        fail_once = []
+        bucket.blob.side_effect = blob
+        bucket.get_blob.side_effect = lambda name: blob(name) if name in objects else None
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with mock.patch.object(cli, 'bundle', side_effect=bundle):
+            with self.assertRaises(OSError):
+                cli.revision_artifact(bucket, first, temp)
+            self.assertEqual(objects, {bundle_name: b'app'})
+            uri, digest = cli.revision_artifact(bucket, first, temp)
+            self.assertEqual(cli.revision_artifact(bucket, second, temp), (uri, digest))
+            self.assertEqual(cli.revision_artifact(bucket, first, temp), (uri, digest))
+            for name, commit in ((first_record, first), (second_record, second)):
+                self.assertEqual(json.loads(objects[name]), dict(revision=commit, digest=digest, uri=uri))
+            objects[bundle_name] = b'wrong'
+            with self.assertRaisesRegex(ValueError, 'Stored release file does not match'):
+                cli.revision_artifact(bucket, first, temp)
+            self.assertEqual(objects[bundle_name], b'wrong')
 
 
 class CommandTest(unittest.TestCase):
@@ -56,6 +113,67 @@ class CommandTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.main()
             upload.assert_not_called()
+
+    def test_downloads_bundle_for_successful_push_of_exact_commit(self):
+        revision = 'a' * 40
+        root = self.config.parent
+        archive = b'CI release artifact'
+        (root / 'app.tar.gz').write_bytes(archive)
+        workflow = dict(attempt=1, headSha=revision, status='completed', conclusion='success')
+        responses = [json.dumps([dict(databaseId=123, **workflow)]), json.dumps(workflow)]
+        with mock.patch.object(cli.subprocess, 'check_output', side_effect=responses) as inspect, \
+                mock.patch.object(cli.subprocess, 'run') as download:
+            self.assertEqual(cli.bundle(revision, root), hashlib.sha256(archive).hexdigest())
+            self.assertEqual(inspect.call_args_list, [mock.call([
+                'gh', 'run', 'list', '--repo', 'jwngr/sdow', '--workflow', 'backend-ci.yml',
+                '--branch', 'main', '--event', 'push', '--commit', revision, '--status', 'success',
+                '--limit', '1', '--json', 'databaseId,attempt,headSha,status,conclusion',
+            ], cwd=cli.ROOT), mock.call([
+                'gh', 'run', 'view', '123', '--repo', 'jwngr/sdow',
+                '--json', 'attempt,headSha,status,conclusion',
+            ], cwd=cli.ROOT)])
+            download.assert_called_once_with([
+                'gh', 'run', 'download', '123', '--repo', 'jwngr/sdow',
+                '--name', 'backend-app-' + revision, '--dir', str(root),
+            ], cwd=cli.ROOT, check=True)
+
+    def test_revision_without_matching_ci_never_downloads_another_bundle(self):
+        wrong = dict(databaseId=123, attempt=1, headSha='b' * 40, status='completed', conclusion='success')
+        for runs in ([], [wrong]):
+            with self.subTest(runs=runs), \
+                    mock.patch.object(cli.subprocess, 'check_output', return_value=json.dumps(runs)), \
+                    mock.patch.object(cli.subprocess, 'run') as download:
+                with self.assertRaisesRegex(ValueError, 'No successful Backend CI'):
+                    cli.bundle('a' * 40, self.config.parent)
+                download.assert_not_called()
+
+    def test_revision_download_rejects_a_concurrent_ci_rerun(self):
+        revision = 'a' * 40
+        workflow = dict(attempt=1, headSha=revision, status='completed', conclusion='success')
+        responses = [
+            json.dumps([dict(databaseId=123, **workflow)]),
+            json.dumps(dict(workflow, attempt=2, status='in_progress', conclusion='')),
+        ]
+        with mock.patch.object(cli.subprocess, 'check_output', side_effect=responses), \
+                mock.patch.object(cli.subprocess, 'run'):
+            with self.assertRaisesRegex(ValueError, 'CI reran'):
+                cli.bundle(revision, self.config.parent)
+
+    def test_repeat_upload_reuses_only_identical_artifact(self):
+        blob = mock.Mock(generation=7)
+        blob.upload_from_filename.side_effect = cli.PreconditionFailed('already exists')
+        path = self.config.parent / 'app.tar.gz'
+        path.write_bytes(b'bundle')
+        bucket = mock.Mock()
+        bucket.blob.return_value = blob
+        bucket.get_blob.return_value = blob
+        blob.download_as_bytes.return_value = b'bundle'
+        cli.upload(bucket, path, 'apps/test/app.tar.gz')
+        blob.upload_from_filename.assert_called_once_with(str(path), if_generation_match=0)
+        blob.download_as_bytes.assert_called_once_with(if_generation_match=7)
+        blob.download_as_bytes.return_value = b'wrong'
+        with self.assertRaisesRegex(ValueError, 'Stored release file does not match'):
+            cli.upload(bucket, path, 'apps/test/app.tar.gz')
 
     def test_missing_or_stale_backup(self):
         marker = command.api.HISTORY.parent / 'last_backup.json'

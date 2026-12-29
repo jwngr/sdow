@@ -38,17 +38,18 @@ These nginx limits and the four-thread Gunicorn configuration are current on the
 
 ## Prepare artifacts
 
-Build an application bundle from the intended source revision. Compress the matching graph and metadata, then calculate their uncompressed SHA-256 values:
+Download `app.tar.gz` from the `backend-app-COMMIT` artifact of a successful Backend CI push run on `main`. Use the same bundle for provisioning and in-place releases. The pinned startup script still compiles the bundled source on a fresh VM, and in-place releases run the bundled executable. Calculate the bundle's SHA-256, then compress the matching graph and metadata and calculate their uncompressed SHA-256 values.
 
 ```sh
-python3 infra/gcp/build_bundle.py /path/to/new/app.tar.gz
+gh run download RUN_ID --repo jwngr/sdow --name backend-app-COMMIT --dir /path/to/new
+python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' /path/to/new/app.tar.gz
 gzip -n -6 -c /path/to/new-dataset/graph.bin > /path/to/new/graph.bin.gz
 gzip -n -6 -c /path/to/new-dataset/metadata.sqlite > /path/to/new/metadata.sqlite.gz
 python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' /path/to/new-dataset/graph.bin
 python3 -c 'import hashlib,sys; print(hashlib.file_digest(open(sys.argv[1], "rb"), "sha256").hexdigest())' /path/to/new-dataset/metadata.sqlite
 ```
 
-The bundle command prints its SHA-256. Upload the three files to a unique path, using a dataset date and a unique deployment identifier:
+Use the first checksum as the application SHA-256. Upload the three files to a unique path, using a dataset date and a unique deployment identifier:
 
 ```sh
 gcloud storage cp --if-generation-match=0 /path/to/new/app.tar.gz /path/to/new/graph.bin.gz /path/to/new/metadata.sqlite.gz gs://sdow-prod-deployments/YYYYMMDD/DEPLOYMENT_ID/
