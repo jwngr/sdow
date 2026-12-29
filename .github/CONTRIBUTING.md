@@ -11,3 +11,7 @@ python -m unittest discover -s sdow -p 'test_*.py' -v
 python -m unittest discover -s scripts -p 'test_*.py' -v
 python -m unittest discover -s infra/gcp -p 'test_*.py' -v
 ```
+
+The root `.terraform-version` file pins Terraform for local version managers. Keep it in sync with the version in `backend-ci.yml`.
+
+Changes to `trusted-staging-preview.yml` do not take effect until the caller is repinned to a reviewed commit and the staging workload identity trust policy is updated to trust that same revision. Coordinate those changes separately.
