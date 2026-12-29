@@ -133,8 +133,7 @@ jobs:
                 "pwa.initial_page_transfer_bytes": "bytes"
               }
             end')
-          response=$(printf 'Authorization: Bearer %s\\n' "$RUN_BEACON_TOKEN" | \
-
+          response=$(printf 'Authorization: Bearer %s\n' "$RUN_BEACON_TOKEN" | \
             curl --disable --proto '=https' --fail --silent --show-error --max-time 15 --retry 2 \
               --header @- --json "$payload" \
               https://runbeacon-production.up.railway.app/api/v1/runs)
