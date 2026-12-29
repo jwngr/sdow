@@ -1,11 +1,72 @@
+import io
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
 from infra.gcp import activate_release as api
 
 A, B = 'a' * 64, 'b' * 64
+
+
+class VerificationTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.supported = True
+        self.probe = dict(source='A', target='B', path=[1, 2])
+        self.enterContext(mock.patch.object(api, 'directory', return_value=self.root))
+        self.enterContext(mock.patch.object(api, 'Path'))
+        api.Path.return_value.resolve.return_value = self.root
+        self.enterContext(mock.patch.object(api.subprocess, 'check_output', return_value='123'))
+        self.urlopen = self.enterContext(mock.patch.object(api.urllib.request, 'urlopen'))
+        self.history = self.root / 'searches.sqlite'
+        self.enterContext(mock.patch.object(api, 'HISTORY', self.history))
+        with closing(sqlite3.connect(self.history)) as db, db:
+            db.execute('CREATE TABLE searches (source_id INTEGER, target_id INTEGER)')
+
+    def responses(self, history):
+        ready = io.BytesIO()
+        ready.status = 200
+        ready.headers = {api.HISTORY_PROBE_HEADER: 'supported'} if self.supported else {}
+        search = io.BytesIO(b'{"paths": [[1,2]]}')
+        search.headers = {} if history is None else {api.HISTORY_PROBE_HEADER: history}
+        self.urlopen.side_effect = [ready, search]
+
+    def test_accepts_confirmed_history_write_from_probe(self):
+        self.responses('written')
+        api.verify(A, self.probe)
+        request = self.urlopen.call_args.args[0]
+        self.assertEqual(request.headers[api.HISTORY_PROBE_HEADER.capitalize()], '1')
+
+    def insert_row_during_probe(self, acknowledgment):
+        self.responses(acknowledgment)
+        responses = self.urlopen.side_effect
+
+        def search(request, **kwargs):
+            if not isinstance(request, str):
+                with closing(sqlite3.connect(self.history)) as db, db:
+                    db.execute('INSERT INTO searches VALUES (1, 2)')
+            return next(responses)
+
+        self.urlopen.side_effect = search
+
+    def test_parallel_search_cannot_satisfy_a_failed_or_missing_acknowledgment(self):
+        for acknowledgment in ('failed', None):
+            with self.subTest(acknowledgment=acknowledgment):
+                # A different request for the same pair commits while the probe runs.
+                self.insert_row_during_probe(acknowledgment)
+                with self.assertRaisesRegex(RuntimeError, 'Search history write failed'):
+                    api.verify(A, self.probe)
+
+    def test_legacy_bundle_requires_a_new_same_pair_row_without_response_header(self):
+        self.supported = False
+        self.insert_row_during_probe(None)
+        api.verify(api.BOOTSTRAP, self.probe)
+        self.responses(None)
+        with self.assertRaisesRegex(RuntimeError, 'Search history write failed'):
+            api.verify(api.BOOTSTRAP, self.probe)
 
 
 class ActivationTest(unittest.TestCase):

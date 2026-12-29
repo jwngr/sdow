@@ -36,6 +36,8 @@ MAX_TITLE_BYTES = 255
 app.json.sort_keys = False
 app.json.compact = True
 
+HISTORY_PROBE_HEADER = 'X-Sdow-History-Probe'
+
 
 # Gunicorn entry point.
 def load_app(environment='dev'):
@@ -100,11 +102,19 @@ def invalid_request_handler(error):
   return response
 
 
+def _direct_loopback():
+  return request.remote_addr == '127.0.0.1' and 'X-Forwarded-For' not in request.headers
+
+
 @app.route('/ok', methods=['GET'])
 def ok_endpoint():
-  return jsonify({
+  reply = jsonify({
       'timestamp': int(round(time.time() * 1000))
   })
+  # nginx forwards the public Host on /ok without setting X-Forwarded-For.
+  if _direct_loopback() and request.host == '127.0.0.1:8000':
+    reply.headers[HISTORY_PROBE_HEADER] = 'supported'
+  return reply
 
 
 @app.before_request
@@ -233,6 +243,7 @@ def shortest_paths_route():
     response['pages'] = local_pages_info(page_ids, database)
     g.request_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
 
+  history_written = False
   try:
     database.insert_result({
       'source_id': source_page_id,
@@ -240,10 +251,14 @@ def shortest_paths_route():
       'duration': time.time() - start_time,
       'paths': paths,
     })
+    history_written = True
   except Exception as e:
     logging.error({'event': 'history_write_failed', **safe_error(e)})
 
-  return jsonify(response)
+  reply = jsonify(response)
+  if request.headers.get(HISTORY_PROBE_HEADER) == '1' and _direct_loopback():
+    reply.headers[HISTORY_PROBE_HEADER] = 'written' if history_written else 'failed'
+  return reply
 
 
 @app.post('/details')
