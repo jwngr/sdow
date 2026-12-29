@@ -71,6 +71,8 @@ The tool selects the recorded bundle, installs it on the candidate, and verifies
 
 ## Reclaim disk space manually
 
+Release preparation flushes the filesystem before it marks a new installation ready. This does not repair releases installed before that safeguard: if an existing release is suspected to be corrupt, replace the candidate or follow a reviewed recovery procedure before using it.
+
 Each prepared release keeps its own virtual environment and Rust binary under `/opt/sdow/releases/`. Nothing prunes them automatically. Check `df -h /opt/sdow` and `sudo du -sh /opt/sdow/releases/*` before a release. Preparation requires at least 3 GiB free to start. After an interrupted preparation, verify release and lock status before retrying. Before checking free space, the installer reclaims any directory for that release it marked as unfinished or began cleaning up. Allow extra space for builds and history backups.
 
 1. Run `python3 scripts/deploy_gcp_app.py status --target "$target"`. Stop if an activation is pending, the running and active releases differ, or the result disagrees with the private receipt. Resolve any discrepancy before cleanup.

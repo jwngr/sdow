@@ -29,6 +29,7 @@ class PreparationTest(unittest.TestCase):
         self.uri = 'gs://example/apps/test/app.tar.gz'
         self.enterContext(mock.patch.object(app, 'ROOT', self.root))
         self.enterContext(mock.patch.object(app, 'LOCK', self.root / 'lock'))
+        self.sync = self.enterContext(mock.patch.object(app, 'sync_release'))
         self.real_fetch = app.fetch
         self.real_build = app.build
         self.fetch = self.enterContext(mock.patch.object(app, 'fetch', side_effect=self.copy))
@@ -143,6 +144,22 @@ class PreparationTest(unittest.TestCase):
         app.prepare(replacement, self.digest)
         self.assertEqual(json.loads(marker.read_text())['uri'], replacement)
         self.assertEqual(self.build.call_count, 1)
+
+    def test_sync_failure_never_activates_an_unflushed_release(self):
+        release = self.root / 'releases' / self.digest
+        self.sync.side_effect = [None, None, OSError('flush failed')]
+        with self.assertRaisesRegex(OSError, 'flush failed'):
+            app.prepare(self.uri, self.digest)
+        self.assertTrue((release / '.building').is_file())
+        self.assertFalse((release / 'release.json').exists())
+        self.sync.side_effect = None
+        self.assertEqual(app.prepare(self.uri, self.digest), release)
+
+    def test_reuse_requires_a_successful_flush(self):
+        app.prepare(self.uri, self.digest)
+        self.sync.side_effect = OSError('flush failed')
+        with self.assertRaisesRegex(OSError, 'flush failed'):
+            app.prepare(self.uri, self.digest)
 
     def test_preflight(self):
         with app.exclusive(), self.assertRaises(BlockingIOError), app.exclusive():

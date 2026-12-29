@@ -44,6 +44,7 @@ fi
 # Never serve a partially replaced or mismatched dataset during provisioning.
 systemctl stop sdow-trial.service 2>/dev/null || true
 rm -f /opt/sdow/.ready
+if [ -d /opt/sdow ]; then sync -f /opt/sdow; else sync -f /; fi
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends python3 python3-venv ca-certificates curl nginx certbot openssl sysstat
 # Enable Debian's sysstat timers for local system history.
@@ -153,6 +154,8 @@ OnUnitActiveSec=5m
 WantedBy=timers.target
 UNIT
 fi
+# Flush downloaded data, application files and dependencies before publishing readiness.
+sync -f /opt/sdow
 python3 - <<'PY'
 import json,os
 from pathlib import Path
@@ -160,6 +163,7 @@ p=Path('/opt/sdow');d=p/'data';tmp=p/'.ready.partial'
 m={'digests':{'app':os.environ['SDOW_APP_SHA256'],'graph':os.environ['SDOW_GRAPH_SHA256'],'metadata':os.environ['SDOW_METADATA_SHA256']},'sizes':{n:(d/n).stat().st_size for n in ('graph.bin','metadata.sqlite')}}
 tmp.write_text(json.dumps(m));os.replace(tmp,p/'.ready')
 PY
+sync -f /opt/sdow
 systemctl daemon-reload
 systemctl reset-failed sdow-trial.service || true
 systemctl enable sdow-trial.service
