@@ -166,7 +166,10 @@ class DownloadTest(unittest.TestCase):
       partial.write_bytes(corrupt)
       (path / 'redirect.sql.gz').write_bytes(data)
       with mock.patch.object(downloader, 'open_url', side_effect=open_url), mock.patch.object(sys, 'argv', ['download', '20261201', tmp, '--workers', '1', '--min-free-gib', '0']):
-        for malformed in ('{', '{}'):
+        valid = {'format': 'sdow-dump-v1', 'wiki': 'enwiki', 'date': '20261201',
+                 'sha1': dict.fromkeys(tables, checksum)}
+        for malformed in ('{', '{}', json.dumps({**valid, 'date': ''}),
+                          json.dumps({**valid, 'sha1': {**valid['sha1'], 'page': None}})):
           with self.subTest(malformed=malformed):
             local_manifest.write_text(malformed)
             with self.assertRaisesRegex(ValueError, rf'Malformed manifest {re.escape(str(local_manifest))}.*Move it aside'):

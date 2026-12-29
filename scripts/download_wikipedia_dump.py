@@ -17,6 +17,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 
+DUMP_DATE = re.compile(r'\d{8}')
+WIKI_NAME = re.compile(r'[a-z0-9_]+wiki')
+SHA1_CHECKSUM = re.compile(r'[0-9a-f]{40}')
+
+
 def open_url(url, offset=0):
   headers = {'User-Agent': 'SixDegreesOfWikipedia/1.0 (https://github.com/jwngr/sdow)'}
   if offset:
@@ -51,7 +56,7 @@ def main():
   parser.add_argument('--workers', type=int, default=2, choices=(1, 2, 3), help='number of simultaneous downloads')
   parser.add_argument('--mirror', default='https://dumps.wikimedia.org', help='HTTPS dump mirror; checksums come from Wikimedia')
   args = parser.parse_args()
-  if not re.fullmatch(r'\d{8}', args.date) or not re.fullmatch(r'[a-z0-9_]+wiki', args.wiki):
+  if not DUMP_DATE.fullmatch(args.date) or not WIKI_NAME.fullmatch(args.wiki):
     parser.error('invalid wiki name or date')
   if args.min_free_gib < 0:
     parser.error('minimum free space cannot be negative')
@@ -76,10 +81,14 @@ def prepare_downloads(path, provenance):
   except (json.JSONDecodeError, UnicodeDecodeError) as error:
     raise ValueError(malformed) from error
   else:
-    if (not isinstance(existing, dict)
-        or not all(isinstance(existing.get(key), str) for key in ('format', 'wiki', 'date'))
-        or not isinstance(existing.get('sha1'), dict)
-        or not provenance['sha1'].keys() <= existing['sha1'].keys()):
+    if not isinstance(existing, dict) or not isinstance(existing.get('format'), str) or not existing['format']:
+      raise ValueError(malformed)
+    checksums = existing.get('sha1')
+    if not isinstance(checksums, dict):
+      raise ValueError(malformed)
+    fields = [(existing.get('date'), DUMP_DATE), (existing.get('wiki'), WIKI_NAME)]
+    fields.extend((checksums.get(table), SHA1_CHECKSUM) for table in provenance['sha1'])
+    if not all(isinstance(value, str) and pattern.fullmatch(value) for value, pattern in fields):
       raise ValueError(malformed)
     if existing != provenance:
       raise ValueError(f'Manifest {path} does not match these inputs. Use the original date and wiki or a new directory.')
@@ -118,7 +127,7 @@ def download_all(args):
   for name in names:
     remote = f'{args.wiki}-{args.date}-{name}.sql.gz'
     expected = entries.get(remote)
-    if expected is None or not re.fullmatch(r'[0-9a-f]{40}', expected):
+    if expected is None or not SHA1_CHECKSUM.fullmatch(expected):
       raise ValueError('Missing or invalid checksum for ' + remote)
     checksums[name] = expected
   provenance = {'format': 'sdow-dump-v1', 'wiki': args.wiki, 'date': args.date, 'sha1': checksums}
