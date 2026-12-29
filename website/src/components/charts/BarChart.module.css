@@ -1,0 +1,41 @@
+.barChartWrapper {
+  margin: 20px auto;
+  overflow: hidden;
+  background-color: var(--creme);
+  border: solid 3px var(--dark-green);
+}
+
+.barChartSvg {
+  :global(.bar) rect {
+    fill: var(--dark-green);
+  }
+  text {
+    fill: var(--dark-green);
+  }
+  :global(.bar) text {
+    font-size: 14px;
+    text-anchor: middle;
+    @media (max-width: 600px) {
+      font-size: 8px;
+    }
+  }
+  :global(.x-axis),
+  :global(.y-axis) {
+    font-size: 14px;
+    path,
+    line {
+      stroke: var(--dark-green);
+    }
+    @media (max-width: 600px) {
+      font-size: 10px;
+    }
+  }
+  :global(.x-axis-label),
+  :global(.y-axis-label) {
+    font-size: 20px;
+    text-anchor: middle;
+    @media (max-width: 600px) {
+      font-size: 14px;
+    }
+  }
+}

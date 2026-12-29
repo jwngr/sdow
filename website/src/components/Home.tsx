@@ -1,12 +1,12 @@
 import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
 import ReactModal from 'react-modal';
 import {useLocation, useNavigate} from 'react-router-dom';
-import styled from 'styled-components';
 
 import {fetchShortestPaths} from '../api';
 import {getRandomPageTitle} from '../utils';
 import {Button} from './common/Button';
 import {Logo} from './common/Logo';
+import styles from './Home.module.css';
 import {Loading} from './Loading';
 import {NavLinks} from './NavLinks';
 import {PageInput} from './PageInput';
@@ -26,108 +26,16 @@ class ResultsLoadError extends Error {}
 
 ReactModal.setAppElement('#root');
 
-const Modal = styled(ReactModal)`
-  position: absolute;
-  top: 60px;
-  right: 20px;
-  width: 400px;
-  padding: 12px;
-  z-index: 10;
-  text-align: justify;
-  border: solid 3px ${({theme}) => theme.colors.darkGreen};
-  background: ${({theme}) => theme.colors.creme};
-
-  p {
-    font-size: 16px;
-    font-family: 'Quicksand';
-    line-height: 1.5;
-    margin-bottom: 12px;
-  }
-
-  p:last-of-type {
-    margin-bottom: 0;
-  }
-
-  a,
-  a:visited {
-    color: ${({theme}) => theme.colors.darkGreen};
-    transition: color 0.5s;
-  }
-
-  a:hover {
-    color: ${({theme}) => theme.colors.red};
-  }
-
-  @media (max-width: 600px) {
-    width: 80%;
-    top: 104px;
-    left: 10%;
-  }
-`;
-
-const P = styled.p`
-  margin: 16px;
-  font-size: 32px;
-  text-align: center;
-  color: ${({theme}) => theme.colors.darkGreen};
-
-  @media (max-width: 600px) {
-    margin: 12px;
-    font-size: 24px;
-  }
-`;
-
-const InputFlexContainer = styled.div`
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 28px;
-
-  @media (max-width: 1200px) {
-    flex-direction: column;
-  }
-`;
-
-const SearchButtonWrapper = styled(Button)`
-  width: 240px;
-  height: 72px;
-  margin: 0 auto 40px;
-  font-size: 32px;
-  border-radius: 8px;
-
-  @media (max-width: 600px) {
-    width: 200px;
-    height: 60px;
-    font-size: 28px;
-  }
-`;
-
-const ErrorMessageWrapper = styled.p`
-  width: 700px;
-  margin: 40px auto;
-  font-size: 28px;
-  text-align: center;
-  line-height: 1.5;
-  color: ${({theme}) => theme.colors.red};
-  text-shadow: black 1px 1px;
-
-  @media (max-width: 1200px) {
-    width: 70%;
-    font-size: 24px;
-  }
-`;
-
 const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
   const tokens = text.split('"');
 
   return (
-    <ErrorMessageWrapper>
+    <p className={styles.errorMessage}>
       {tokens.map((token, i) =>
         // Bold page titles in the provided error message.
         i % 2 === 0 ? <span key={i}>{token}</span> : <b key={i}>"{token}"</b>
       )}
-    </ErrorMessageWrapper>
+    </p>
   );
 };
 
@@ -271,7 +179,7 @@ export const Home: React.FC = () => {
 
       <NavLinks handleOpenModal={handleOpenModal} />
 
-      <Modal isOpen={showModal} onRequestClose={handleCloseModal}>
+      <ReactModal className={styles.modal} isOpen={showModal} onRequestClose={handleCloseModal}>
         <p>
           <b>Six Degrees of Wikipedia</b> finds the shortest paths between Wikipedia pages by
           following links from one page to another. It is inspired by the concept of{' '}
@@ -294,16 +202,16 @@ export const Home: React.FC = () => {
         <p>
           Wikipedia data as of <b>December 1, 2026</b>
         </p>
-      </Modal>
+      </ReactModal>
 
-      <P>Find the shortest paths from</P>
+      <p className={styles.prompt}>Find the shortest paths from</p>
       <form
         onSubmit={(event: FormEvent<HTMLFormElement>) => {
           event.preventDefault();
           submitSearch(sourcePageTitle, targetPageTitle);
         }}
       >
-        <InputFlexContainer>
+        <div className={styles.inputFlexContainer}>
           <PageInput
             title={sourcePageTitle}
             setTitle={setSourcePageTitle}
@@ -323,9 +231,13 @@ export const Home: React.FC = () => {
             placeholderText={targetPagePlaceholderText}
             setPlaceholderText={setTargetPagePlaceholderText}
           />
-        </InputFlexContainer>
+        </div>
 
-        {isFetchingResults ? null : <SearchButtonWrapper type="submit">Go!</SearchButtonWrapper>}
+        {isFetchingResults ? null : (
+          <Button className={styles.searchButton} type="submit">
+            Go!
+          </Button>
+        )}
       </form>
 
       {errorMessage !== null ? (

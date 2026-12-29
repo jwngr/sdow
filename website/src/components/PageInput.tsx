@@ -1,10 +1,10 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import Autosuggest from 'react-autosuggest';
-import styled from 'styled-components';
 
 import {SDOW_USER_AGENT, WIKIPEDIA_API_URL} from '../resources/constants';
 import {WikipediaPage} from '../types';
 import {getRandomPageTitle} from '../utils';
+import styles from './PageInput.module.css';
 import {PageInputSuggestion} from './PageInputSuggestion';
 
 interface SearchResult {
@@ -17,91 +17,6 @@ interface SearchResult {
 type PageSuggestion = Pick<WikipediaPage, 'title' | 'thumbnailUrl'> & {
   readonly description: string;
 };
-
-const AutosuggestWrapper = styled.div`
-  width: 500px;
-  position: relative;
-
-  .react-autosuggest__input {
-    width: 100%;
-    height: 72px;
-    border: solid 3px ${({theme}) => theme.colors.darkGreen};
-    text-align: center;
-    font-size: 32px;
-    background-color: ${({theme}) => theme.colors.creme};
-    padding: 12px;
-    text-overflow: ellipsis;
-
-    &::placeholder {
-      color: ${({theme}) => theme.colors.darkGreen};
-      opacity: 0.5;
-      transition: opacity 0.35s ease-in-out;
-    }
-
-    &:hover::placeholder {
-      opacity: 0.75;
-    }
-
-    &:focus::placeholder {
-      opacity: 0;
-    }
-  }
-
-  .react-autosuggest__suggestion {
-    padding: 10px;
-    cursor: pointer;
-    overflow: hidden;
-    border-bottom: solid 1px ${({theme}) => theme.colors.gray};
-
-    &:last-of-type {
-      border-bottom: none;
-
-      &.react-autosuggest__suggestion--highlighted {
-        border-bottom-left-radius: 12px;
-        border-bottom-right-radius: 12px;
-      }
-    }
-  }
-
-  .react-autosuggest__suggestion--highlighted {
-    background-color: ${({theme}) => theme.colors.gray};
-  }
-
-  .react-autosuggest__suggestions-container {
-    display: none;
-  }
-
-  .react-autosuggest__suggestions-container--open {
-    display: block;
-    position: absolute;
-    top: 69px;
-    width: 100%;
-    border: solid 3px ${({theme}) => theme.colors.darkGreen};
-    background-color: ${({theme}) => theme.colors.creme};
-    border-bottom-left-radius: 12px;
-    border-bottom-right-radius: 12px;
-    z-index: 2;
-  }
-
-  .react-autosuggest__suggestions-list {
-    margin: 0;
-    padding: 0;
-    list-style-type: none;
-  }
-
-  @media (max-width: 600px) {
-    width: 80%;
-
-    .react-autosuggest__input {
-      font-size: 24px;
-      height: 60px;
-    }
-
-    .react-autosuggest__suggestions-container--open {
-      top: 57px;
-    }
-  }
-`;
 
 export const PageInput: React.FC<{
   readonly title: string;
@@ -240,7 +155,7 @@ export const PageInput: React.FC<{
   );
 
   return (
-    <AutosuggestWrapper>
+    <div className={styles.autosuggestWrapper}>
       <Autosuggest
         suggestions={suggestions}
         onSuggestionsFetchRequested={handleSuggestionsFetchRequested}
@@ -260,6 +175,6 @@ export const PageInput: React.FC<{
           value: title,
         }}
       />
-    </AutosuggestWrapper>
+    </div>
   );
 };

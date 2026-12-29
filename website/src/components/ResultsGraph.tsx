@@ -1,117 +1,10 @@
 import * as d3 from 'd3';
 import React, {useEffect, useMemo, useRef} from 'react';
-import styled from 'styled-components';
 
 import {WikipediaPage, WikipediaPageId} from '../types';
 import {getWikipediaPageUrl} from '../utils';
 import {Button} from './common/Button';
-
-const GraphWrapper = styled.div`
-  width: 800px;
-  max-width: 800px;
-  height: 600px;
-  margin: 0 auto 40px auto;
-  position: relative;
-  background-color: ${({theme}) => theme.colors.creme};
-  border: solid 3px ${({theme}) => theme.colors.darkGreen};
-
-  @media (max-width: 1200px) {
-    width: 90%;
-  }
-`;
-
-const GraphSvg = styled.svg`
-  cursor: grab;
-
-  &:active {
-    cursor: grabbing;
-  }
-
-  .links line {
-    stroke: #000;
-    stroke-width: 1px;
-    stroke-opacity: 0.6;
-  }
-
-  .nodes circle {
-    cursor: pointer;
-    stroke-width: 2px;
-  }
-
-  .node-labels text {
-    font-size: 10px;
-    font-family: 'Quicksand';
-  }
-`;
-
-const Legend = styled.div`
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: flex;
-  flex-direction: column;
-  padding: 6px;
-  border: solid 2px ${({theme}) => theme.colors.darkGreen};
-  background-color: ${({theme}) => theme.colors.yellow};
-`;
-
-const LegendItem = styled.div`
-  display: flex;
-  flex-direction: row;
-  margin-bottom: 8px;
-
-  &:last-of-type {
-    margin-bottom: 0;
-  }
-`;
-
-interface LegendCircleProps {
-  readonly fill: string;
-  readonly stroke: string;
-}
-
-const LegendCircle = styled.div<LegendCircleProps>`
-  width: 16px;
-  height: 16px;
-  border-radius: 8px;
-  margin-right: 4px;
-  background-color: ${({fill}) => fill};
-  border: ${({stroke}) => `solid 2px ${stroke}`};
-`;
-
-const LegendLabel = styled.p`
-  font-size: 12px;
-  font-family: 'Quicksand';
-`;
-
-const Instructions = styled.div`
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  padding: 6px;
-  border: solid 2px ${({theme}) => theme.colors.darkGreen};
-  background-color: ${({theme}) => theme.colors.yellow};
-
-  & > p {
-    font-size: 12px;
-    font-family: 'Quicksand';
-  }
-`;
-
-const ResetButton = styled(Button)`
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  padding: 6px;
-  width: 40px;
-  height: 40px;
-  font-size: 16px;
-  border-radius: 4px;
-
-  svg {
-    stroke-width: 4;
-  }
-`;
+import styles from './ResultsGraph.module.css';
 
 interface GraphNode extends d3.SimulationNodeDatum {
   readonly id: WikipediaPageId;
@@ -142,17 +35,20 @@ const GraphLegend: React.FC<{
   });
 
   return (
-    <Legend>
+    <div className={styles.legend}>
       {labels.map((label, i) => (
-        <LegendItem key={i}>
-          <LegendCircle
-            fill={color(i.toString())}
-            stroke={d3.rgb(color(i.toString())).darker(2).toString()}
+        <div className={styles.legendItem} key={i}>
+          <div
+            className={styles.legendCircle}
+            style={{
+              backgroundColor: color(i.toString()),
+              borderColor: d3.rgb(color(i.toString())).darker(2).toString(),
+            }}
           />
-          <LegendLabel>{label}</LegendLabel>
-        </LegendItem>
+          <p className={styles.legendLabel}>{label}</p>
+        </div>
       ))}
-    </Legend>
+    </div>
   );
 };
 
@@ -360,21 +256,26 @@ export const ResultsGraph: React.FC<{
   }, [nodesData, linksData, paths, color]);
 
   return (
-    <GraphWrapper ref={graphWrapperRef}>
+    <div className={styles.graphWrapper} ref={graphWrapperRef}>
       <GraphLegend paths={paths} color={color} />
 
-      <Instructions>
+      <div className={styles.instructions}>
         <p>Drag to pan. Scroll to zoom.</p>
         <p>Click node to open Wikipedia page.</p>
-      </Instructions>
+      </div>
 
-      <ResetButton type="button" aria-label="Reset graph" onClick={() => resetGraphRef.current?.()}>
+      <Button
+        className={styles.resetButton}
+        type="button"
+        aria-label="Reset graph"
+        onClick={() => resetGraphRef.current?.()}
+      >
         <svg viewBox="0 0 100 100">
           <path d="m49.528 87h-0.06c-18.563 0-34.132-13.316-37.017-31.588-0.172-1.091-1.197-1.839-2.288-1.667s-1.836 1.201-1.664 2.292c3.195 20.225 20.422 34.963 40.963 34.963h0.066c11.585 0 22.714-4.672 30.542-12.814 7.451-7.751 11.311-17.963 10.869-28.751-0.952-23.211-19.169-41.394-41.474-41.394-15.237 0-29.288 8.546-36.465 21.722v-18.763c0-1.104-0.896-2-2-2s-2 0.896-2 2v25c0 1.104 0.896 2 2 2h25c1.104 0 2-0.896 2-2s-0.896-2-2-2h-20.635c6.034-13.216 19.456-21.961 34.101-21.961 20.152 0 36.613 16.497 37.476 37.557 0.397 9.688-3.067 18.861-9.755 25.818-7.078 7.361-17.156 11.586-27.659 11.586z" />
         </svg>
-      </ResetButton>
+      </Button>
 
-      <GraphSvg ref={graphRef} />
-    </GraphWrapper>
+      <svg className={styles.graphSvg} ref={graphRef} />
+    </div>
   );
 };
