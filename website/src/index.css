@@ -18,7 +18,3 @@
 body {
   background-color: var(--blue);
 }
-
-.ReactModal__Overlay {
-  z-index: 5;
-}

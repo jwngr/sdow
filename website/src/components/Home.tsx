@@ -1,5 +1,4 @@
 import React, {FormEvent, useCallback, useEffect, useRef, useState} from 'react';
-import ReactModal from 'react-modal';
 import {useLocation, useNavigate} from 'react-router-dom';
 
 import {fetchShortestPaths} from '../api';
@@ -24,8 +23,6 @@ const loadResults = () => (resultsModule ??= import('./Results'));
 
 class ResultsLoadError extends Error {}
 
-ReactModal.setAppElement('#root');
-
 const ErrorMessage: React.FC<{readonly text: string}> = ({text}) => {
   const tokens = text.split('"');
 
@@ -43,7 +40,7 @@ export const Home: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
 
-  const [showModal, setShowModal] = useState(false);
+  const aboutDialog = useRef<HTMLDialogElement>(null);
 
   const searchParamsFromUrl = new URLSearchParams(location.search);
   const [sourcePageTitle, setSourcePageTitle] = useState(searchParamsFromUrl.get('source') || '');
@@ -57,9 +54,6 @@ export const Home: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
-
-  const handleOpenModal = () => setShowModal(true);
-  const handleCloseModal = () => setShowModal(false);
 
   const runSearch = useCallback(async (source: string, target: string, requestId: number) => {
     abortControllerRef.current?.abort();
@@ -177,9 +171,17 @@ export const Home: React.FC = () => {
         }}
       />
 
-      <NavLinks handleOpenModal={handleOpenModal} />
+      <NavLinks handleOpenModal={() => aboutDialog.current?.showModal()} />
 
-      <ReactModal className={styles.modal} isOpen={showModal} onRequestClose={handleCloseModal}>
+      <dialog
+        className={styles.aboutDialog}
+        ref={aboutDialog}
+        aria-label="About Six Degrees of Wikipedia"
+        closedby="any"
+      >
+        <button type="button" aria-label="Close" onClick={() => aboutDialog.current?.close()}>
+          ×
+        </button>
         <p>
           <b>Six Degrees of Wikipedia</b> finds the shortest paths between Wikipedia pages by
           following links from one page to another. It is inspired by the concept of{' '}
@@ -202,7 +204,7 @@ export const Home: React.FC = () => {
         <p>
           Wikipedia data as of <b>December 1, 2026</b>
         </p>
-      </ReactModal>
+      </dialog>
 
       <p className={styles.prompt}>Find the shortest paths from</p>
       <form
