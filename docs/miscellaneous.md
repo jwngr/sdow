@@ -2,7 +2,6 @@
 
 ## Table of contents
 
-* [Noteworthy Searches](#noteworthy-searches)
 * [Edge Case Page Titles](#edge-case-page-titles)
 
 ## Edge case page titles
