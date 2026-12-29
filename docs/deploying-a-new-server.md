@@ -17,7 +17,10 @@ Name the VM and its dedicated service account `sdow-prod-api-YYYYMMDD-NN`, using
 ```hcl
 service_account_id = "sdow-prod-api-20261226-01"
 instance_names     = ["sdow-prod-api-20261226-01"]
+disk_size_gb       = 24
 ```
+
+Set `disk_size_gb = 24` explicitly for the new production candidate. The [example root](../infra/gcp/example/main.tf) defaults to 32 GiB. Leave the serving disk unchanged. Before promotion, check `df -h /opt/sdow` with the actual dataset installed and allow room for another dataset, a history snapshot and the downloader’s 2 GiB reserve. Keep the candidate’s disk size when reconciling the production root.
 
 Use the Wikipedia dataset date and deployment identifier for the artifact path. A deployment on December 26 using the December 1 dataset would use `20261201/20261226-01/`. These dates can differ. Existing resources keep their names until they are retired.
 
