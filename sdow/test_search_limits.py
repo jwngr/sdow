@@ -12,6 +12,7 @@ from unittest import mock
 
 from sdow import helpers
 from sdow.database import Database, _connect_searches_database
+from sdow.rust_search import RustSearchError
 
 
 class SearchLimitsTest(unittest.TestCase):
@@ -19,11 +20,30 @@ class SearchLimitsTest(unittest.TestCase):
         # Load the real routes without opening a graph or caching a mock server
         # in sys.modules for the packed graph integration tests.
         self.database = mock.Mock(wikipedia_base='https://en.wikipedia.org')
+        self.database.sdow_conn.execute.return_value.fetchall.return_value = []
         with mock.patch('sdow.database.Database', return_value=self.database):
             server = runpy.run_module('sdow.server')
         self.client = server['app'].test_client()
         self.database.fetch_page.side_effect = lambda title: (2 if title == 'B' else 1, title, False)
         self.database.compute_shortest_paths.return_value = []
+
+    def test_overridden_dataset_disables_manifest_fallback(self):
+        for variable in ('SDOW_GRAPH_PATH', 'SDOW_DATABASE'):
+            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: '/different/file'}), \
+                    mock.patch('sdow.database.Database', return_value=self.database), \
+                    mock.patch('sdow.logging_utils.dataset_date', return_value=None) as lookup:
+                runpy.run_module('sdow.server')
+                self.assertFalse(lookup.call_args.kwargs['allow_manifest'])
+
+    def test_worker_deadlines_expose_timeout_code(self):
+        for message, expected in [('Rust search deadline exceeded', 'timeout'),
+                                  ('Rust search queue deadline exceeded', 'timeout'),
+                                  ('Rust search queue is full', None)]:
+            with self.subTest(message=message):
+                self.database.compute_shortest_paths.side_effect = RustSearchError(message)
+                response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json.get('code'), expected)
 
     def test_body_boundary_with_and_without_content_length(self):
         body = b'{"source":"A","target":"B"}'.ljust(4096)

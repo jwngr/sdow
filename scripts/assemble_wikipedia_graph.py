@@ -218,6 +218,9 @@ def main():
     register_title_hash(metadata)
     metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER NOT NULL, edges INTEGER NOT NULL, sha256 TEXT NOT NULL)')
     metadata.execute('INSERT INTO packed_graph_info VALUES (?, ?, ?)', (manifest['nodes_in_id_range'], manifest['edges'], manifest['graph_sha256']))
+    # Keep the dump date with the metadata that is deployed alongside the graph.
+    metadata.execute('CREATE TABLE packed_source_info (dump_date TEXT)')
+    metadata.execute('INSERT INTO packed_source_info VALUES (?)', ((source_info or {}).get('date'),))
     metadata.commit()
     metadata.close()
     searches = sqlite3.connect(work / 'searches.sqlite')

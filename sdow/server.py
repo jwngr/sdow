@@ -12,7 +12,7 @@ from werkzeug.exceptions import HTTPException, RequestEntityTooLarge
 from sdow.database import Database
 from sdow.rust_search import RustSearchError
 from sdow.helpers import InvalidRequest, WIKIPEDIA_BATCH_SIZE, fetch_wikipedia_details, local_pages_info
-from sdow.logging_utils import RemoveRequestMetadata, deployment_versions, safe_error
+from sdow.logging_utils import RemoveRequestMetadata, dataset_date, deployment_versions, safe_error
 
 
 data_dir = os.environ.get('SDOW_DATA_DIR', '.')
@@ -23,6 +23,10 @@ versions = deployment_versions(data_dir)
 database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path),
                     searches_database=os.environ.get('SDOW_SEARCHES_DATABASE', searches_path),
                     graph_path=os.environ.get('SDOW_GRAPH_PATH', graph_path))
+active_dataset_date = dataset_date(
+    data_dir, versions, database.sdow_conn,
+    allow_manifest=(os.path.realpath(os.environ.get('SDOW_DATABASE', metadata_path)) == os.path.realpath(metadata_path)
+                    and os.path.realpath(os.environ.get('SDOW_GRAPH_PATH', graph_path)) == os.path.realpath(graph_path)))
 
 app = Flask(__name__)
 
@@ -90,9 +94,13 @@ def rust_search_error_handler(error):
       'Rust worker restart rate limit exceeded': 'restart_limit',
       'Rust graph worker exited during search': 'worker_exited',
   }
-  logging.warning({'event': 'rust_search_unavailable', 'reason': reasons.get(str(error), 'other'),
+  reason = reasons.get(str(error), 'other')
+  logging.warning({'event': 'rust_search_unavailable', 'reason': reason,
                    **safe_error(error)})
-  return jsonify({'error': 'Search could not be completed within the local resource limits. Please try again.'}), 503
+  response = {'error': 'Search could not be completed within the local resource limits. Please try again.'}
+  if reason in ('search_timeout', 'queue_timeout'):
+    response['code'] = 'timeout'
+  return jsonify(response), 503
 
 
 @app.errorhandler(InvalidRequest)
@@ -221,6 +229,7 @@ def shortest_paths_route():
   g.request_timing['path_count'] = len(paths)
 
   response = {
+      'datasetDate': active_dataset_date,
       'sourcePageTitle': source_page_title,
       'targetPageTitle': target_page_title,
       'isSourceRedirected': is_source_redirected,

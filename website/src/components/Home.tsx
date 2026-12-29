@@ -1,7 +1,8 @@
-import React, {FormEvent, useLayoutEffect, useRef, useState} from 'react';
+import React, {FormEvent, useEffect, useLayoutEffect, useRef, useState} from 'react';
 
 import {fetchShortestPaths} from '../api';
 import {submitSearch, type AppLocation} from '../navigation';
+import {reportSearch, SearchError, type SearchFailureReason} from '../searchAnalytics';
 import {getRandomPageTitle} from '../utils';
 import {Button} from './common/Button';
 import {Logo} from './common/Logo';
@@ -18,7 +19,10 @@ async function loadSearch({source, target}: AppLocation, signal: AbortSignal) {
       (response) => ({response, durationInSeconds: ((Date.now() - start) / 1000).toFixed(2)})
     ),
     import('./Results').catch(() => {
-      throw new Error('Could not load the results. Please reload the page and try again.');
+      throw new SearchError(
+        'results_load_error',
+        'Could not load the results. Please reload the page and try again.'
+      );
     }),
   ]);
   return {Results, response, durationInSeconds};
@@ -56,6 +60,12 @@ export const Home: React.FC<{location: AppLocation}> = ({location}) => {
 
   const [result, setResult] = useState<Awaited<ReturnType<typeof loadSearch>> | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const pendingReport = useRef<{
+    result?: Awaited<ReturnType<typeof loadSearch>>;
+    error?: string;
+    started: number;
+    reason?: SearchFailureReason;
+  } | null>(null);
   const isFetchingResults = location.submitted && !result && !errorMessage;
 
   useLayoutEffect(() => {
@@ -65,20 +75,63 @@ export const Home: React.FC<{location: AppLocation}> = ({location}) => {
     setTargetPageTitle(location.target);
     setResult(null);
     setErrorMessage(null);
+    pendingReport.current = null;
     if (!location.submitted) return;
 
     const controller = new AbortController();
     const {signal} = controller;
+    const started = performance.now();
     void loadSearch(location, signal).then(
       (result) => {
-        if (!signal.aborted) setResult(result);
+        if (!signal.aborted) {
+          pendingReport.current = {result, started};
+          setResult(result);
+        }
       },
       (error: unknown) => {
-        if (!signal.aborted) setErrorMessage(searchError(error));
+        if (!signal.aborted) {
+          const message = searchError(error);
+          pendingReport.current = {
+            error: message,
+            started,
+            reason: error instanceof SearchError ? error.reason : 'unknown',
+          };
+          setErrorMessage(message);
+        }
       }
     );
     return () => controller.abort();
   }, [location]);
+
+  useEffect(() => {
+    const pending = pendingReport.current;
+    if (!pending || (pending.result !== result && pending.error !== errorMessage)) return;
+    pendingReport.current = null;
+    const durationMs = performance.now() - pending.started;
+    if (pending.result) {
+      const {paths, datasetDate} = pending.result.response;
+      reportSearch(
+        paths.length
+          ? {
+              outcome: 'results_shown',
+              durationMs,
+              datasetDate,
+              degrees: paths[0].length - 1,
+              pathsReturned: paths.length,
+            }
+          : {outcome: 'no_path', durationMs, datasetDate, degrees: null, pathsReturned: 0}
+      );
+    } else {
+      reportSearch({
+        outcome: 'error',
+        durationMs,
+        datasetDate: null,
+        degrees: null,
+        pathsReturned: null,
+        failureReason: pending.reason ?? 'unknown',
+      });
+    }
+  }, [result, errorMessage]);
 
   return (
     <div>
