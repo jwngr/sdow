@@ -258,6 +258,11 @@ def stream_fast_links(conn, src, work, binary_edges=False):
                 if numeric.sub(b'', values).strip(b',; \t\r\n'):
                     raise ValueError('Unrecognized pagelinks row; refusing to omit data')
             sort.stdin.close()
+            for f, mapping in maps:
+                mapping.close(); f.close()
+            maps.clear()
+            for name in ('source.map', 'original.map', 'target.map'):
+                (work / name).unlink()
             if sort.wait(): raise RuntimeError('edge sort failed')
         except BaseException:
             sort.stdin.close()
@@ -266,8 +271,6 @@ def stream_fast_links(conn, src, work, binary_edges=False):
         finally:
             for f, mapping in maps:
                 mapping.close(); f.close()
-    for name in ('source.map', 'original.map', 'target.map'):
-        (work / name).unlink()
 
 
 def main():
