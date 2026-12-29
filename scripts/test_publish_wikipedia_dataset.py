@@ -180,13 +180,274 @@ class PublishDatasetTest(unittest.TestCase):
                 for name in publisher.PACKED])
             bucket.delete_blob.assert_called_once_with('latest/SHA256SUMS', if_generation_match=123)
 
+    def test_same_date_format_upgrade_archives_old_release_before_marker_removal(self):
+        bucket = mock.Mock()
+        current = {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(generation=123, size=100, crc32c='old-' + name)
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        bucket.list_blobs.side_effect = lambda prefix: current.values() if prefix == 'latest/' else []
+        current['latest/manifest.json'].download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v1', 'source': {'date': '20261201'},
+        }).encode()
+        files = {name: {'size': 200, 'crc32c': 'new-' + name} for name in publisher.PACKED}
+        with mock.patch.object(publisher, 'copy_once') as copy:
+            result = publisher.rotate(bucket, '20261201', files, 'sdow-packed-v3')
+        self.assertEqual(result, {key: value for key, value in current.items() if key != 'latest/SHA256SUMS'})
+        self.assertEqual(copy.call_args_list, [
+            mock.call(bucket, current['latest/' + name],
+                      'archive/20261201/' + name, 'COLDLINE')
+            for name in publisher.PACKED
+        ])
+        bucket.delete_blob.assert_called_once_with('latest/SHA256SUMS', if_generation_match=123)
+
+    def test_same_date_same_format_still_rejected(self):
+        bucket = mock.Mock()
+        current = {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(generation=123)
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        bucket.list_blobs.side_effect = lambda prefix: current.values() if prefix == 'latest/' else []
+        current['latest/manifest.json'].download_as_bytes.return_value = json.dumps({
+            'source': {'date': '20261201'},
+        }).encode()
+        with mock.patch.object(publisher, 'copy_once') as copy:
+            with self.assertRaisesRegex(ValueError, 'newer'):
+                publisher.rotate(bucket, '20261201', {}, 'sdow-packed-v1')
+        copy.assert_not_called()
+        bucket.delete_blob.assert_not_called()
+
+    def test_same_date_format_downgrade_is_rejected(self):
+        bucket = mock.Mock()
+        current = {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(generation=123)
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        bucket.list_blobs.side_effect = lambda prefix: current.values() if prefix == 'latest/' else []
+        current['latest/manifest.json'].download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v3', 'source': {'date': '20261201'},
+        }).encode()
+        with mock.patch.object(publisher, 'copy_once') as copy:
+            with self.assertRaisesRegex(ValueError, 'newer'):
+                publisher.rotate(bucket, '20261201', {}, 'sdow-packed-v2')
+        copy.assert_not_called()
+        bucket.delete_blob.assert_not_called()
+
+    def test_markerless_same_date_downgrade_is_not_a_resumable_upgrade(self):
+        bucket = mock.Mock()
+        current, archive = {}, {}
+        prefix = 'archive/20261201/sdow-packed-v3/'
+        for name in publisher.PACKED:
+            old = mock.Mock(size=100, crc32c='old-' + name)
+            old.name = prefix + name
+            archive[old.name] = old
+            latest = mock.Mock(generation=124, size=100, crc32c='old-' + name)
+            latest.name = 'latest/' + name
+            if name != 'SHA256SUMS':
+                current[latest.name] = latest
+        manifest = mock.Mock(size=100, crc32c='old-manifest')
+        manifest.name = prefix + 'manifest.json'
+        manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v3', 'source': {'date': '20261201'},
+        }).encode()
+        archive[manifest.name] = manifest
+        checksum = mock.Mock()
+        checksum.name = prefix + 'SHA256SUMS'
+        archive[checksum.name] = checksum
+        bucket.list_blobs.side_effect = lambda prefix: (current.values() if prefix == 'latest/'
+                                                        else archive.values())
+        files = {name: {'size': 200, 'crc32c': 'new-' + name} for name in publisher.PACKED}
+        with self.assertRaisesRegex(ValueError, 'newer'):
+            publisher.rotate(bucket, '20261201', files, 'sdow-packed-v2')
+
+    def test_markerless_empty_latest_rejects_newer_completed_archive(self):
+        bucket = mock.Mock()
+        archive = {}
+        prefix = 'archive/20270101/'
+        for name in publisher.PACKED:
+            obj = mock.Mock(size=100, crc32c='old-' + name)
+            obj.name = prefix + name
+            archive[obj.name] = obj
+        manifest = mock.Mock()
+        manifest.name = prefix + 'manifest.json'
+        manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v3', 'source': {'date': '20270101'},
+        }).encode()
+        archive[manifest.name] = manifest
+        bucket.list_blobs.side_effect = lambda prefix: [] if prefix == 'latest/' else archive.values()
+        with self.assertRaisesRegex(ValueError, 'newer'):
+            publisher.rotate(bucket, '20261201', {}, 'sdow-packed-v3')
+
+    def test_markerless_target_only_rejects_archived_same_version(self):
+        bucket = mock.Mock()
+        current, archive = {}, {}
+        archive_prefix = 'archive/20261201/sdow-packed-v3/'
+        files = {name: {'size': 200, 'crc32c': 'new-' + name} for name in publisher.PACKED}
+        for name in publisher.PACKED:
+            archived = mock.Mock(size=100, crc32c='old-' + name)
+            archived.name = archive_prefix + name
+            archive[archived.name] = archived
+            if name != 'SHA256SUMS':
+                latest = mock.Mock(generation=124, size=files[name]['size'], crc32c=files[name]['crc32c'])
+                latest.name = 'latest/' + name
+                current[latest.name] = latest
+        manifest = mock.Mock()
+        manifest.name = archive_prefix + 'manifest.json'
+        manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v3', 'source': {'date': '20261201'},
+        }).encode()
+        archive[manifest.name] = manifest
+        bucket.list_blobs.side_effect = lambda prefix: (current.values() if prefix == 'latest/'
+                                                        else archive.values())
+        with self.assertRaisesRegex(ValueError, 'newer'):
+            publisher.rotate(bucket, '20261201', files, 'sdow-packed-v3')
+
+    def test_markerless_empty_latest_can_start_after_older_archive(self):
+        bucket = mock.Mock()
+        archive = {}
+        prefix = 'archive/20261101/'
+        for name in publisher.PACKED:
+            obj = mock.Mock(size=100, crc32c='old-' + name)
+            obj.name = prefix + name
+            archive[obj.name] = obj
+        manifest = mock.Mock()
+        manifest.name = prefix + 'manifest.json'
+        manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v3', 'source': {'date': '20261101'},
+        }).encode()
+        archive[manifest.name] = manifest
+        checksum = mock.Mock()
+        checksum.name = prefix + 'SHA256SUMS'
+        archive[checksum.name] = checksum
+        bucket.list_blobs.side_effect = lambda prefix: [] if prefix == 'latest/' else archive.values()
+        self.assertEqual(publisher.rotate(bucket, '20261201', {}, 'sdow-packed-v3'), {})
+
+    def test_remote_manifest_format_is_allowlisted_before_archive_path_use(self):
+        archived = mock.Mock()
+        archived.download_as_bytes.return_value = json.dumps({
+            'format': '../../latest', 'source': {'date': '20261201'},
+        }).encode()
+        archive = {'archive/20261201/manifest.json': archived}
+        with self.assertRaisesRegex(ValueError, 'Unsupported packed graph format'):
+            publisher._archive_prefix(mock.Mock(), archive, '20261201', 'sdow-packed-v1')
+
+    def test_publish_format_is_allowlisted(self):
+        bucket = mock.Mock()
+        with self.assertRaisesRegex(ValueError, 'Unsupported packed graph format'):
+            publisher.rotate(bucket, '20261201', {}, '../../latest')
+        bucket.reload.assert_not_called()
+
+    def test_same_date_upgrade_uses_scoped_archive_if_flat_date_is_other_format(self):
+        bucket = mock.Mock()
+        current, archive = {}, {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(generation=123)
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        flat_manifest = mock.Mock()
+        flat_manifest.name = 'archive/20261201/manifest.json'
+        flat_manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v3', 'source': {'date': '20261201'},
+        }).encode()
+        archive[flat_manifest.name] = flat_manifest
+        bucket.list_blobs.side_effect = lambda prefix: (current.values() if prefix == 'latest/'
+                                                        else archive.values())
+        current['latest/manifest.json'].download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v1', 'source': {'date': '20261201'},
+        }).encode()
+        with mock.patch.object(publisher, 'copy_once') as copy:
+            publisher.rotate(bucket, '20261201', {}, 'sdow-packed-v3')
+        self.assertEqual([call.args[2] for call in copy.call_args_list], [
+            'archive/20261201/sdow-packed-v1/' + name for name in publisher.PACKED
+        ])
+
+    def test_same_date_archive_conflict_keeps_latest_marker(self):
+        bucket = mock.Mock()
+        current = {}
+        for name in publisher.PACKED:
+            obj = mock.Mock(generation=123)
+            obj.name = 'latest/' + name
+            current[obj.name] = obj
+        bucket.list_blobs.side_effect = lambda prefix: current.values() if prefix == 'latest/' else []
+        current['latest/manifest.json'].download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v1', 'source': {'date': '20261201'},
+        }).encode()
+        with mock.patch.object(publisher, 'copy_once', side_effect=ValueError('conflicting archive')):
+            with self.assertRaisesRegex(ValueError, 'conflicting archive'):
+                publisher.rotate(bucket, '20261201', {}, 'sdow-packed-v3')
+        bucket.delete_blob.assert_not_called()
+
+    def test_markerless_same_date_upgrade_resumes_only_prior_or_target_files(self):
+        bucket = mock.Mock()
+        current, archive = {}, {}
+        names = publisher.PACKED
+        previous_prefix = 'archive/20261201/sdow-packed-v1/'
+        for name in names:
+            old = mock.Mock(size=100, crc32c='old-' + name)
+            old.name = previous_prefix + name
+            archive[old.name] = old
+            value = ('new-' + name, 200) if name == 'graph.bin.gz' else ('old-' + name, 100)
+            latest = mock.Mock(generation=124, size=value[1], crc32c=value[0])
+            latest.name = 'latest/' + name
+            if name != 'SHA256SUMS':
+                current[latest.name] = latest
+        manifest = mock.Mock()
+        manifest.name = previous_prefix + 'manifest.json'
+        manifest.size, manifest.crc32c = 100, 'old-manifest.json'
+        manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v1', 'source': {'date': '20261201'},
+        }).encode()
+        archive[manifest.name] = manifest
+        checksum = mock.Mock()
+        checksum.name = previous_prefix + 'SHA256SUMS'
+        archive[checksum.name] = checksum
+        bucket.list_blobs.side_effect = lambda prefix: (current.values() if prefix == 'latest/'
+                                                        else archive.values())
+        files = {name: {'size': 200, 'crc32c': 'new-' + name} for name in names}
+        with mock.patch.object(publisher, 'verify_copy') as verify:
+            result = publisher.rotate(bucket, '20261201', files, 'sdow-packed-v3')
+        self.assertEqual(result, current)
+        verify.assert_called_once_with(files['graph.bin.gz'], current['latest/graph.bin.gz'], 'STANDARD')
+        bucket.delete_blob.assert_not_called()
+
+    def test_markerless_upgrade_refuses_unrelated_current_bytes(self):
+        bucket = mock.Mock()
+        current, archive = {}, {}
+        prefix = 'archive/20261201/sdow-packed-v1/'
+        for name in publisher.PACKED:
+            old = mock.Mock(size=100, crc32c='old-' + name)
+            old.name = prefix + name
+            archive[old.name] = old
+            latest = mock.Mock(generation=124, size=500, crc32c='unknown')
+            latest.name = 'latest/' + name
+            if name != 'SHA256SUMS':
+                current[latest.name] = latest
+        manifest = mock.Mock()
+        manifest.name = prefix + 'manifest.json'
+        manifest.size, manifest.crc32c = 100, 'old-manifest.json'
+        manifest.download_as_bytes.return_value = json.dumps({
+            'format': 'sdow-packed-v1', 'source': {'date': '20261201'},
+        }).encode()
+        archive[manifest.name] = manifest
+        checksum = mock.Mock()
+        checksum.name = prefix + 'SHA256SUMS'
+        archive[checksum.name] = checksum
+        bucket.list_blobs.side_effect = lambda prefix: (current.values() if prefix == 'latest/'
+                                                        else archive.values())
+        files = {name: {'size': 200, 'crc32c': 'new-' + name} for name in publisher.PACKED}
+        with self.assertRaisesRegex(ValueError, 'neither the archived release nor this publish'):
+            publisher.rotate(bucket, '20261201', files, 'sdow-packed-v3')
+
     def test_refuses_unknown_partial_upload(self):
         bucket = mock.Mock()
         obj = mock.Mock()
         obj.name = 'latest/graph.bin.gz'
         bucket.list_blobs.side_effect = lambda prefix: [obj] if prefix == 'latest/' else []
         with mock.patch.object(publisher, 'open_bucket', return_value=bucket):
-            with self.assertRaisesRegex(ValueError, 'conflicting'):
+            with self.assertRaisesRegex(ValueError, 'newer'):
                 publisher.publish(self.root, 'example', 'billing')
         bucket.blob.assert_not_called()
 

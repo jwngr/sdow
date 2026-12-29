@@ -56,7 +56,7 @@ Keep the graph and metadata together. Check the dump date in `manifest.json`. Th
 
 ### All releases
 
-Each new packed release replaces `latest/`. Previous packed releases move to `archive/YYYYMMDD/` and use the same checksum procedure. The 37 historical SQLite exports use the [older schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
+Each new packed release replaces `latest/`. Previous packed releases move to `archive/YYYYMMDD/` and use the same checksum procedure. When a date already contains a different packed graph format, the additional release is stored under `archive/YYYYMMDD/<format>/`. The 37 historical SQLite exports use the [older schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
 
 <details>
 <summary>Browse all 38 releases, newest first</summary>

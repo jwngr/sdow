@@ -27,6 +27,7 @@ TABLES = {
     'packed_dataset_info': ['wiki'],
     'packed_graph_info': ['nodes', 'edges', 'sha256'],
 }
+GRAPH_FORMATS = ('sdow-packed-v1', 'sdow-packed-v2', 'sdow-packed-v3')
 
 
 def sha256(path):
@@ -98,7 +99,55 @@ def fingerprint(path):
     return dict(size=path.stat().st_size, crc32c=base64.b64encode(checksum.digest()).decode())
 
 
-def rotate(bucket, date, files):
+def _release_info(obj):
+    manifest = json.loads(obj.download_as_bytes())
+    release_date = check_date(manifest['source']['date'])
+    graph_format = manifest.get('format', 'sdow-packed-v1')
+    if graph_format not in GRAPH_FORMATS:
+        raise ValueError('Unsupported packed graph format in manifest')
+    return release_date, graph_format
+
+
+def _archive_prefix(bucket, archive, date, graph_format):
+    """Keep the historical date-only path when it is empty or already this release."""
+    flat = f'archive/{date}/'
+    flat_objects = {key: obj for key, obj in archive.items() if key.startswith(flat)}
+    if not flat_objects:
+        return flat
+    archived_manifest = flat_objects.get(flat + 'manifest.json')
+    if archived_manifest is not None:
+        archived_date, archived_format = _release_info(archived_manifest)
+        if archived_date == date and archived_format == graph_format:
+            return flat
+    return f'archive/{date}/{graph_format}/'
+
+
+def _completed_archives(archive):
+    """Return completed archive releases as (date, format, prefix) tuples."""
+    releases = []
+    for key, obj in archive.items():
+        if not key.endswith('/SHA256SUMS'):
+            continue
+        prefix = key[:-len('SHA256SUMS')]
+        manifest = archive.get(prefix + 'manifest.json')
+        if manifest is None:
+            raise ValueError('Incomplete archived dataset')
+        date, graph_format = _release_info(manifest)
+        releases.append((date, graph_format, prefix))
+    return releases
+
+
+def _assert_after_archives(releases, date, graph_format):
+    target_version = GRAPH_FORMATS.index(graph_format)
+    for release_date, archived_format, _ in releases:
+        if (release_date > date or
+                (release_date == date and GRAPH_FORMATS.index(archived_format) >= target_version)):
+            raise ValueError('Publish a newer dataset')
+
+
+def rotate(bucket, date, files, graph_format='sdow-packed-v1'):
+    if graph_format not in GRAPH_FORMATS:
+        raise ValueError('Unsupported packed graph format for publish')
     bucket.reload()
     if not bucket.iam_configuration.uniform_bucket_level_access_enabled:
         raise ValueError('Expected uniform bucket-level access')
@@ -109,27 +158,62 @@ def rotate(bucket, date, files):
     if marker is not None:
         if len(current) != len(PACKED):
             raise ValueError('Incomplete published dataset')
-        manifest = json.loads(current['latest/manifest.json'].download_as_bytes())
-        previous = check_date(manifest['source']['date'])
-        if previous >= date:
+        previous, previous_format = _release_info(current['latest/manifest.json'])
+        if previous > date or (previous == date and
+                               GRAPH_FORMATS.index(previous_format) >= GRAPH_FORMATS.index(graph_format)):
             raise ValueError('Publish a newer dataset')
+        archive = inventory(bucket, 'archive/')
+        _assert_after_archives(_completed_archives(archive), date, graph_format)
+        prefix = _archive_prefix(bucket, archive, previous, previous_format)
         for name in PACKED:
-            copy_once(bucket, current['latest/' + name], f'archive/{previous}/{name}', 'COLDLINE')
+            copy_once(bucket, current['latest/' + name], prefix + name, 'COLDLINE')
         # A missing checksum file tells readers to retry during the short switch.
         bucket.delete_blob(marker.name, if_generation_match=marker.generation)
         del current[marker.name]
     else:
-        # A retry may see a mix of the last archived release and this build.
         archive = inventory(bucket, 'archive/')
-        dates = [key.split('/')[1] for key in archive if key.endswith('/SHA256SUMS')]
-        previous = max(dates, default='')
-        if previous >= date:
-            raise ValueError('Publish a newer dataset')
-        for key, obj in current.items():
-            name = key.split('/')[1]
-            old = archive.get(f'archive/{previous}/{name}')
-            if not old or old.crc32c != obj.crc32c or old.size != obj.size:
+        releases = _completed_archives(archive)
+        _assert_after_archives(releases, date, graph_format)
+        if not current:
+            return current
+        if all(key.split('/')[1] in files and
+               files[key.split('/')[1]]['size'] == obj.size and
+               files[key.split('/')[1]]['crc32c'] == obj.crc32c
+               for key, obj in current.items()):
+            for key, obj in current.items():
+                name = key.split('/')[1]
                 verify_copy(files[name], obj, 'STANDARD')
+            return current
+        # A retry may see a mix of the last archived release and this build.
+        prior = [release for release in releases
+                 if release[0] < date or (release[0] == date and
+                                          GRAPH_FORMATS.index(release[1]) < GRAPH_FORMATS.index(graph_format))]
+        if not prior:
+            # A markerless latest/ with no completed prior archive is not a resumable switch.
+            raise ValueError('Publish a newer dataset')
+        resumed = False
+        for previous, previous_format, prefix in sorted(prior, reverse=True):
+            archived_files = {name: archive.get(prefix + name) for name in PACKED}
+            if any(obj is None for obj in archived_files.values()):
+                continue
+            matches = True
+            for key, obj in current.items():
+                name = key.split('/')[1]
+                old = archived_files[name]
+                is_prior = old.crc32c == obj.crc32c and old.size == obj.size
+                is_target = files[name]['crc32c'] == obj.crc32c and files[name]['size'] == obj.size
+                if not (is_prior or is_target):
+                    matches = False
+                    break
+            if matches:
+                resumed = True
+                for key, obj in current.items():
+                    name = key.split('/')[1]
+                    if files[name]['crc32c'] == obj.crc32c and files[name]['size'] == obj.size:
+                        verify_copy(files[name], obj, 'STANDARD')
+                break
+        if not resumed:
+            raise ValueError('Latest dataset is neither the archived release nor this publish')
     return current
 
 
@@ -156,7 +240,8 @@ def publish(dataset, bucket, billing_project):
                 raise ValueError('Dataset changed while compressing: ' + name)
         files = {name: fingerprint(root / name) for name in PACKED}
         remote = open_bucket(bucket, billing_project)
-        current = rotate(remote, date, files)
+        graph_format = json.loads(manifest).get('format', 'sdow-packed-v1')
+        current = rotate(remote, date, files, graph_format)
         for name in PACKED:
             key = 'latest/' + name
             existing = current.get(key)
