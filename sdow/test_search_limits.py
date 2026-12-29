@@ -26,6 +26,14 @@ class SearchLimitsTest(unittest.TestCase):
         self.database.fetch_page.side_effect = lambda title: (2 if title == 'B' else 1, title, False)
         self.database.compute_shortest_paths.return_value = []
 
+    def test_overridden_dataset_disables_manifest_fallback(self):
+        for variable in ('SDOW_GRAPH_PATH', 'SDOW_DATABASE'):
+            with self.subTest(variable=variable), mock.patch.dict(os.environ, {variable: '/different/file'}), \
+                    mock.patch('sdow.database.Database', return_value=self.database), \
+                    mock.patch('sdow.logging_utils.dataset_date', return_value=None) as lookup:
+                runpy.run_module('sdow.server')
+                self.assertFalse(lookup.call_args.kwargs['allow_manifest'])
+
     def test_body_boundary_with_and_without_content_length(self):
         body = b'{"source":"A","target":"B"}'.ljust(4096)
         streamed = {'CONTENT_LENGTH': '', 'wsgi.input_terminated': True}

@@ -23,7 +23,10 @@ versions = deployment_versions(data_dir)
 database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path),
                     searches_database=os.environ.get('SDOW_SEARCHES_DATABASE', searches_path),
                     graph_path=os.environ.get('SDOW_GRAPH_PATH', graph_path))
-active_dataset_date = dataset_date(data_dir, versions, database.sdow_conn)
+active_dataset_date = dataset_date(
+    data_dir, versions, database.sdow_conn,
+    allow_manifest=(os.path.realpath(os.environ.get('SDOW_DATABASE', metadata_path)) == os.path.realpath(metadata_path)
+                    and os.path.realpath(os.environ.get('SDOW_GRAPH_PATH', graph_path)) == os.path.realpath(graph_path)))
 
 app = Flask(__name__)
 

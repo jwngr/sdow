@@ -26,6 +26,7 @@ class LoggingPrivacyTest(unittest.TestCase):
             manifest = data / 'manifest.json'
             manifest.write_text(json.dumps({'graph_sha256': 'b' * 64, 'source': {'date': '20261201'}}))
             self.assertEqual(dataset_date(data, versions), '2026-12-01')
+            self.assertIsNone(dataset_date(data, versions, allow_manifest=False))
             self.assertIsNone(dataset_date(data, {'graph_sha256': 'c' * 64}))
             self.assertIsNone(dataset_date(data, {}))
             manifest.write_text(json.dumps({'graph_sha256': 'b' * 64, 'source': {'date': '20261301'}}))

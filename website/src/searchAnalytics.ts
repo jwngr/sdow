@@ -29,34 +29,8 @@ export class SearchError extends Error {
   }
 }
 
-interface Beacon {
-  init: (options: {site: string; capture: false; context: false}) => void;
-  track: (name: string, attrs: Record<string, string | number>) => Promise<boolean>;
-}
-declare global {
-  interface Window {
-    beacon?: Beacon;
-  }
-}
-
-let beaconReady: Promise<Beacon | null> | undefined;
-function loadBeacon(): Promise<Beacon | null> {
-  if (location.origin !== 'https://www.sixdegreesofwikipedia.com') return Promise.resolve(null);
-  return (beaconReady ??= new Promise((resolve) => {
-    const script = document.createElement('script');
-    script.src = 'https://runbeacon.dev/v1/beacon.js';
-    script.referrerPolicy = 'no-referrer';
-    script.onload = () => {
-      const beacon = window.beacon;
-      beacon?.init({site: 'da9db9ca-6987-4c94-a2e8-045e2c92dd04', capture: false, context: false});
-      resolve(beacon ?? null);
-    };
-    script.onerror = () => resolve(null);
-    document.head.appendChild(script);
-  }));
-}
-
 export function reportSearch(attempt: SearchAttempt): void {
+  if (location.origin !== 'https://www.sixdegreesofwikipedia.com') return;
   // The browser collector accepts scalar values only; missing data is omitted.
   const attrs: Record<string, string | number> = {
     outcome: attempt.outcome,
@@ -66,7 +40,17 @@ export function reportSearch(attempt: SearchAttempt): void {
   if (attempt.degrees !== null) attrs.degrees = attempt.degrees;
   if (attempt.pathsReturned !== null) attrs.pathsReturned = attempt.pathsReturned;
   if (attempt.outcome === 'error') attrs.failureReason = attempt.failureReason;
-  void loadBeacon()
-    .then((beacon) => beacon?.track('search', attrs))
-    .catch(() => undefined);
+  // The pageview SDK adds browser context. Send the allowlisted search event
+  // directly so it stays independent of that SDK's initialization and context.
+  void fetch('https://runbeacon.dev/api/v1/events', {
+    method: 'POST',
+    headers: {'Content-Type': 'text/plain'},
+    body: JSON.stringify({
+      site: 'da9db9ca-6987-4c94-a2e8-045e2c92dd04',
+      events: [{name: 'search', attrs}],
+    }),
+    keepalive: true,
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  }).catch(() => undefined);
 }

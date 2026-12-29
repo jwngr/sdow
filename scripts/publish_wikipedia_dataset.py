@@ -70,6 +70,8 @@ def validate(dataset):
                 require_title_index(db)
             if 'unicode_title_keys' in tables:
                 expected['unicode_title_keys'] = ['title_key', 'page_id']
+            if 'packed_source_info' in tables:
+                expected['packed_source_info'] = ['dump_date']
             if tables != set(expected):
                 raise ValueError('Metadata contains unexpected tables; refusing public upload')
             for table, columns in expected.items():
@@ -77,6 +79,8 @@ def validate(dataset):
                     raise ValueError(f'Unexpected columns in {table}')
             if db.execute('SELECT wiki FROM packed_dataset_info').fetchall() != [('enwiki',)]:
                 raise ValueError('Metadata wiki does not match')
+            if 'packed_source_info' in tables and db.execute('SELECT dump_date FROM packed_source_info').fetchall() != [(date,)]:
+                raise ValueError('Metadata dump date does not match manifest')
             if db.execute('SELECT nodes, edges, sha256 FROM packed_graph_info').fetchall() != [(graph.nodes, graph.edges, digest)]:
                 raise ValueError('Graph and metadata do not match')
         if (manifest['graph_sha256'], manifest['nodes_in_id_range'], manifest['edges']) != (digest, graph.nodes, graph.edges):

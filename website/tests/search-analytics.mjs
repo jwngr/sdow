@@ -34,19 +34,30 @@ const success = {
 
 async function runCase(response, expected) {
   const page = await browser.newPage({serviceWorkers: 'block'});
-  await page.addInitScript(() => { window.recordedSearches = []; });
+  let receive;
+  let count = 0;
+  const received = new Promise((resolve) => { receive = resolve; });
   await page.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.origin === 'https://www.sixdegreesofwikipedia.com') {
       const response = await route.fetch({url: origin + url.pathname + url.search});
       return route.fulfill({response});
     }
-    if (url.origin === 'https://runbeacon.dev') {
-      return route.fulfill({contentType: 'text/javascript', body: `window.beacon={init(x){window.beaconOptions=x},track(name,attrs){window.recordedSearches.push({name,attrs});return Promise.resolve(true)}}`});
+    if (url.origin === 'https://runbeacon.dev' && url.pathname === '/api/v1/events') {
+      count++;
+      const selector = expected?.outcome === 'error' ? 'p[class*="errorMessage"]' : expected?.outcome === 'no_path' ? 'text=No path' : 'text=Individual paths';
+      assert.equal(await page.locator(selector).first().isVisible(), true, 'Result must render before reporting');
+      receive(route.request().postDataJSON());
+      return route.fulfill({json: {results: [{status: 'accepted'}]}, headers: {'Access-Control-Allow-Origin': '*'}});
     }
+    if (url.origin === 'https://runbeacon.dev') return route.fulfill({contentType: 'text/javascript', body: 'window.beacon = {track() { throw new Error("Unexpected SDK event") }};'});
     if (url.pathname === '/paths') {
       if (route.request().method() === 'OPTIONS') return route.fulfill({status: 204, headers: {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type'}});
       if (response === 'network') return route.abort('failed');
+      if (response === 'cancel') {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return route.fulfill({json: success, headers: {'Access-Control-Allow-Origin': '*'}}).catch(() => undefined);
+      }
       return route.fulfill({status: response.status ?? 200, json: response.body, headers: {'Access-Control-Allow-Origin': '*'}});
     }
     if (url.pathname === '/details') return route.fulfill({json: {pages: {}}, headers: {'Access-Control-Allow-Origin': '*'}});
@@ -56,13 +67,18 @@ async function runCase(response, expected) {
   const fields = page.getByRole('combobox');
   await fields.first().fill('Earth');
   await fields.last().fill('Sun');
-  await page.getByRole('button', {name: 'Go!'}).click();
-  await page.waitForFunction(() => window.recordedSearches.length === 1);
-  const {events, options} = await page.evaluate(() => ({events: window.recordedSearches, options: window.beaconOptions}));
+  await Promise.all([page.waitForRequest((request) => request.url().endsWith('/paths') && request.method() === 'POST'), page.getByRole('button', {name: 'Go!'}).click()]);
+  if (response === 'cancel') {
+    await page.getByAltText('Six Degrees of Wikipedia Logo').click();
+    await page.waitForTimeout(800);
+    assert.equal(count, 0, 'Canceled search must not report an error');
+    await page.close();
+    return;
+  }
+  const {events, site} = await Promise.race([received, new Promise((_, reject) => setTimeout(() => reject(new Error('Missing search event')), 5000))]);
+  assert.equal(site, 'da9db9ca-6987-4c94-a2e8-045e2c92dd04');
   assert.equal(events[0].name, 'search');
   assert.deepEqual({...events[0].attrs, durationMs: 0}, {...expected, durationMs: 0});
-  assert.equal(options.capture, false);
-  assert.equal(options.context, false);
   await page.close();
 }
 
@@ -70,9 +86,15 @@ try {
   await runCase({body: success}, {outcome: 'results_shown', datasetDate: '2026-12-01', degrees: 2, pathsReturned: 1});
   await runCase({body: {...success, paths: [], pages: []}}, {outcome: 'no_path', datasetDate: '2026-12-01', pathsReturned: 0});
   await runCase({status: 429, body: {error: 'busy'}}, {outcome: 'error', failureReason: 'rate_limited'});
+  await runCase({status: 413, body: {error: 'too large'}}, {outcome: 'error', failureReason: 'invalid_input'});
   await runCase({status: 503, body: {error: 'unavailable'}}, {outcome: 'error', failureReason: 'service_unavailable'});
+  await runCase({status: 502, body: {error: 'gateway'}}, {outcome: 'error', failureReason: 'service_unavailable'});
+  await runCase({status: 504, body: {error: 'timeout'}}, {outcome: 'error', failureReason: 'timeout'});
   await runCase({body: {paths: 'invalid'}}, {outcome: 'error', failureReason: 'unexpected_response'});
+  await runCase({body: {...success, pages: {}}}, {outcome: 'error', failureReason: 'unexpected_response'});
+  await runCase({body: {...success, pages: {...success.pages, 2: {title: 'Moon'}}}}, {outcome: 'error', failureReason: 'unexpected_response'});
   await runCase('network', {outcome: 'error', failureReason: 'network_error'});
+  await runCase('cancel');
   console.log('Search analytics browser cases passed');
 } finally {
   await browser.close();

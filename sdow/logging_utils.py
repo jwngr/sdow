@@ -31,7 +31,7 @@ def deployment_versions(data_dir):
     return {}
 
 
-def dataset_date(data_dir, versions, metadata=None):
+def dataset_date(data_dir, versions, metadata=None, *, allow_manifest=True):
   """Return the date in deployed metadata or a graph-matched manifest."""
   try:
     if metadata is not None:
@@ -40,6 +40,8 @@ def dataset_date(data_dir, versions, metadata=None):
         return datetime.strptime(rows[0][0], '%Y%m%d').date().isoformat()
   except (sqlite3.Error, ValueError):
     pass
+  if not allow_manifest:
+    return None
   try:
     manifest = json.loads((Path(data_dir) / 'manifest.json').read_text())
     digest = versions.get('graph_sha256')

@@ -68,6 +68,8 @@ class DeploymentTest(unittest.TestCase):
         self.assertIn('client_max_body_size 4k;', paths)
         self.assertIn('limit_conn sdow_active 2;', paths)
         self.assertIn('limit_conn_status 503;', paths)
+        self.assertIn('error_page 502 = @search_bad_gateway;', paths)
+        self.assertIn('error_page 504 = @search_timeout;', paths)
         details = conf.split('location = /details {', 1)[1].split('}', 1)[0]
         self.assertIn('client_max_body_size 4k;', details)
         self.assertIn('limit_req zone=sdow_details burst=2 nodelay;', details)
@@ -86,6 +88,12 @@ class DeploymentTest(unittest.TestCase):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
                 received.append(body)
+                if body == b'badgateway':
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    return
+                if body == b'timeout':
+                    time.sleep(2)
+                    return
                 if body == b'hold':
                     active.wait()
                     release.wait(timeout=8)
@@ -140,6 +148,9 @@ class DeploymentTest(unittest.TestCase):
             with socket.socket() as sock:
                 sock.bind(('127.0.0.1', 0))
                 port = sock.getsockname()[1]
+            with socket.socket() as sock:
+                sock.bind(('127.0.0.1', 0))
+                timeout_port = sock.getsockname()[1]
             conf = (GCP / 'nginx-https.conf').read_text()
             # Expose the rate decision only in the fixture so the test needs no timing threshold.
             conf = conf.replace('listen 443 ssl;', f'listen 127.0.0.1:{port} ssl;\n'
@@ -148,6 +159,12 @@ class DeploymentTest(unittest.TestCase):
             conf = conf.replace('/etc/sdow/tls/current/fullchain.pem', str(cert))
             conf = conf.replace('/etc/sdow/tls/current/privkey.pem', str(key))
             conf = conf.replace('127.0.0.1:8000', f'127.0.0.1:{backend.server_port}')
+            # A second copy of the real server exercises /paths with a short
+            # timeout without changing the long-running concurrency tests.
+            server_start = conf.index('\nserver {')
+            timeout_server = conf[server_start:].replace(f'127.0.0.1:{port} ssl', f'127.0.0.1:{timeout_port} ssl', 1)
+            timeout_server = timeout_server.replace('proxy_read_timeout 65s;', 'proxy_read_timeout 1s;', 1)
+            conf += timeout_server
             conf = conf.replace('/var/lib/sdow-control/unhealthy', str(root / 'unhealthy'))
             # Simulate independent clients on the same loopback address in this fixture only.
             conf = conf.replace('POST $binary_remote_addr;', 'POST "$binary_remote_addr:$http_x_test_client";')
@@ -178,8 +195,8 @@ class DeploymentTest(unittest.TestCase):
             self.addCleanup(stop_nginx)
             context = ssl._create_unverified_context()
 
-            def request(path, body=None, client='default', method=None, expected_limit=None):
-                conn = http.client.HTTPSConnection('127.0.0.1', port, context=context, timeout=6)
+            def request(path, body=None, client='default', method=None, expected_limit=None, target_port=None):
+                conn = http.client.HTTPSConnection('127.0.0.1', target_port or port, context=context, timeout=6)
                 try:
                     headers = {'Origin': 'https://example.org', 'X-Test-Client': client}
                     if method == 'OPTIONS':
@@ -229,6 +246,8 @@ class DeploymentTest(unittest.TestCase):
             self.assertEqual(request('/paths', [b'x' * 4096, b'x'], 'chunked'), 413)
             self.assertEqual(received, [b'x' * 4096])
             self.assertEqual(request('/paths', b'unavailable', 'upstream'), 503)
+            self.assertEqual(request('/paths', b'badgateway', 'gateway'), 502)
+            self.assertEqual(request('/paths', b'timeout', 'timeout', target_port=timeout_port), 504)
 
             # A preflight and its JSON POST should spend just one search token.
             self.assertEqual(request('/paths', client='browser', method='OPTIONS'), 200)

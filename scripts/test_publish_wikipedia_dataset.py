@@ -32,6 +32,22 @@ class PublishDatasetTest(unittest.TestCase):
                 INSERT INTO packed_dataset_info VALUES ('enwiki');''')
             db.execute('INSERT INTO packed_graph_info VALUES (1, 0, ?)', (digest,))
 
+    def test_source_date_matches_manifest_when_present(self):
+        self.assertEqual(publisher.validate(self.root)[0], '20261201')
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.execute('CREATE TABLE packed_source_info(dump_date TEXT)')
+            db.execute("INSERT INTO packed_source_info VALUES ('20261201')")
+        self.assertEqual(publisher.validate(self.root)[0], '20261201')
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.execute("UPDATE packed_source_info SET dump_date = '20261101'")
+        with self.assertRaisesRegex(ValueError, 'dump date does not match'):
+            publisher.validate(self.root)
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.execute("UPDATE packed_source_info SET dump_date = '20261201'")
+            db.execute("INSERT INTO packed_source_info VALUES ('20261201')")
+        with self.assertRaisesRegex(ValueError, 'dump date does not match'):
+            publisher.validate(self.root)
+
     def test_compact_metadata_is_accepted(self):
         with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
             from sdow.title_hash import register_title_hash

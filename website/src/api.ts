@@ -19,9 +19,9 @@ interface FetchShortestPathsResponse {
 }
 
 function responseFailure(status: number): SearchFailureReason {
-  if (status === 400) return 'invalid_input';
+  if (status === 400 || status === 413) return 'invalid_input';
   if (status === 429) return 'rate_limited';
-  if (status === 503) return 'service_unavailable';
+  if (status === 502 || status === 503) return 'service_unavailable';
   if (status === 504) return 'timeout';
   if (status >= 500) return 'server_error';
   return 'unknown';
@@ -94,6 +94,20 @@ export async function fetchShortestPaths({
     typeof pathsData.targetPageTitle !== 'string' ||
     typeof pathsData.isSourceRedirected !== 'boolean' ||
     typeof pathsData.isTargetRedirected !== 'boolean'
+  ) {
+    throw new SearchError(
+      'unexpected_response',
+      'Could not read the search results. Please try again.'
+    );
+  }
+
+  if (
+    pathsData.paths.some((path) =>
+      path.some((id: number) => {
+        const page = pathsData.pages[String(id)];
+        return !page || typeof page.title !== 'string' || typeof page.url !== 'string';
+      })
+    )
   ) {
     throw new SearchError(
       'unexpected_response',
