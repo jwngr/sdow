@@ -55,18 +55,6 @@ def file_hash(path):
 
 
 def validate_samples(work, graph):
-  def contains(direction, node, target):
-    if node < 0 or node >= graph.nodes or target < 0 or target >= graph.nodes:
-      return False
-    low, high, base = graph._range(direction, node)
-    end = high
-    while low < high:
-      mid = (low + high) // 2
-      value = struct.unpack_from('<I', graph.data, base + 4 * mid)[0]
-      if value < target: low = mid + 1
-      else: high = mid
-    return low < end and struct.unpack_from('<I', graph.data, base + 4 * low)[0] == target
-
   checked = 0
   binary = (work / 'edges.bin').exists()
   with (work / ('edges.bin' if binary else 'edges.tsv')).open('rb') as edges:
@@ -86,7 +74,7 @@ def validate_samples(work, graph):
         line = edges.readline()
         if not line: continue
         source, target = map(int, line.split())
-      if not contains(0, source, target) or not contains(1, target, source):
+      if not graph.contains(0, source, target) or not graph.contains(1, target, source):
         raise ValueError('Packed graph does not contain a sampled edge in both directions')
       checked += 1
   if graph.edges and not checked:
@@ -211,7 +199,7 @@ def main():
     print('Packing forward and reverse graph', flush=True)
     subprocess.run([sys.executable, str(ROOT / 'sdow/pack_graph.py'), str(work)], check=True)
     graph = PackedGraph(work / 'graph.bin')
-    manifest = {'format': 'sdow-packed-v1', 'nodes_in_id_range': graph.nodes, 'edges': graph.edges,
+    manifest = {'format': graph.format, 'nodes_in_id_range': graph.nodes, 'edges': graph.edges,
                 'source': source_info, 'sampled_edges_verified': validate_samples(work, graph)}
     graph.close()
     print('Checksumming graph', flush=True)

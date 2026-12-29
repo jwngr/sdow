@@ -44,7 +44,7 @@ def validate(dataset):
     if source['wiki'] != 'enwiki' or set(source) - {'wiki', 'date', 'format', 'sha1'}:
         raise ValueError('Expected an English Wikipedia dataset with a YYYYMMDD dump date')
     check_date(date)
-    if manifest.get('format', 'sdow-packed-v1') != 'sdow-packed-v1' or source.get('format', 'sdow-dump-v1') != 'sdow-dump-v1':
+    if source.get('format', 'sdow-dump-v1') != 'sdow-dump-v1':
         raise ValueError('Unexpected public manifest format')
     for field in ('nodes_in_id_range', 'edges', 'sampled_edges_verified'):
         count = manifest.get(field, 0)
@@ -57,12 +57,17 @@ def validate(dataset):
         raise ValueError('Close and checkpoint metadata before publishing')
     graph = PackedGraph(graph_path)
     try:
+        if manifest.get('format', 'sdow-packed-v1') != graph.format:
+            raise ValueError('Manifest format and graph do not match')
         digest = sha256(graph_path)
         with contextlib.closing(sqlite3.connect(metadata.resolve().as_uri() + '?mode=ro', uri=True)) as db:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'")}
-            if tables != set(TABLES):
+            expected = TABLES.copy()
+            if 'unicode_title_keys' in tables:
+                expected['unicode_title_keys'] = ['title_key', 'page_id']
+            if tables != set(expected):
                 raise ValueError('Metadata contains unexpected tables; refusing public upload')
-            for table, columns in TABLES.items():
+            for table, columns in expected.items():
                 if [r[1] for r in db.execute(f'PRAGMA table_info({table})')] != columns:
                     raise ValueError(f'Unexpected columns in {table}')
             if db.execute('SELECT wiki FROM packed_dataset_info').fetchall() != [('enwiki',)]:

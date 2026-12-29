@@ -3,6 +3,9 @@ import mmap
 import os
 import struct
 
+# A zero node count cannot occur in a v1 graph.
+MAGIC = b'\0\0\0\0SDW2'
+
 
 class PackedGraph:
   def __init__(self, path):
@@ -11,52 +14,123 @@ class PackedGraph:
       if os.fstat(self.file.fileno()).st_size < 8:
         raise ValueError('Packed graph header is truncated')
       self.data = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
-      self.nodes, self.edges = struct.unpack_from('<II', self.data)
-      self.offset_size = next((size for size in (4, 8)
-                               if len(self.data) == 8 + 2 * (size * (self.nodes + 1) + 4 * self.edges)), None)
-      if self.offset_size is None:
-        self.data.close()
-        raise ValueError('Packed graph has an invalid length')
-      self.block = self.offset_size * (self.nodes + 1) + 4 * self.edges
-      self.offset_format = '<I' if self.offset_size == 4 else '<Q'
-      for direction in (0, 1):
-        base = 8 + direction * self.block
-        if (struct.unpack_from(self.offset_format, self.data, base)[0] != 0 or
-            struct.unpack_from(self.offset_format, self.data, base + self.offset_size * self.nodes)[0] != self.edges):
-          self.data.close()
-          raise ValueError('Packed graph has invalid boundary offsets')
+      self.format = 'sdow-packed-v2' if self.data[:8] == MAGIC else 'sdow-packed-v1'
+      if self.format == 'sdow-packed-v2':
+        self._read_index()
+      else:
+        self._read_legacy()
     except BaseException:
+      if hasattr(self, 'data'):
+        self.data.close()
       self.file.close()
       raise
+
+  def _read_index(self):
+    if len(self.data) < 16:
+      raise ValueError('Packed graph header is truncated')
+    self.nodes, self.edges = struct.unpack_from('<II', self.data, 8)
+    self.blocks = []
+    pos = 16
+    for _ in range(2):
+      if not self.nodes or pos + 8 > len(self.data):
+        raise ValueError('Invalid packed graph header')
+      size, rows = struct.unpack_from('<II', self.data, pos)
+      base = pos + 8
+      groups = base + size
+      entries = groups + 12 * ((self.nodes + 63) // 64)
+      pos = entries + 8 * rows + 4
+      if (pos > len(self.data) or rows > min(self.nodes, self.edges) or
+          not self.edges <= size <= 5 * self.edges or
+          struct.unpack_from('<I', self.data, entries)[0] != 0 or
+          struct.unpack_from('<I', self.data, pos - 4)[0] != size):
+        raise ValueError('Invalid packed graph index')
+      self.blocks.append((base, groups, entries, rows))
+    if pos != len(self.data):
+      raise ValueError('Packed graph has an invalid length')
+
+  def _read_legacy(self):
+    self.nodes, self.edges = struct.unpack_from('<II', self.data)
+    self.offset_size = next((size for size in (4, 8)
+                             if len(self.data) == 8 + 2 * (size * (self.nodes + 1) + 4 * self.edges)), None)
+    if self.offset_size is None:
+      raise ValueError('Packed graph has an invalid length')
+    self.block = self.offset_size * (self.nodes + 1) + 4 * self.edges
+    fmt = '<I' if self.offset_size == 4 else '<Q'
+    for direction in (0, 1):
+      base = 8 + direction * self.block
+      if (struct.unpack_from(fmt, self.data, base)[0] != 0 or
+          struct.unpack_from(fmt, self.data, base + self.offset_size * self.nodes)[0] != self.edges):
+        raise ValueError('Packed graph has invalid boundary offsets')
 
   def close(self):
     self.data.close()
     self.file.close()
 
   def _range(self, direction, page_id):
+    """Return absolute byte bounds and link count, without reading neighbors."""
     if page_id < 0 or page_id >= self.nodes:
       return (0, 0, 0)
-    base = 8 + direction * self.block
-    start, end = struct.unpack_from('<II' if self.offset_size == 4 else '<QQ', self.data, base + self.offset_size * page_id)
+    if self.format == 'sdow-packed-v2':
+      base, groups, entries, rows = self.blocks[direction]
+      rank, mask = struct.unpack_from('<IQ', self.data, groups + 12 * (page_id // 64))
+      bit = 1 << (page_id % 64)
+      if not mask & bit:
+        return (0, 0, 0)
+      row = rank + (mask & (bit - 1)).bit_count()
+      if row >= rows:
+        raise ValueError('Invalid packed graph rank')
+      start, degree, end = struct.unpack_from('<III', self.data, entries + 8 * row)
+      if not (0 < degree <= self.edges and degree <= end - start <= 5 * degree and base + end <= groups):
+        raise ValueError('Invalid packed graph entry')
+      return base + start, base + end, degree
+    index = 8 + direction * self.block
+    fmt = '<II' if self.offset_size == 4 else '<QQ'
+    start, end = struct.unpack_from(fmt, self.data, index + self.offset_size * page_id)
     if start > end or end > self.edges:
       raise ValueError('Packed graph contains invalid offsets')
-    return start, end, base + self.offset_size * (self.nodes + 1)
+    base = index + self.offset_size * (self.nodes + 1)
+    return base + 4 * start, base + 4 * end, end - start
+
+  def contains(self, direction, node, target):
+    for neighbor in self._ids(*self._range(direction, node)):
+      if neighbor >= target:
+        return neighbor == target
+    return False
 
   def _count(self, page_ids, direction):
-    return sum(end - start for start, end, _ in (self._range(direction, page_id) for page_id in page_ids))
+    return sum(self._range(direction, page_id)[2] for page_id in page_ids)
 
   def _links(self, page_ids, direction):
     for page_id in page_ids:
-      start, end, base = self._range(direction, page_id)
-      if start != end:
-        yield page_id, self._ids(base, start, end)
+      start, end, degree = self._range(direction, page_id)
+      if degree:
+        yield page_id, self._ids(start, end, degree)
 
-  def _ids(self, base, start, end):
-    for i in range(start, end):
-      page_id = struct.unpack_from('<I', self.data, base + 4 * i)[0]
+  def _ids(self, start, end, degree):
+    page_id = 0
+    for i in range(degree):
+      if self.format == 'sdow-packed-v1':
+        page_id = struct.unpack_from('<I', self.data, start)[0]
+        start += 4
+      else:
+        previous = page_id
+        for shift in range(0, 35, 7):
+          if start >= end:
+            raise ValueError('Truncated packed delta')
+          byte = self.data[start]
+          start += 1
+          page_id += (byte & 127) << shift
+          if byte < 128:
+            break
+        else:
+          raise ValueError('Invalid packed delta')
+        if i and page_id == previous:
+          raise ValueError('Duplicate packed neighbor')
       if page_id >= self.nodes:
         raise ValueError('Packed graph contains an invalid page ID')
       yield page_id
+    if start != end:
+      raise ValueError('Packed link count mismatch')
 
   def fetch_outgoing_links_count(self, page_ids):
     return self._count(page_ids, 0)

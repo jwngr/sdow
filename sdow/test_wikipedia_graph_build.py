@@ -74,6 +74,53 @@ class PipelineTest(unittest.TestCase):
                 pack_binary(binary_work)
             self.assertEqual((binary_work/'graph.bin').read_bytes(), (text_work/'graph.bin').read_bytes())
 
+    def test_sparse_groups_and_multibyte_deltas(self):
+        from contextlib import closing
+        from sdow.pack_graph import MAGIC, write_direction
+        from sdow.packed_graph import PackedGraph
+        edges = [(0, 0), (0, 63), (0, 64), (63, 16448), (64, 16448), (16448, 0)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'graph.bin'
+            with path.open('wb') as out:
+                out.write(struct.pack('<8sII', MAGIC, 17000, len(edges)))
+                write_direction(out, 17000, len(edges), edges)
+                write_direction(out, 17000, len(edges), sorted((b, a) for a, b in edges))
+            with closing(PackedGraph(path)) as graph:
+                ids = [0, 63, 64, 128, 16448, 16999]
+                self.assertEqual(graph.fetch_outgoing_links_count(ids), len(edges))
+                self.assertEqual([(a, b) for a, row in graph.fetch_outgoing_links(ids) for b in row], edges)
+                self.assertEqual(sorted((a, b) for b, row in graph.fetch_incoming_links(ids) for a in row), edges)
+            result = subprocess.run([self.worker, path], input='0 16448\n128 64\n', text=True,
+                                    capture_output=True, check=True, timeout=10)
+            self.assertEqual(result.stdout.splitlines(), ['READY', '[[0, 64, 16448], [0, 63, 16448]]', '[]'])
+
+    def test_rejects_invalid_sparse_graphs(self):
+        from contextlib import closing
+        from sdow.packed_graph import MAGIC, PackedGraph
+        header = struct.pack('<8sII', MAGIC, 2, 1)
+        block = struct.pack('<IIBIQIII', 1, 1, 1, 0, 1, 0, 1, 1)
+        reverse = struct.pack('<IIBIQIII', 1, 1, 0, 0, 2, 0, 1, 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'graph.bin'
+            for content in (header, header + block + reverse[:-1], header + block + reverse + b'x'):
+                path.write_bytes(content)
+                with self.assertRaises(ValueError):
+                    PackedGraph(path)
+                self.assertNotEqual(subprocess.run([self.worker, path], input=b'', capture_output=True).returncode, 0)
+            for offset, value in [(8, 128), (8, 2), (9, 1), (25, 2)]:
+                corrupt = bytearray(block)
+                corrupt[offset] = value
+                path.write_bytes(header + corrupt + reverse)
+                with closing(PackedGraph(path)) as graph, self.assertRaises(ValueError):
+                    for _, ids in graph.fetch_outgoing_links([0]):
+                        list(ids)
+                # A tie expands backward, so corrupt the reverse block for the worker.
+                corrupt = bytearray(reverse)
+                corrupt[offset] = value
+                path.write_bytes(header + block + corrupt)
+                result = subprocess.run([self.worker, path], input=b'0 1\n', capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+
     def test_packed_graph_reads_both_offset_widths(self):
         from sdow.packed_graph import PackedGraph
         with tempfile.TemporaryDirectory() as tmp:
@@ -333,14 +380,11 @@ class PipelineTest(unittest.TestCase):
                 self.assertEqual((root / mode / 'redirects.tsv').read_text(), '3\t2\n4\t2\n')
             subprocess.run([sys.executable, '-m', 'sdow.pack_graph', str(root / 'stream')], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
             data = (root / 'stream' / 'graph.bin').read_bytes()
-            nodes, count = struct.unpack_from('<II', data)
-            self.assertEqual((nodes, count), (8, 2))
-            forward = struct.unpack_from('<9I', data, 8)
-            self.assertEqual(forward, (0, 0, 1, 2, 2, 2, 2, 2, 2))
-            self.assertEqual(struct.unpack_from('<2I', data, 8 + 9 * 4), (2, 5))
-            reverse = struct.unpack_from('<9I', data, 8 + 9 * 4 + 2 * 4)
-            self.assertEqual(reverse, (0, 0, 0, 1, 1, 1, 2, 2, 2))
-            self.assertEqual(struct.unpack_from('<2I', data, 8 + 2 * 9 * 4 + 2 * 4), (1, 2))
+            self.assertEqual(struct.unpack_from('<8sII', data), (b'\0\0\0\0SDW2', 8, 2))
+            # Each block has two one-byte lists, one group and two index entries.
+            block = struct.Struct('<II2BIQ5I')
+            self.assertEqual(block.unpack_from(data, 16), (2, 2, 2, 5, 0, 6, 0, 1, 1, 1, 2))
+            self.assertEqual(block.unpack_from(data, 16 + block.size), (2, 2, 1, 2, 0, 36, 0, 1, 1, 1, 2))
             # The optional binary sorter and direct forward packer must publish
             # the exact same graph as the established text pipeline.
             binary_artifact = root / 'binary-artifact'
@@ -468,7 +512,7 @@ class PipelineTest(unittest.TestCase):
             database.searches_conn.close()
             graph_file = artifact/'graph.bin'
             contents = graph_file.read_bytes()
-            graph_file.write_bytes(contents[:-1] + bytes([contents[-1] ^ 1]))
+            graph_file.write_bytes(contents[:24] + bytes([contents[24] ^ 1]) + contents[25:])
             with mock.patch.dict(os.environ, {'SDOW_VERIFY_GRAPH': '1'}):
                 with self.assertRaisesRegex(ValueError, 'checksum'):
                     Database(str(artifact/'metadata.sqlite'), str(artifact/'searches.sqlite'), str(graph_file))

@@ -32,6 +32,27 @@ class PublishDatasetTest(unittest.TestCase):
                 INSERT INTO packed_dataset_info VALUES ('enwiki');''')
             db.execute('INSERT INTO packed_graph_info VALUES (1, 0, ?)', (digest,))
 
+    def test_manifest_must_match_graph_format(self):
+        path = self.root / 'manifest.json'
+        manifest = json.loads(path.read_bytes())
+        manifest['format'] = 'sdow-packed-v2'
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, 'Manifest format'):
+            publisher.validate(self.root)
+        block = struct.pack('<IIIQI', 0, 0, 0, 0, 0)
+        graph = struct.pack('<8sII', b'\0\0\0\0SDW2', 1, 0) + block * 2
+        (self.root / 'graph.bin').write_bytes(graph)
+        manifest['graph_sha256'] = hashlib.sha256(graph).hexdigest()
+        path.write_text(json.dumps(manifest))
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.execute('CREATE TABLE unicode_title_keys(title_key TEXT, page_id INTEGER)')
+            db.execute('UPDATE packed_graph_info SET sha256 = ?', (manifest['graph_sha256'],))
+        self.assertEqual(publisher.validate(self.root)[1], manifest['graph_sha256'])
+        with contextlib.closing(sqlite3.connect(self.root / 'metadata.sqlite')) as db, db:
+            db.execute('ALTER TABLE unicode_title_keys ADD COLUMN extra TEXT')
+        with self.assertRaisesRegex(ValueError, 'Unexpected columns'):
+            publisher.validate(self.root)
+
     def test_uploads_only_dataset_files_with_checksum_marker_last(self):
         contents = {}
         bucket = mock.Mock()

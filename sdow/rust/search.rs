@@ -88,54 +88,150 @@ impl Drop for Mapping {
 // Limit how many vertices we read ahead, even on very large frontiers.
 const BATCH: usize = 64;
 
+#[derive(Clone, Copy)]
+struct Index {
+    base: usize,
+    groups: usize,
+    entries: usize,
+    rows: usize,
+}
+
+enum Layout {
+    Legacy(usize),
+    Indexed([Index; 2]),
+}
+
 struct Graph {
     map: Mapping,
     n: usize,
     m: usize,
-    offset_size: usize,
+    layout: Layout,
 }
+
+fn word(data: &[u8], p: usize) -> u32 {
+    u32::from_le_bytes(data[p..p + 4].try_into().unwrap())
+}
+
 impl Graph {
     fn new(path: &str) -> io::Result<Self> {
         let map = Mapping::open(path)?;
         let d = map.bytes();
-        if d.len() < 8 {
+        let indexed = d.starts_with(b"\0\0\0\0SDW2");
+        let header = if indexed { 8 } else { 0 };
+        if d.len() < header + 8 {
             return Err(io::Error::other("short graph"));
         }
-        let n = u32::from_le_bytes(d[0..4].try_into().unwrap()) as usize;
-        let m = u32::from_le_bytes(d[4..8].try_into().unwrap()) as usize;
-        let offset_size = [4, 8].into_iter()
-            .find(|size| d.len() == 8 + 2 * (size * (n + 1) + 4 * m))
-            .ok_or_else(|| io::Error::other("invalid graph length"))?;
-        Ok(Self { map, n, m, offset_size })
-    }
-    fn u32(&self, p: usize) -> u32 {
-        u32::from_le_bytes(self.map.bytes()[p..p + 4].try_into().unwrap())
-    }
-    fn offset(&self, p: usize) -> usize {
-        if self.offset_size == 4 {
-            self.u32(p) as usize
+        let n = word(d, header) as usize;
+        let m = word(d, header + 4) as usize;
+        let layout = if indexed {
+            let mut pos = 16;
+            let mut read_index = || -> io::Result<Index> {
+                if n == 0 || pos + 8 > d.len() {
+                    return Err(io::Error::other("invalid graph header"));
+                }
+                let size = word(d, pos) as usize;
+                let rows = word(d, pos + 4) as usize;
+                let base = pos + 8;
+                let groups = base + size;
+                let entries = groups + 12 * n.div_ceil(64);
+                pos = entries + 8 * rows + 4;
+                if pos > d.len()
+                    || rows > n.min(m)
+                    || !(m..=5 * m).contains(&size)
+                    || word(d, entries) != 0
+                    || word(d, pos - 4) as usize != size
+                {
+                    return Err(io::Error::other("invalid graph index"));
+                }
+                Ok(Index {
+                    base,
+                    groups,
+                    entries,
+                    rows,
+                })
+            };
+            let blocks = [read_index()?, read_index()?];
+            if pos != d.len() {
+                return Err(io::Error::other("invalid graph length"));
+            }
+            Layout::Indexed(blocks)
         } else {
-            u64::from_le_bytes(self.map.bytes()[p..p + 8].try_into().unwrap()) as usize
+            let width = [4, 8]
+                .into_iter()
+                .find(|size| d.len() == 8 + 2 * (size * (n + 1) + 4 * m))
+                .ok_or_else(|| io::Error::other("invalid graph length"))?;
+            Layout::Legacy(width)
+        };
+        Ok(Self { map, n, m, layout })
+    }
+
+    // Each group covers 64 page IDs. Only set bits have a link-count entry.
+    fn index_address(&self, dir: usize, v: u32) -> (usize, usize) {
+        match &self.layout {
+            Layout::Legacy(width) => (
+                8 + dir * (width * (self.n + 1) + 4 * self.m) + width * v as usize,
+                2 * width,
+            ),
+            Layout::Indexed(blocks) => (blocks[dir].groups + 12 * (v as usize / 64), 12),
         }
     }
-    fn block(&self, d: usize) -> usize {
-        8 + d * (self.offset_size * (self.n + 1) + 4 * self.m)
+
+    // Absolute byte bounds and degree. Frontier selection never decodes links.
+    fn range(&self, dir: usize, v: u32) -> (usize, usize, usize) {
+        let data = self.map.bytes();
+        let (p, _) = self.index_address(dir, v);
+        match &self.layout {
+            Layout::Legacy(width) => {
+                let offset = |i: usize| {
+                    if *width == 4 {
+                        word(data, i) as usize
+                    } else {
+                        u64::from_le_bytes(data[i..i + 8].try_into().unwrap()) as usize
+                    }
+                };
+                let start = offset(p);
+                let end = offset(p + width);
+                assert!(start <= end && end <= self.m, "invalid graph offsets");
+                let base = p + width * (self.n + 1 - v as usize);
+                (base + 4 * start, base + 4 * end, end - start)
+            }
+            Layout::Indexed(blocks) => {
+                let index = blocks[dir];
+                let mask = u64::from_le_bytes(data[p + 4..p + 12].try_into().unwrap());
+                let bit = 1u64 << (v % 64);
+                if mask & bit == 0 {
+                    return (0, 0, 0);
+                }
+                let row = word(data, p) as usize + (mask & (bit - 1)).count_ones() as usize;
+                assert!(row < index.rows, "invalid graph rank");
+                let entry = index.entries + 8 * row;
+                let start = index.base + word(data, entry) as usize;
+                let degree = word(data, entry + 4) as usize;
+                let end = index.base + word(data, entry + 8) as usize;
+                assert!(
+                    degree > 0
+                        && degree <= self.m
+                        && start + degree <= end
+                        && end <= start + 5 * degree
+                        && end <= index.groups,
+                    "invalid graph entry"
+                );
+                (start, end, degree)
+            }
+        }
     }
-    // Read degrees in batches. When comparing frontiers, a partial sum
-    // above the other side's total already proves which side is cheaper.
+
     fn edge_count(&self, dir: usize, front: &[u32], limit: usize) -> usize {
         let mut count = 0;
         for batch in front.chunks(BATCH) {
-            // Two adjacent offsets give each vertex's degree. Defer reading
-            // the actual links until we know which frontier to expand.
             if batch.len() > 1 {
                 for &v in batch {
-                    self.map.prefetch(self.block(dir) + self.offset_size * v as usize, 2 * self.offset_size);
+                    let (p, len) = self.index_address(dir, v);
+                    self.map.prefetch(p, len);
                 }
             }
             for &v in batch {
-                let (start, end, _) = self.range(dir, v);
-                count += end - start;
+                count += self.range(dir, v).2;
                 if count > limit {
                     return count;
                 }
@@ -143,13 +239,42 @@ impl Graph {
         }
         count
     }
-    fn range(&self, d: usize, v: u32) -> (usize, usize, usize) {
-        let b = self.block(d);
-        let i = v as usize;
-        let start = self.offset(b + self.offset_size * i);
-        let end = self.offset(b + self.offset_size * (i + 1));
-        assert!(start <= end && end <= self.m, "invalid graph offsets");
-        (start, end, b + self.offset_size * (self.n + 1))
+
+    fn neighbors(&self, dir: usize, v: u32) -> impl Iterator<Item = u32> + '_ {
+        let (mut pos, end, degree) = self.range(dir, v);
+        let data = &self.map.bytes()[..end];
+        let mut last = 0;
+        (0..degree).map(move |i| {
+            let id = match self.layout {
+                Layout::Legacy(_) => {
+                    let id = word(data, pos);
+                    pos += 4;
+                    id
+                }
+                Layout::Indexed(_) => {
+                    let mut delta = 0u64;
+                    let mut shift = 0;
+                    loop {
+                        assert!(shift <= 28, "invalid graph delta");
+                        let byte = data[pos];
+                        pos += 1;
+                        delta |= ((byte & 127) as u64) << shift;
+                        if byte < 128 {
+                            break;
+                        }
+                        shift += 7;
+                    }
+                    assert!(i == 0 || delta > 0, "duplicate neighbor");
+                    last = u32::try_from(last as u64 + delta).expect("graph delta overflow");
+                    last
+                }
+            };
+            assert!(
+                (id as usize) < self.n && (i + 1 < degree || pos == end),
+                "invalid neighbor list"
+            );
+            id
+        })
     }
 }
 #[derive(Default)]
@@ -248,15 +373,12 @@ fn write_paths(g: &Graph, s: u32, t: u32, response: &mut Response) -> fmt::Resul
             // Request only the chosen side's adjacency lists. Consume them
             // in their original order, regardless of when each read finishes.
             for &v in batch {
-                let (x, y, base) = g.range(dir, v);
-                g.map.prefetch(base + 4 * x, 4 * (y - x));
+                let (start, end, _) = g.range(dir, v);
+                g.map.prefetch(start, end - start);
             }
             for &v in batch {
-                let (x, y, base) = g.range(dir, v);
                 let depth = side.dist[&v] + 1;
-                for e in x..y {
-                    let w = g.u32(base + 4 * e);
-                    assert!((w as usize) < g.n);
+                for w in g.neighbors(dir, v) {
                     // Once the frontiers meet, finish this layer for every shortest
                     // path, but only record parents at the opposite frontier.
                     if opposite.dist.get(&w) == Some(&opposite_depth) {
