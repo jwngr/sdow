@@ -54,7 +54,7 @@ Keep the graph and metadata together. Check the dump date in `manifest.json`. A 
 
 ### All releases
 
-Each packed release replaces `latest/`. Archived releases are stored under `archive/YYYYMMDD/`. Historical SQLite exports use the [historical schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
+Each packed release is published to `latest/` and stored under `archive/YYYYMMDD/`. Historical SQLite exports use the [historical schema](#historical-sdow-sqlite-schema). All archived files are available immediately from Coldline storage.
 
 <details>
 <summary>Browse all releases, newest first</summary>

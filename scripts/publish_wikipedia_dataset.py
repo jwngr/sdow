@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Archive the previous public dataset and replace the four current downloads."""
+"""Publish a public dataset to the current and dated archive locations."""
 import argparse
 import contextlib
 import base64
@@ -115,6 +115,9 @@ def _archive_prefix(bucket, archive, date, graph_format):
     if not flat_objects:
         return flat
     archived_manifest = flat_objects.get(flat + 'manifest.json')
+    if archived_manifest is None and any(flat + name in flat_objects for name in PACKED):
+        # Resume a partial flat archive; copy_once rejects conflicting content.
+        return flat
     if archived_manifest is not None:
         archived_date, archived_format = _release_info(archived_manifest)
         if archived_date == date and archived_format == graph_format:
@@ -137,11 +140,12 @@ def _completed_archives(archive):
     return releases
 
 
-def _assert_after_archives(releases, date, graph_format):
+def _assert_after_archives(releases, date, graph_format, allow_same=False):
     target_version = GRAPH_FORMATS.index(graph_format)
     for release_date, archived_format, _ in releases:
         if (release_date > date or
-                (release_date == date and GRAPH_FORMATS.index(archived_format) >= target_version)):
+                (release_date == date and (GRAPH_FORMATS.index(archived_format) > target_version or
+                 (not allow_same and archived_format == graph_format)))):
             raise ValueError('Publish a newer dataset')
 
 
@@ -159,6 +163,17 @@ def rotate(bucket, date, files, graph_format='sdow-packed-v1'):
         if len(current) != len(PACKED):
             raise ValueError('Incomplete published dataset')
         previous, previous_format = _release_info(current['latest/manifest.json'])
+        if previous == date and previous_format == graph_format:
+            if set(files) != set(PACKED) or any(
+                    files[name]['size'] != current['latest/' + name].size or
+                    files[name]['crc32c'] != current['latest/' + name].crc32c
+                    for name in PACKED):
+                raise ValueError('Publish a newer dataset')
+            archive = inventory(bucket, 'archive/')
+            _assert_after_archives(_completed_archives(archive), date, graph_format, allow_same=True)
+            for name in PACKED:
+                verify_copy(files[name], current['latest/' + name], 'STANDARD')
+            return current
         if previous > date or (previous == date and
                                GRAPH_FORMATS.index(previous_format) >= GRAPH_FORMATS.index(graph_format)):
             raise ValueError('Publish a newer dataset')
@@ -241,7 +256,22 @@ def publish(dataset, bucket, billing_project):
         files = {name: fingerprint(root / name) for name in PACKED}
         remote = open_bucket(bucket, billing_project)
         graph_format = json.loads(manifest).get('format', 'sdow-packed-v1')
+        if graph_format not in GRAPH_FORMATS:
+            raise ValueError('Unsupported packed graph format for publish')
+        archive = inventory(remote, 'archive/')
+        prefix = _archive_prefix(remote, archive, date, graph_format)
+        for name in PACKED:
+            existing = archive.get(prefix + name)
+            if existing is not None:
+                verify_copy(files[name], existing, 'COLDLINE')
         current = rotate(remote, date, files, graph_format)
+        # Rotating a same-date older format may have filled the flat path.
+        archive = inventory(remote, 'archive/')
+        prefix = _archive_prefix(remote, archive, date, graph_format)
+        for name in PACKED:
+            existing = archive.get(prefix + name)
+            if existing is not None:
+                verify_copy(files[name], existing, 'COLDLINE')
         for name in PACKED:
             key = 'latest/' + name
             existing = current.get(key)
@@ -254,6 +284,11 @@ def publish(dataset, bucket, billing_project):
             generation = existing.generation if existing else 0
             obj.upload_from_filename(str(root / name), if_generation_match=generation, checksum='crc32c')
             verify_copy(files[name], remote.get_blob(key), 'STANDARD')
+        # A publication succeeds only when its immutable dated copy is complete.
+        for name in ('manifest.json', 'graph.bin.gz', 'metadata.sqlite.gz', 'SHA256SUMS'):
+            source = remote.get_blob('latest/' + name)
+            verify_copy(files[name], source, 'STANDARD')
+            copy_once(remote, source, prefix + name, 'COLDLINE')
     return f'gs://{bucket}/latest/'
 
 
