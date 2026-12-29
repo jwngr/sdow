@@ -72,13 +72,21 @@ class PackedGraph:
       return (0, 0, 0)
     if self.format == 'sdow-packed-v2':
       base, groups, entries, rows = self.blocks[direction]
-      rank, mask = struct.unpack_from('<IQ', self.data, groups + 12 * (page_id // 64))
+      group = groups + 12 * (page_id // 64)
+      rank, mask = struct.unpack_from('<IQ', self.data, group)
+      # Check the full group before interpreting a missing bit as an empty list.
+      if group + 12 == entries:
+        if mask >> ((self.nodes - 1) % 64 + 1):
+          raise ValueError('Invalid packed graph padding')
+        next_rank = rows
+      else:
+        next_rank = struct.unpack_from('<I', self.data, group + 12)[0]
+      if (group == groups and rank != 0) or rank + mask.bit_count() != next_rank or next_rank > rows:
+        raise ValueError('Invalid packed graph rank')
       bit = 1 << (page_id % 64)
       if not mask & bit:
         return (0, 0, 0)
       row = rank + (mask & (bit - 1)).bit_count()
-      if row >= rows:
-        raise ValueError('Invalid packed graph rank')
       start, degree, end = struct.unpack_from('<III', self.data, entries + 8 * row)
       if not (0 < degree <= self.edges and degree <= end - start <= 5 * degree and base + end <= groups):
         raise ValueError('Invalid packed graph entry')
@@ -90,12 +98,6 @@ class PackedGraph:
       raise ValueError('Packed graph contains invalid offsets')
     base = index + self.offset_size * (self.nodes + 1)
     return base + 4 * start, base + 4 * end, end - start
-
-  def contains(self, direction, node, target):
-    for neighbor in self._ids(*self._range(direction, node)):
-      if neighbor >= target:
-        return neighbor == target
-    return False
 
   def _count(self, page_ids, direction):
     return sum(self._range(direction, page_id)[2] for page_id in page_ids)

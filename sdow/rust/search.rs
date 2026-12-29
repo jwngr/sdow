@@ -198,12 +198,26 @@ impl Graph {
             Layout::Indexed(blocks) => {
                 let index = blocks[dir];
                 let mask = u64::from_le_bytes(data[p + 4..p + 12].try_into().unwrap());
+                // Check the group before treating a missing bit as an empty list.
+                let rank = word(data, p) as usize;
+                let next_rank = if p + 12 == index.entries {
+                    let used = (self.n - 1) % 64 + 1;
+                    assert!(used == 64 || mask >> used == 0, "invalid graph padding");
+                    index.rows
+                } else {
+                    word(data, p + 12) as usize
+                };
+                assert!(
+                    (p != index.groups || rank == 0)
+                        && rank + mask.count_ones() as usize == next_rank
+                        && next_rank <= index.rows,
+                    "invalid graph rank"
+                );
                 let bit = 1u64 << (v % 64);
                 if mask & bit == 0 {
                     return (0, 0, 0);
                 }
-                let row = word(data, p) as usize + (mask & (bit - 1)).count_ones() as usize;
-                assert!(row < index.rows, "invalid graph rank");
+                let row = rank + (mask & (bit - 1)).count_ones() as usize;
                 let entry = index.entries + 8 * row;
                 let start = index.base + word(data, entry) as usize;
                 let degree = word(data, entry + 4) as usize;

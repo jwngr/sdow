@@ -72,8 +72,8 @@ class RustWorkerTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_all_shortest_paths_on_directed_graphs(self):
-        subprocess.run([sys.executable, str(ROOT / 'sdow/rust_search_oracle.py'), str(search_worker())],
-                       check=True, timeout=120)
+        subprocess.run([sys.executable, '-m', 'sdow.rust_search_oracle', str(search_worker())],
+                       cwd=ROOT, check=True, timeout=120)
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_oversized_paths_are_rejected_without_restarting_worker(self):

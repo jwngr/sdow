@@ -107,7 +107,8 @@ class PipelineTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     PackedGraph(path)
                 self.assertNotEqual(subprocess.run([self.worker, path], input=b'', capture_output=True).returncode, 0)
-            for offset, value in [(8, 128), (8, 2), (9, 1), (25, 2)]:
+            # A missing bitmap bit must not turn the only edge into a no-path result.
+            for offset, value in [(13, 0), (13, 4), (8, 128), (8, 2), (9, 1), (25, 2)]:
                 corrupt = bytearray(block)
                 corrupt[offset] = value
                 path.write_bytes(header + corrupt + reverse)
@@ -120,6 +121,21 @@ class PipelineTest(unittest.TestCase):
                 path.write_bytes(header + block + corrupt)
                 result = subprocess.run([self.worker, path], input=b'0 1\n', capture_output=True, timeout=10)
                 self.assertNotEqual(result.returncode, 0)
+
+    def test_sample_validation_rejects_extra_bytes_after_matching_link(self):
+        from contextlib import closing
+        from scripts.assemble_wikipedia_graph import validate_samples
+        from sdow.packed_graph import MAGIC, PackedGraph
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / 'edges.tsv').write_text('0\t1\n')
+            path = work / 'graph.bin'
+            # The reverse list claims one link but contains an extra zero.
+            path.write_bytes(struct.pack('<8sII', MAGIC, 2, 1)
+                             + struct.pack('<IIBIQIII', 1, 1, 1, 0, 1, 0, 1, 1)
+                             + struct.pack('<II2BIQIII', 2, 1, 0, 0, 0, 2, 0, 1, 2))
+            with closing(PackedGraph(path)) as graph, self.assertRaisesRegex(ValueError, 'link count'):
+                validate_samples(work, graph)
 
     def test_packed_graph_reads_both_offset_widths(self):
         from sdow.packed_graph import PackedGraph
