@@ -6,7 +6,6 @@ on:
     paths:
       - 'website/**'
       - 'firebase.json'
-      - '.firebaserc'
       - '.github/workflows/firebase-hosting-pull-request.yml'
 
 concurrency:

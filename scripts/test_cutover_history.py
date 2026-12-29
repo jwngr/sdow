@@ -21,7 +21,6 @@ class FakeStorage:
         self.fail_first_data_download = False
         self.corrupt_data_download = False
         self.data_downloads = 0
-        self.upload_flags = []
         self.expected_acl_mode = 'private'
         self.public_access_prevention = 'enforced'
 
@@ -44,7 +43,6 @@ class FakeStorage:
         if args[0] != 'cp':
             raise AssertionError(args)
         if args[-1].startswith('gs://'):
-            self.upload_flags.append(args)
             assert ('--predefined-acl=private' in args) == (self.expected_acl_mode == 'private')
             assert '--if-generation-match=0' in args
             source, uri = Path(args[-2]), args[-1]
@@ -142,7 +140,6 @@ class CutoverHistoryTest(unittest.TestCase):
         self.assertEqual(cutover.inspect_database(destination), 1)
         self.assertEqual(self.storage.data_downloads, 2)
         self.assertEqual(stopped.call_count, 2)
-        self.assertTrue(all('--predefined-acl=private' in x for x in self.storage.upload_flags))
 
     def test_uniform_bucket_upload_and_restore(self):
         self.storage.expected_acl_mode = 'uniform'
@@ -151,7 +148,6 @@ class CutoverHistoryTest(unittest.TestCase):
         with mock.patch.object(cutover, 'require_stopped'):
             cutover.install(ref, destination, 'sdow.service', getpass.getuser(), '', 3, False)
         self.assertEqual(cutover.inspect_database(destination), 1)
-        self.assertTrue(all('--predefined-acl=private' not in x for x in self.storage.upload_flags))
 
     def test_publish_rejects_bucket_without_public_access_prevention(self):
         self.storage.expected_acl_mode = 'uniform'
@@ -174,7 +170,6 @@ class CutoverHistoryTest(unittest.TestCase):
         self.assertEqual(len(self.storage.objects), 1)
 
     def test_publish_rejects_access_mode_mismatch(self):
-        self.storage.expected_acl_mode = 'private'
         with self.assertRaisesRegex(ValueError, 'access mode'):
             cutover.publish(self.make_snapshot(), 'test-private-bucket', '', acl_mode='uniform')
         self.assertEqual(self.storage.objects, {})

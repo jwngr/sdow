@@ -4,7 +4,6 @@ import {useLocation, useNavigate} from 'react-router-dom';
 import styled from 'styled-components';
 
 import {fetchShortestPaths} from '../api';
-import {WikipediaPage, WikipediaPageId} from '../types';
 import {getRandomPageTitle} from '../utils';
 import {Button} from './common/Button';
 import {Logo} from './common/Logo';
@@ -15,12 +14,7 @@ import {SwapInputValuesButton} from './SwapInputValuesButton';
 
 interface ShortestPathsState {
   readonly Results: typeof import('./Results').Results;
-  readonly paths: readonly WikipediaPageId[][];
-  readonly pagesById: Record<WikipediaPageId, WikipediaPage>;
-  readonly sourcePageTitle: string;
-  readonly targetPageTitle: string;
-  readonly isSourceRedirected: boolean;
-  readonly isTargetRedirected: boolean;
+  readonly response: Awaited<ReturnType<typeof fetchShortestPaths>>;
   readonly durationInSeconds: string;
 }
 
@@ -143,7 +137,6 @@ export const Home: React.FC = () => {
 
   const [showModal, setShowModal] = useState(false);
 
-  // Initialize the source and target page titles from the URL.
   const searchParamsFromUrl = new URLSearchParams(location.search);
   const [sourcePageTitle, setSourcePageTitle] = useState(searchParamsFromUrl.get('source') || '');
   const [targetPageTitle, setTargetPageTitle] = useState(searchParamsFromUrl.get('target') || '');
@@ -186,16 +179,7 @@ export const Home: React.FC = () => {
       ]);
 
       if (requestId !== requestIdRef.current || controller.signal.aborted) return;
-      setShortestPathsState({
-        Results,
-        paths: response.paths,
-        pagesById: response.pagesById,
-        sourcePageTitle: response.sourcePageTitle,
-        targetPageTitle: response.targetPageTitle,
-        isSourceRedirected: response.isSourceRedirected,
-        isTargetRedirected: response.isTargetRedirected,
-        durationInSeconds,
-      });
+      setShortestPathsState({Results, response, durationInSeconds});
     } catch (error: unknown) {
       if (requestId !== requestIdRef.current || controller.signal.aborted) return;
       const errorText = error instanceof Error ? error.message : '';
@@ -275,11 +259,9 @@ export const Home: React.FC = () => {
           requestIdRef.current += 1;
           abortControllerRef.current?.abort();
           abortControllerRef.current = null;
-          // Clear page inputs.
           setSourcePageTitle('');
           setTargetPageTitle('');
 
-          // Reset shortest paths reponse data.
           setShortestPathsState(null);
           setIsFetchingResults(false);
           setErrorMessage(null);
@@ -352,12 +334,7 @@ export const Home: React.FC = () => {
         <Loading />
       ) : shortestPathsState ? (
         <shortestPathsState.Results
-          paths={shortestPathsState.paths}
-          pagesById={shortestPathsState.pagesById}
-          sourcePageTitle={shortestPathsState.sourcePageTitle}
-          targetPageTitle={shortestPathsState.targetPageTitle}
-          isSourceRedirected={shortestPathsState.isSourceRedirected}
-          isTargetRedirected={shortestPathsState.isTargetRedirected}
+          {...shortestPathsState.response}
           durationInSeconds={shortestPathsState.durationInSeconds}
         />
       ) : null}

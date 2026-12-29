@@ -64,7 +64,6 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       barChartSvgRef.current?.attr('width', width);
     };
 
-    // Resize the bar chart on page resize.
     const handleResizeDebounced = debounce(resizeBarChart, 350);
 
     if (!barChartRef.current) return;
@@ -83,9 +82,6 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       .attr('width', width)
       .attr('height', DEFAULT_CHART_HEIGHT + margins.top + margins.bottom);
 
-    if (!barChartSvgRef.current) return;
-
-    // Compute the range of the graph.
     const xScale = d3
       .scaleBand()
       .domain(d3.range(0, data.length).map(String))
@@ -97,7 +93,6 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       .domain([0, d3.max(data, (d) => d) ?? 0])
       .range([DEFAULT_CHART_HEIGHT, 0]);
 
-    // Add bars representing data.
     const bars = barChartSvgRef.current
       ?.selectAll('.bar')
       .data(data)
@@ -106,7 +101,6 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       .attr('class', 'bar')
       .attr('transform', () => `translate(${margins.left}, ${margins.top})`);
 
-    // Actual bars.
     bars
       .append('rect')
       .attr('x', (_, i) => xScale(i.toString()) ?? 0)
@@ -114,28 +108,24 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       .attr('y', (d) => yScale(d))
       .attr('height', (d) => DEFAULT_CHART_HEIGHT - yScale(d));
 
-    // Add counts above bars.
     bars
       .append('text')
       .attr('x', (_, i) => (xScale(i.toString()) ?? 0) + xScale.bandwidth() / 2)
       .attr('y', (d) => yScale(d) - 4)
       .text((d) => formatCount(d));
 
-    // Add X axis.
     barChartSvgRef.current
       .append('g')
       .attr('class', 'x-axis')
       .attr('transform', `translate(${margins.left}, ${DEFAULT_CHART_HEIGHT + margins.top})`)
       .call(d3.axisBottom(xScale).tickFormat((d) => d + '°'));
 
-    // Add Y axis.
     barChartSvgRef.current
       .append('g')
       .attr('class', 'y-axis')
       .call(d3.axisLeft(yScale))
       .attr('transform', `translate(${margins.left}, ${margins.top})`);
 
-    // Add X axis label.
     barChartSvgRef.current
       .append('text')
       .attr('class', 'x-axis-label')
@@ -147,7 +137,6 @@ export const BarChart: React.FC<{readonly data: number[]}> = ({data}) => {
       )
       .text('Degrees of Separation');
 
-    // Add Y axis label.
     barChartSvgRef.current
       .append('text')
       .attr('class', 'y-axis-label')

@@ -110,25 +110,20 @@ export const Loading: React.FC = () => {
   }, []);
 
   // Replace page titles in the current fact with a link to the corresponding Wikipedia page.
-  let skipCount = 0;
   const factContent: React.ReactNode[] = [];
   const tokens = currentFact.split('"');
   tokens.forEach((token, i) => {
-    if (skipCount === 0) {
-      if (i % 2 === 0) {
-        // Regular text
-        factContent.push(<span key={i}>{token}</span>);
-      } else {
-        // Wikipedia link
-        // Single apostrophe is used for Wikipedia links which themselves have a double apostrophe
-        // in them.
-        token = token.replace(/'/g, `"`);
-        factContent.push(
-          <StyledTextLink key={i} text={token} href={getWikipediaPageUrl(token)} target="_blank" />
-        );
-      }
+    if (i % 2 === 0) {
+      // Regular text
+      factContent.push(<span key={i}>{token}</span>);
     } else {
-      skipCount--;
+      // Wikipedia link
+      // Single apostrophe is used for Wikipedia links which themselves have a double apostrophe
+      // in them.
+      token = token.replace(/'/g, `"`);
+      factContent.push(
+        <StyledTextLink key={i} text={token} href={getWikipediaPageUrl(token)} target="_blank" />
+      );
     }
   });
 

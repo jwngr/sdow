@@ -5,25 +5,12 @@ import {BarChart} from '../../../charts/BarChart';
 import {Table} from '../../../charts/Table';
 import {StyledTextLink} from '../../../common/StyledTextLink';
 import {NewsletterSignupForm} from '../../NewsletterSignupForm';
+import {BlogDivider, BlogWrapper} from '../../styles';
+import {SEARCH_RESULTS_ANALYSIS_POST} from '../data';
 import * as data from './data';
 import elevenDegreesOfSeparationSearchImage from './elevenDegreesOfSeparationSearch.png';
 
-const TITLE = 'Insights On Hitler And More From The First 500,000 Searches';
-
-const Wrapper = styled.div`
-  max-width: 740px;
-  padding: 4px 20px;
-  margin: 20px auto;
-  background-color: ${({theme}) => theme.colors.creme};
-  border: solid 3px ${({theme}) => theme.colors.darkGreen};
-
-  @media (max-width: 600px) {
-    padding: 2px 16px;
-    margin-bottom: 0;
-    border: none;
-    border-top: solid 3px ${({theme}) => theme.colors.darkGreen};
-  }
-`;
+const {title, author, date} = SEARCH_RESULTS_ANALYSIS_POST;
 
 const Title = styled.h1`
   margin: 20px auto;
@@ -115,22 +102,13 @@ const Stat = styled.div`
   }
 `;
 
-const Divider = styled.div`
-  border-top: solid 1px ${({theme}) => theme.colors.darkGreen};
-  margin: 20px auto;
-
-  &::after {
-    content: '';
-  }
-`;
-
 export const SearchResultsAnalysisPost = () => (
-  <Wrapper>
-    <title>{`${TITLE} | Blog | Six Degrees of Wikipedia`}</title>
+  <BlogWrapper>
+    <title>{`${title} | Blog | Six Degrees of Wikipedia`}</title>
 
-    <Title>{TITLE}</Title>
+    <Title>{title}</Title>
     <Subtitle>
-      <StyledTextLink text="Jacob Wenger" href="https://jwn.gr" /> | March 14, 2018
+      <StyledTextLink text={author} href="https://jwn.gr" /> | {date}
     </Subtitle>
 
     <P>
@@ -452,8 +430,8 @@ export const SearchResultsAnalysisPost = () => (
       <StyledTextLink text="GitHub" href="https://github.com/jwngr/sdow" />.
     </P>
 
-    <Divider />
+    <BlogDivider />
 
     <NewsletterSignupForm />
-  </Wrapper>
+  </BlogWrapper>
 );
