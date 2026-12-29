@@ -62,6 +62,7 @@ class RustDumpPrepareTests(unittest.TestCase):
                 ('1','0',"'Alpha'"), ('2','0',"'Ext'"), ('3','0',"'Missing'"), ('4','1',"'Alpha'"),
                 ('5','0',r"'Comma, (x) \'quote\' and \nline'"),
                 ('6','-1',"'Alpha'"),
+                ('4294967296','0',"'Alpha'"), ('4294967297','0',"'Missing'"),
             ])
             python_work = root / 'python'; rust_work = root / 'rust'
             python_work.mkdir(); rust_work.mkdir()
@@ -109,6 +110,62 @@ class RustDumpPrepareTests(unittest.TestCase):
             self.assertIn('unexpected page schema', result.stderr)
 
     @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_empty_or_wrong_table_dump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir()
+            write_dump(dumps, 'page', ['page_id', 'page_namespace', 'page_title', 'page_is_redirect'], [('1','0',"'A'",'0')])
+            write_empty_dump(dumps, 'linktarget', ['lt_id', 'lt_namespace', 'lt_title'])
+            binary = dump_prepare.executable(root)
+            for name, content, expected in (
+                ('empty', b'', 'missing redirect schema'),
+                ('wrong-columns', b'CREATE TABLE `redirect` (\n `wrong` int\n);\n', 'unexpected redirect schema'),
+                ('wrong-table', b'CREATE TABLE `other` (\n `rd_from` int,\n `rd_namespace` int,\n `rd_title` int,\n `rd_interwiki` int\n);\n', 'unexpected table'),
+            ):
+                with gzip.open(dumps / 'redirect.sql.gz', 'wb') as out:
+                    out.write(content)
+                result = subprocess.run([str(binary), str(dumps), str(root / name)], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, name)
+                self.assertIn(expected, result.stderr, name)
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_oversized_sql_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir()
+            with gzip.open(dumps / 'page.sql.gz', 'wb') as out:
+                out.write(b'x' * 65 + b'\n')
+            binary = dump_prepare.executable(root)
+            result = subprocess.run([str(binary), str(dumps), str(root / 'work')], capture_output=True, text=True,
+                                    env={**os.environ, 'SDOW_DUMP_MAX_LINE_BYTES': '64'})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('SQL line exceeds SDOW_DUMP_MAX_LINE_BYTES (64)', result.stderr)
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_negative_mapped_target_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir()
+            write_dump(dumps, 'page', ['page_id', 'page_namespace', 'page_title', 'page_is_redirect'], [('1', '0', "'A'", '0')])
+            write_empty_dump(dumps, 'redirect', ['rd_from', 'rd_namespace', 'rd_title', 'rd_interwiki'])
+            write_dump(dumps, 'linktarget', ['lt_id', 'lt_namespace', 'lt_title'], [('-1', '0', "'A'")])
+            result = subprocess.run([str(dump_prepare.executable(root)), str(dumps), str(root / 'work')], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('invalid lt_id: -1', result.stderr)
+            self.assertFalse((root / 'work' / 'stage.sqlite').exists())
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
+    def test_rejects_insert_with_explicit_column_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir()
+            write_dump(dumps, 'page', ['page_id', 'page_namespace', 'page_title', 'page_is_redirect'], [('1', '0', "'A'", '0')])
+            write_empty_dump(dumps, 'redirect', ['rd_from', 'rd_namespace', 'rd_title', 'rd_interwiki'])
+            write_empty_dump(dumps, 'linktarget', ['lt_id', 'lt_namespace', 'lt_title'])
+            with gzip.open(dumps / 'linktarget.sql.gz', 'ab') as out:
+                out.write(b"INSERT INTO `linktarget` (`lt_namespace`,`lt_id`,`lt_title`) VALUES (0,123,'A');\n")
+            result = subprocess.run([str(dump_prepare.executable(root)), str(dumps), str(root / 'work')], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('unsupported linktarget INSERT: expected VALUES', result.stderr)
+            self.assertFalse((root / 'work' / 'stage.sqlite').exists())
+
+    @unittest.skipUnless(shutil.which('rustc') and shutil.which('gzip'), 'rustc and gzip are required')
     def test_rejects_malformed_insert_tuple(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp); dumps = root / 'dumps'; dumps.mkdir(); work=root/'work'
@@ -131,7 +188,8 @@ class RustDumpPrepareTests(unittest.TestCase):
             failed=subprocess.run([str(binary),str(dumps),str(work)],capture_output=True,text=True)
             self.assertNotEqual(failed.returncode,0)
             self.assertIn('gzip failed',failed.stderr)
-            self.assertTrue((work/'stage.sqlite').exists())
+            self.assertFalse((work/'stage.sqlite').exists())
+            self.assertTrue((work/'stage.sqlite.partial').exists())
             self.assertTrue((work/'redirects.tsv.partial').exists())
             self.assertFalse((work/'redirects.tsv').exists())
             retry=subprocess.run([str(binary),str(dumps),str(work)],capture_output=True,text=True)
