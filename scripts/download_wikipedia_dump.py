@@ -68,13 +68,19 @@ def main():
 
 
 def prepare_downloads(path, provenance):
+  malformed = f'Malformed manifest {path}. Move it aside and rerun the same command.'
   try:
     existing = json.loads(path.read_text())
   except FileNotFoundError:
     needs_manifest = True
   except (json.JSONDecodeError, UnicodeDecodeError) as error:
-    raise ValueError(f'Malformed manifest {path}. Move it aside and rerun the same command.') from error
+    raise ValueError(malformed) from error
   else:
+    if (not isinstance(existing, dict)
+        or not all(isinstance(existing.get(key), str) for key in ('format', 'wiki', 'date'))
+        or not isinstance(existing.get('sha1'), dict)
+        or not provenance['sha1'].keys() <= existing['sha1'].keys()):
+      raise ValueError(malformed)
     if existing != provenance:
       raise ValueError(f'Manifest {path} does not match these inputs. Use the original date and wiki or a new directory.')
     needs_manifest = False
@@ -157,7 +163,7 @@ def download_all(args):
             if chunks % 256 == 0:
               print(f'{table}: {(offset + chunks * 1024 * 1024) // (1024 * 1024)} MiB transferred', flush=True)
     if checksum.hexdigest() != expected:
-      raise ValueError(f'Checksum mismatch for {partial}. Move it aside and rerun the same command.')
+      raise ValueError(f'Checksum mismatch for {partial}. Keep it and rerun the same command to attempt resumption.')
     os.link(partial, dest)
     partial.unlink()
     print('Verified', dest, flush=True)

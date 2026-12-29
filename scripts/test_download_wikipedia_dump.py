@@ -63,10 +63,42 @@ class DownloadTest(unittest.TestCase):
       self.assertFalse((path/'page.sql.gz.part').exists())
       self.assertFalse((path/'redirect.sql.gz.part').exists())
 
+  def test_short_download_remains_resumable_after_checksum_mismatch(self):
+    data = b'abcdefghi'
+    checksum = hashlib.sha1(data).hexdigest()
+    tables = ('page', 'redirect', 'linktarget', 'pagelinks')
+    manifest = ''.join(f'{checksum}  enwiki-20261201-{table}.sql.gz\n' for table in tables).encode()
+    offsets = []
+
+    def open_url(url, offset=0):
+      if url.endswith('sha1sums.txt'):
+        return io.BytesIO(manifest)
+      offsets.append(offset)
+      body = data[offset:6] if offset == 3 else data[offset:]
+      response = io.BytesIO(body)
+      response.status = 206
+      response.headers = {'Content-Range': f'bytes {offset}-8/9', 'Content-Length': str(9 - offset)}
+      return response
+
+    with tempfile.TemporaryDirectory() as tmp:
+      path = Path(tmp)
+      partial = path / 'page.sql.gz.part'
+      partial.write_bytes(data[:3])
+      for table in tables[1:]:
+        (path / f'{table}.sql.gz').write_bytes(data)
+      with mock.patch.object(downloader, 'open_url', side_effect=open_url), mock.patch.object(sys, 'argv', ['download', '20261201', tmp, '--min-free-gib', '0']):
+        with self.assertRaisesRegex(ValueError, rf'Checksum mismatch for {re.escape(str(partial))}.*Keep it and rerun'):
+          downloader.main()
+        self.assertEqual(partial.read_bytes(), data[:6])
+        self.assertFalse((path / 'page.sql.gz').exists())
+        downloader.main()
+      self.assertEqual(offsets, [3, 6])
+      self.assertEqual((path / 'page.sql.gz').read_bytes(), data)
+
   def test_interrupted_manifest_write_leaves_no_partial_manifest(self):
     with tempfile.TemporaryDirectory() as tmp:
       path = Path(tmp) / 'dump_manifest.json'
-      manifest = {'format': 'sdow-dump-v1', 'wiki': 'enwiki', 'sha1': {}}
+      manifest = {'format': 'sdow-dump-v1', 'wiki': 'enwiki', 'date': '20261201', 'sha1': {}}
 
       def interrupted_write(_manifest, out, **_kwargs):
         out.write('{')
@@ -129,16 +161,18 @@ class DownloadTest(unittest.TestCase):
     with tempfile.TemporaryDirectory() as tmp:
       path = Path(tmp)
       local_manifest = path / 'dump_manifest.json'
-      local_manifest.write_text('{')
       partial = path / 'page.sql.gz.part'
       corrupt = b'x' * len(data)
       partial.write_bytes(corrupt)
       (path / 'redirect.sql.gz').write_bytes(data)
       with mock.patch.object(downloader, 'open_url', side_effect=open_url), mock.patch.object(sys, 'argv', ['download', '20261201', tmp, '--workers', '1', '--min-free-gib', '0']):
-        with self.assertRaisesRegex(ValueError, rf'Malformed manifest {re.escape(str(local_manifest))}.*Move it aside'):
-          downloader.main()
-        self.assertEqual(local_manifest.read_text(), '{')
-        self.assertEqual(requests, [])
+        for malformed in ('{', '{}'):
+          with self.subTest(malformed=malformed):
+            local_manifest.write_text(malformed)
+            with self.assertRaisesRegex(ValueError, rf'Malformed manifest {re.escape(str(local_manifest))}.*Move it aside'):
+              downloader.main()
+            self.assertEqual(local_manifest.read_text(), malformed)
+            self.assertEqual(requests, [])
         local_manifest.rename(path / 'dump_manifest.json.backup')
 
         with self.assertRaisesRegex(ValueError, rf'resume position for {re.escape(str(partial))}.*Move it aside'):
