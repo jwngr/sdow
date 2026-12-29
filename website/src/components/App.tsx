@@ -2,11 +2,15 @@ import React, {lazy, Suspense, useEffect, useRef} from 'react';
 
 import {GOOGLE_ANALYTICS_MEASUREMENT_ID} from '../analytics';
 import {Redirect, useLocation} from '../navigation';
+import {SEARCH_RESULTS_ANALYSIS_POST_ID} from '../resources/constants';
+import {Logo} from './common/Logo';
 import {Home} from './Home';
 
 const AsyncBlog = lazy(() => import('./blog/Blog').then((module) => ({default: module.Blog})));
 const AsyncBlogPost = lazy(() =>
-  import('./blog/BlogPost').then((module) => ({default: module.BlogPost}))
+  import('./blog/posts/searchResultsAnalysis/SearchResultsAnalysisPost').then((module) => ({
+    default: module.SearchResultsAnalysisPost,
+  }))
 );
 
 declare global {
@@ -51,9 +55,11 @@ export const App: React.FC = () => {
   if (!blog) return <Redirect to="/" />;
 
   const postId = blog[1];
+  if (postId && postId !== SEARCH_RESULTS_ANALYSIS_POST_ID) return <Redirect to="/blog" />;
   return (
-    <Suspense fallback={null}>
-      {postId ? <AsyncBlogPost postId={postId} /> : <AsyncBlog />}
-    </Suspense>
+    <>
+      <Logo />
+      <Suspense fallback={null}>{postId ? <AsyncBlogPost /> : <AsyncBlog />}</Suspense>
+    </>
   );
 };

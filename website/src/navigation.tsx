@@ -48,37 +48,20 @@ export function Redirect({to}: {to: Page}) {
   return null;
 }
 
-export function Link({
-  to,
-  replace = false,
-  className,
-  children,
-}: {
+interface LinkProps {
   to: Page;
   replace?: boolean;
   className?: string;
   children: React.ReactNode;
-}) {
-  return (
-    <a
-      href={to}
-      className={className}
-      onClick={(event) => {
-        if (
-          event.defaultPrevented ||
-          event.button !== 0 ||
-          event.metaKey ||
-          event.ctrlKey ||
-          event.altKey ||
-          event.shiftKey
-        ) {
-          return;
-        }
-        event.preventDefault();
-        navigate(to, {replace});
-      }}
-    >
-      {children}
-    </a>
-  );
+}
+
+export function Link({to, replace, ...props}: LinkProps) {
+  function onClick(event: React.MouseEvent<HTMLAnchorElement>) {
+    const {button, metaKey, ctrlKey, altKey, shiftKey, defaultPrevented} = event;
+    if (defaultPrevented || button !== 0 || metaKey || ctrlKey || altKey || shiftKey) return;
+    event.preventDefault();
+    navigate(to, {replace});
+  }
+
+  return <a {...props} href={to} onClick={onClick} />;
 }

@@ -18,28 +18,32 @@ async function testNavigation(page) {
   const submit = () => tab.getByRole('button', {name: 'Go!'}).click();
   const reset = () => tab.getByAltText('Six Degrees of Wikipedia Logo').click();
   const results = tab.getByText('Individual paths', {exact: true});
-  async function expectSearch(source, target, count) {
-    await results.waitFor();
-    await tab.waitForFunction(
-      ([source, target]) => {
-        const labels = Array.from(
-          document.querySelectorAll('svg text'),
-          (node) => node.textContent
-        );
-        return labels.includes(source) && labels.includes(target);
-      },
-      [source, target]
-    );
-    check(
-      requests.length === count &&
-        requests.at(-1).source === source &&
-        requests.at(-1).target === target,
-      'Unexpected search'
-    );
+  const post = tab.locator('a[href="/blog/search-results-analysis"]');
+  const blog = tab.getByText('Blog', {exact: true});
+  const back = () => tab.goBack();
+  const reload = () => tab.reload();
+
+  async function checkFields(source, target) {
     check(
       (await fields.first().inputValue()) === source &&
         (await fields.last().inputValue()) === target,
       'Unexpected inputs'
+    );
+  }
+
+  async function expectSearch(action, source, target) {
+    const count = requests.length;
+    await Promise.all([tab.waitForResponse('**/paths'), action()]);
+    await results.waitFor();
+    for (const title of [source, target]) {
+      await tab.locator('svg').getByText(title, {exact: true}).first().waitFor();
+    }
+    await checkFields(source, target);
+    check(
+      requests.length === count + 1 &&
+        requests.at(-1).source === source &&
+        requests.at(-1).target === target,
+      'Unexpected search'
     );
   }
 
@@ -63,59 +67,42 @@ async function testNavigation(page) {
     });
     await tab.route('**/details', (route) => route.fulfill({json: {pages: {}}}));
     await tab.route('https://en.wikipedia.org/w/api.php*', (route) => route.fulfill({json: {}}));
-    await tab.goto(origin + '/?source=1984&target=true');
-    for (let i = 0; i < 2; i++) {
-      if (i) await tab.reload();
+    const shared = () => tab.goto(origin + '/?source=1984&target=true');
+    for (const open of [shared, reload]) {
+      await open();
       await tab.getByRole('button', {name: 'Go!'}).waitFor();
-      check(
-        (await fields.first().inputValue()) === '1984' &&
-          (await fields.last().inputValue()) === 'true',
-        'Shared URL lost titles'
-      );
+      await checkFields('1984', 'true');
       check(requests.length === 0, 'Shared URL ran a search');
     }
-    await submit();
-    await expectSearch('1984', 'true', 1);
-    await tab.reload();
-    await expectSearch('1984', 'true', 2);
-    const repeated = tab.waitForResponse('**/paths');
-    await submit();
-    await repeated;
-    await expectSearch('1984', 'true', 3);
+    await expectSearch(submit, '1984', 'true');
+    await expectSearch(reload, '1984', 'true');
+    await expectSearch(submit, '1984', 'true');
+
     await fields.first().fill('C++');
     await fields.last().fill('Björk');
-    await fields.last().press('Enter');
-    await expectSearch('C++', 'Björk', 4);
+    await expectSearch(() => fields.last().press('Enter'), 'C++', 'Björk');
     check(tab.url() === origin + '/?source=C%2B%2B&target=Bj%C3%B6rk', 'Incorrect encoding');
-    await tab.goBack();
-    await expectSearch('1984', 'true', 5);
-    await tab.goForward();
-    await expectSearch('C++', 'Björk', 6);
-    await tab.getByText('Blog', {exact: true}).click();
+    await expectSearch(back, '1984', 'true');
+    await expectSearch(() => tab.goForward(), 'C++', 'Björk');
+    await blog.click();
     await tab.waitForURL(origin + '/blog');
-    await tab.locator('a[href="/blog/search-results-analysis"]').waitFor();
-    await tab.goBack();
-    await expectSearch('C++', 'Björk', 7);
+    await post.waitFor();
+    await expectSearch(back, 'C++', 'Björk');
+
     await reset();
     await results.waitFor({state: 'hidden'});
-    check(
-      tab.url() === origin + '/' &&
-        (await fields.first().inputValue()) === '' &&
-        (await fields.last().inputValue()) === '',
-      'Reset failed'
-    );
-    await tab.goBack();
-    await expectSearch('1984', 'true', 8);
-    await Promise.all([tab.waitForResponse('**/paths'), tab.goBack()]);
-    await expectSearch('1984', 'true', 9);
-    await tab.goBack();
+    check(tab.url() === origin + '/', 'Reset failed');
+    await checkFields('', '');
+    await expectSearch(back, '1984', 'true');
+    await expectSearch(back, '1984', 'true');
+    const beforeBack = requests.length;
+    await back();
     await results.waitFor({state: 'hidden'});
-    check(
-      requests.length === 9 && (await fields.first().inputValue()) === '1984',
-      'Back to shared URL should only prefill'
-    );
-    await tab.getByText('Blog', {exact: true}).click();
-    await tab.locator('a[href="/blog/search-results-analysis"]').click();
+    await checkFields('1984', 'true');
+    check(requests.length === beforeBack, 'Back to shared URL should only prefill');
+
+    await blog.click();
+    await post.click();
     await tab.locator('svg rect').first().waitFor();
     await tab.reload();
     await tab.locator('svg rect').first().waitFor();
@@ -123,7 +110,7 @@ async function testNavigation(page) {
     await fields.first().waitFor();
     await tab.goto(origin + '/blog/missing');
     await tab.waitForURL(origin + '/blog');
-    await tab.locator('a[href="/blog/search-results-analysis"]').waitFor();
+    await post.waitFor();
     await tab.goto(origin + '/missing');
     await tab.waitForURL(origin + '/');
     await fields.first().waitFor();
