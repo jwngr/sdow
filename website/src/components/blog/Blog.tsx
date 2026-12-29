@@ -4,6 +4,7 @@ import {Logo} from '../common/Logo';
 import {StyledTextLink} from '../common/StyledTextLink';
 import styles from './Blog.module.css';
 import layout from './BlogLayout.module.css';
+import {BlogTitle} from './BlogTitle';
 import {NewsletterSignupForm} from './NewsletterSignupForm';
 import {BLOG_POSTS} from './posts/data';
 
@@ -22,7 +23,7 @@ const BlogPostCard: React.FC<{
 
 export const Blog: React.FC = () => (
   <>
-    <title>Blog | Six Degrees of Wikipedia</title>
+    <BlogTitle />
 
     <Logo />
 
