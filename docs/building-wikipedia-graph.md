@@ -11,7 +11,9 @@ python scripts/download_wikipedia_dump.py YYYYMMDD /path/to/dumps
 python scripts/build_wikipedia_graph.py /path/to/dumps /path/to/new-dataset --binary-edges
 ```
 
-The output directory must not exist. The downloader checks Wikimedia's checksum manifest; the builder uses bounded-memory temporary files and publishes only after validation. Both commands reserve 2 GiB of free space by default. The December 2026 English build used about 32 GiB at its sampled peak including the downloaded inputs; allow at least 45–50 GiB free, plus normal system headroom. Future dumps can be larger. The packed format supports fewer than 2^32 page IDs and edges.
+The graph builder’s output directory must not exist. The downloader checks Wikimedia's checksum manifest; the builder uses bounded-memory temporary files and publishes only after validation. Both commands reserve 2 GiB of free space by default. The December 2026 English build used about 32 GiB at its sampled peak including the downloaded inputs; allow at least 45–50 GiB free, plus normal system headroom. Future dumps can be larger. The packed format supports fewer than 2^32 page IDs and edges.
+
+To resume an interrupted download, rerun the same downloader command with the same date, wiki, and directory. It verifies completed dumps and resumes partial downloads, including after a checksum mismatch on a short download. If the downloader asks you to move a file aside, move only the named file to a backup location and rerun the same command. It will recreate a malformed `dump_manifest.json` after checking the completed dumps, or start the named `.part` file from byte zero. If a valid manifest lists a different date or wiki, use the original inputs or a new directory.
 
 For a resumable build, use `--prepare-only --binary-edges` with the same input and output paths; then pass the printed partial directory to `--resume-prepared PATH --binary-edges`. Keep the input dumps unchanged. An ordinary one-command build starts over after interruption and leaves its partial directory for inspection.
 

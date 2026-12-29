@@ -1,6 +1,4 @@
-// Load fonts.
 import 'typeface-quicksand';
-import 'typeface-crimson-text';
 
 import {createRoot} from 'react-dom/client';
 

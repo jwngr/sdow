@@ -1,6 +1,3 @@
-"""
-Server web framework.
-"""
 
 import time
 import logging
@@ -18,7 +15,6 @@ from sdow.helpers import InvalidRequest, WIKIPEDIA_BATCH_SIZE, fetch_wikipedia_d
 from sdow.logging_utils import RemoveRequestMetadata, deployment_versions, safe_error
 
 
-# Connect to the SDOW database.
 data_dir = os.environ.get('SDOW_DATA_DIR', '.')
 metadata_path = os.path.join(data_dir, 'metadata.sqlite')
 searches_path = os.path.join(data_dir, 'searches.sqlite')
@@ -28,7 +24,6 @@ database = Database(sdow_database=os.environ.get('SDOW_DATABASE', metadata_path)
                     searches_database=os.environ.get('SDOW_SEARCHES_DATABASE', searches_path),
                     graph_path=os.environ.get('SDOW_GRAPH_PATH', graph_path))
 
-# Initialize the Flask app.
 app = Flask(__name__)
 
 # Leave room for fully escaped titles and JSON formatting while bounding the
@@ -38,14 +33,14 @@ app.config['MAX_CONTENT_LENGTH'] = 4 * 1024
 # count would allow longer lookup keys for titles containing multibyte text.
 MAX_TITLE_BYTES = 255
 
-app.config['JSONIFY_PRETTYPRINT_REGULAR'] = False
 app.json.sort_keys = False
 app.json.compact = True
+
+HISTORY_PROBE_HEADER = 'X-Sdow-History-Probe'
 
 
 # Gunicorn entry point.
 def load_app(environment='dev'):
-  # Initialize GCP logging (production only).
   if environment == 'prod':
     print('[INFO] Starting app in production mode with remote logging enabled...')
     logging_client = google.cloud.logging.Client()
@@ -60,7 +55,6 @@ def load_app(environment='dev'):
 @app.errorhandler(500)
 @app.errorhandler(Exception)
 def unhandled_exception_handler(error):
-  '''Unhandled exception handler.'''
   logging.error({'event': 'internal_server_error', **safe_error(error)})
 
   return jsonify({
@@ -70,7 +64,6 @@ def unhandled_exception_handler(error):
 
 @app.errorhandler(404)
 def route_not_found_handler(error):
-  '''Route not found handler.'''
   return jsonify({
       'error': 'Route not found: {0} {1}'.format(request.method, request.path)
   }), 404
@@ -104,18 +97,24 @@ def rust_search_error_handler(error):
 
 @app.errorhandler(InvalidRequest)
 def invalid_request_handler(error):
-  '''Invalid request handler.'''
   response = jsonify(error.to_dict())
   response.status_code = error.status_code
   return response
 
 
+def _direct_loopback():
+  return request.remote_addr == '127.0.0.1' and 'X-Forwarded-For' not in request.headers
+
+
 @app.route('/ok', methods=['GET'])
 def ok_endpoint():
-  '''Health check endpoint.'''
-  return jsonify({
+  reply = jsonify({
       'timestamp': int(round(time.time() * 1000))
   })
+  # nginx forwards the public Host on /ok without setting X-Forwarded-For.
+  if _direct_loopback() and request.host == '127.0.0.1:8000':
+    reply.headers[HISTORY_PROBE_HEADER] = 'supported'
+  return reply
 
 
 @app.before_request
@@ -218,7 +217,6 @@ def shortest_paths_route():
   finally:
     g.request_timing['title_lookup_ms'] = round((time.monotonic() - title_started) * 1000, 3)
 
-  # Compute the shortest paths.
   paths = database.compute_shortest_paths(source_page_id, target_page_id, timings=g.request_timing)
   g.request_timing['path_count'] = len(paths)
 
@@ -229,7 +227,6 @@ def shortest_paths_route():
       'isTargetRedirected': is_target_redirected,
   }
 
-  # No paths found.
   if len(paths) == 0:
     logging.info({'event': 'no_path_found', 'duration_ms': round((time.time() - start_time) * 1000),
                   'source_redirected': is_source_redirected, 'target_redirected': is_target_redirected,
@@ -238,7 +235,6 @@ def shortest_paths_route():
     g.request_timing['page_count'] = 0
     response['paths'] = []
     response['pages'] = []
-  # Paths found
   else:
     page_ids = list(dict.fromkeys(page_id for path in paths for page_id in path))
     g.request_timing['page_count'] = len(page_ids)
@@ -247,6 +243,7 @@ def shortest_paths_route():
     response['pages'] = local_pages_info(page_ids, database)
     g.request_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
 
+  history_written = False
   try:
     database.insert_result({
       'source_id': source_page_id,
@@ -254,11 +251,14 @@ def shortest_paths_route():
       'duration': time.time() - start_time,
       'paths': paths,
     })
+    history_written = True
   except Exception as e:
-    # Log the error and continue.
     logging.error({'event': 'history_write_failed', **safe_error(e)})
 
-  return jsonify(response)
+  reply = jsonify(response)
+  if request.headers.get(HISTORY_PROBE_HEADER) == '1' and _direct_loopback():
+    reply.headers[HISTORY_PROBE_HEADER] = 'written' if history_written else 'failed'
+  return reply
 
 
 @app.post('/details')

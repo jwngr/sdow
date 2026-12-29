@@ -29,7 +29,7 @@ Run `status` first. If `intended` is null, check the VM identity, running releas
 python3 scripts/deploy_gcp_app.py publish --target /private/target.json
 ```
 
-This verifies a search, history write, IP ownership and bundle checksum. It initializes private `releases/current.json` with the serving bundle URI and SHA-256. Initial publication has no previous entry. Keep older recovery artifacts separately. Only use `publish` again to reconcile a known, healthy installation after an interrupted operation.
+This verifies a search, IP ownership and bundle checksum. Bundles that support the loopback history probe must also confirm that this specific search committed its history row. For earlier bundles, including older bootstrap and rollback targets, the tool checks for a new history row matching the probe’s page IDs. A concurrent search for the same pair can satisfy that check. It initializes private `releases/current.json` with the serving bundle URI and SHA-256. Initial publication has no previous entry. Keep older recovery artifacts separately. Only use `publish` again to reconcile a known, healthy installation after an interrupted operation.
 
 Keep status output and local receipts private. SSH errors suppress remote diagnostics to avoid disclosing target and probe details. If SSH fails, inspect both the service and the private release record before retrying.
 
@@ -67,11 +67,11 @@ python3 scripts/deploy_gcp_app.py restore --target "$candidate" --serving-target
 python3 scripts/deploy_gcp_app.py status --target "$candidate"
 ```
 
-The tool selects the recorded bundle, installs it on the candidate, verifies search and history, and leaves the shared record unchanged. Reboot and verify again before pausing writers. Repeat if a deployment changes the record during preparation. Stop if the selected application is incompatible with the new dataset or host. Plan a coordinated migration for that case.
+The tool selects the recorded bundle, installs it on the candidate, and verifies search and history using the checks described for publication. The shared record stays unchanged. Reboot and verify again before pausing writers. Repeat if a deployment changes the record during preparation. Stop if the selected application is incompatible with the new dataset or host. Plan a coordinated migration for that case.
 
 ## Reclaim disk space manually
 
-Each prepared release keeps its own virtual environment and Rust binary under `/opt/sdow/releases/`. Nothing prunes them automatically. Check `df -h /opt/sdow` and `sudo du -sh /opt/sdow/releases/*` before a release. Preparation requires at least 3 GiB free to start. Allow extra space for builds and history backups.
+Each prepared release keeps its own virtual environment and Rust binary under `/opt/sdow/releases/`. Nothing prunes them automatically. Check `df -h /opt/sdow` and `sudo du -sh /opt/sdow/releases/*` before a release. Preparation requires at least 3 GiB free to start. After an interrupted preparation, verify release and lock status before retrying. Before checking free space, the installer reclaims any directory for that release it marked as unfinished or began cleaning up. Allow extra space for builds and history backups.
 
 1. Run `python3 scripts/deploy_gcp_app.py status --target "$target"`. Stop if an activation is pending, the running and active releases differ, or the result disagrees with the private receipt. Resolve any discrepancy before cleanup.
 2. Keep the active, running and previous releases, any additional rollback candidates, and all unfinished or unfamiliar directories. Select one retired release by its full 64-character digest. Check its `release.json` and confirm the matching artifact is retained off the VM.

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import urllib.error
@@ -14,6 +15,11 @@ import urllib.request
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+
+DUMP_DATE = re.compile(r'\d{8}')
+WIKI_NAME = re.compile(r'[a-z0-9_]+wiki')
+SHA1_CHECKSUM = re.compile(r'[0-9a-f]{40}')
 
 
 def open_url(url, offset=0):
@@ -50,7 +56,7 @@ def main():
   parser.add_argument('--workers', type=int, default=2, choices=(1, 2, 3), help='number of simultaneous downloads')
   parser.add_argument('--mirror', default='https://dumps.wikimedia.org', help='HTTPS dump mirror; checksums come from Wikimedia')
   args = parser.parse_args()
-  if not re.fullmatch(r'\d{8}', args.date) or not re.fullmatch(r'[a-z0-9_]+wiki', args.wiki):
+  if not DUMP_DATE.fullmatch(args.date) or not WIKI_NAME.fullmatch(args.wiki):
     parser.error('invalid wiki name or date')
   if args.min_free_gib < 0:
     parser.error('minimum free space cannot be negative')
@@ -66,6 +72,50 @@ def main():
     download_all(args)
 
 
+def prepare_downloads(path, provenance):
+  malformed = f'Malformed manifest {path}. Move it aside and rerun the same command.'
+  try:
+    existing = json.loads(path.read_text())
+  except FileNotFoundError:
+    needs_manifest = True
+  except (json.JSONDecodeError, UnicodeDecodeError) as error:
+    raise ValueError(malformed) from error
+  else:
+    if not isinstance(existing, dict) or not isinstance(existing.get('format'), str) or not existing['format']:
+      raise ValueError(malformed)
+    checksums = existing.get('sha1')
+    if not isinstance(checksums, dict):
+      raise ValueError(malformed)
+    fields = [(existing.get('date'), DUMP_DATE), (existing.get('wiki'), WIKI_NAME)]
+    fields.extend((checksums.get(table), SHA1_CHECKSUM) for table in provenance['sha1'])
+    if not all(isinstance(value, str) and pattern.fullmatch(value) for value, pattern in fields):
+      raise ValueError(malformed)
+    if existing != provenance:
+      raise ValueError(f'Manifest {path} does not match these inputs. Use the original date and wiki or a new directory.')
+    needs_manifest = False
+
+  pending = []
+  for table, expected in provenance['sha1'].items():
+    completed = path.parent / f'{table}.sql.gz'
+    if not completed.exists():
+      pending.append(table)
+      continue
+    if digest(completed) != expected:
+      raise ValueError(f'Existing file {completed} does not match the official checksum. Check the date and wiki.')
+    print('Verified existing', completed, flush=True)
+
+  if needs_manifest:
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=f'.{path.name}.') as directory:
+      temporary = Path(directory) / path.name
+      with temporary.open('x') as out:
+        json.dump(provenance, out, indent=2)
+        out.write('\n')
+        out.flush()
+        os.fsync(out.fileno())
+      os.replace(temporary, path)
+  return pending
+
+
 def download_all(args):
   base = f'https://dumps.wikimedia.org/{args.wiki}/{args.date}'
   data_base = f'{args.mirror.rstrip("/")}/{args.wiki}/{args.date}'
@@ -77,28 +127,16 @@ def download_all(args):
   for name in names:
     remote = f'{args.wiki}-{args.date}-{name}.sql.gz'
     expected = entries.get(remote)
-    if expected is None or not re.fullmatch(r'[0-9a-f]{40}', expected):
+    if expected is None or not SHA1_CHECKSUM.fullmatch(expected):
       raise ValueError('Missing or invalid checksum for ' + remote)
     checksums[name] = expected
   provenance = {'format': 'sdow-dump-v1', 'wiki': args.wiki, 'date': args.date, 'sha1': checksums}
-  path = args.output / 'dump_manifest.json'
-  if path.exists():
-    if json.loads(path.read_text()) != provenance:
-      raise ValueError('Existing dump manifest does not match these inputs')
-  else:
-    with path.open('x') as out:
-      json.dump(provenance, out, indent=2)
-      out.write('\n')
+  pending = prepare_downloads(args.output / 'dump_manifest.json', provenance)
   cancelled = threading.Event()
   def download(table):
     remote = f'{args.wiki}-{args.date}-{table}.sql.gz'
     expected = checksums[table]
     dest = args.output / (table + '.sql.gz')
-    if dest.exists():
-      if digest(dest) != expected:
-        raise ValueError('Existing file does not match the manifest: ' + str(dest))
-      print('Verified existing', dest, flush=True)
-      return
     partial = args.output / (table + '.sql.gz.part')
     print('Downloading', remote, flush=True)
     checksum = hashlib.sha1()
@@ -108,9 +146,16 @@ def download_all(args):
       with partial.open('rb') as existing:
         while chunk := existing.read(1024 * 1024): checksum.update(chunk)
     if checksum.hexdigest() != expected:
-      with open_url(f'{data_base}/{remote}', offset) as response:
+      try:
+        response = open_url(f'{data_base}/{remote}', offset)
+      except urllib.error.HTTPError as error:
+        if not offset or error.code != 416:
+          raise
+        error.close()
+        raise ValueError(f'Mirror rejected the resume position for {partial}. Move it aside and rerun the same command.') from error
+      with response:
         if offset and (response.status != 206 or not response.headers.get('Content-Range', '').startswith(f'bytes {offset}-')):
-          raise ValueError('Server did not honor the requested resume position; partial file retained')
+          raise ValueError(f'Mirror did not honor the resume position for {partial}. Move it aside and rerun the same command.')
         with partial.open('ab' if partial_exists else 'xb') as out:
           chunks = 0
           while True:
@@ -127,12 +172,12 @@ def download_all(args):
             if chunks % 256 == 0:
               print(f'{table}: {(offset + chunks * 1024 * 1024) // (1024 * 1024)} MiB transferred', flush=True)
     if checksum.hexdigest() != expected:
-      raise ValueError('Checksum mismatch for ' + remote + '; partial file retained')
+      raise ValueError(f'Checksum mismatch for {partial}. Keep it and rerun the same command to attempt resumption.')
     os.link(partial, dest)
     partial.unlink()
     print('Verified', dest, flush=True)
   with ThreadPoolExecutor(max_workers=args.workers) as pool:
-    futures = [pool.submit(download, table) for table in names]
+    futures = [pool.submit(download, table) for table in pending]
     try:
       for future in as_completed(futures):
         future.result()

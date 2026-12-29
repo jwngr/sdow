@@ -15,7 +15,6 @@
     "react-modal": "3.16.3",
     "react-router-dom": "7.18.8",
     "styled-components": "6.7.0",
-    "typeface-crimson-text": "1.1.13",
     "typeface-quicksand": "1.1.13"
   },
   "devDependencies": {
@@ -47,11 +46,5 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "update-deps": "npx npm-check-updates -u --peer --reject '@types/node' && npm install"
-  },
-  "browserslist": [
-    ">0.2%",
-    "not dead",
-    "not ie <= 11",
-    "not op_mini all"
-  ]
+  }
 }

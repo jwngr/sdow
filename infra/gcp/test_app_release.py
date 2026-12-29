@@ -56,6 +56,83 @@ class PreparationTest(unittest.TestCase):
         self.assertEqual(self.fetch.call_count, 2)
         self.assertEqual(self.build.call_count, 2)
 
+    def test_retry_reclaims_unfinished_build_before_disk_check(self):
+        release = self.root / 'releases' / self.digest
+        leftover = release / 'leftover-build-output'
+        retired = release.with_suffix('.retired')
+        self.build.side_effect = RuntimeError
+        with self.assertRaises(RuntimeError):
+            app.prepare(self.uri, self.digest)
+        leftover.touch()
+
+        def disk_usage(_):
+            reserve = app.MIN_FREE_BYTES + 1024**3
+            unreclaimed = leftover.exists() or (retired / 'interrupted' / leftover.name).exists()
+            return mock.Mock(free=reserve - 1 if unreclaimed else reserve)
+
+        self.build.side_effect = self.compile
+        with mock.patch.object(app.shutil, 'disk_usage', side_effect=disk_usage):
+            self.assertEqual(app.prepare(self.uri, self.digest), release)
+        self.assertTrue((release / 'release.json').is_file())
+        self.assertFalse(leftover.exists())
+
+    def test_interruption_before_retry_marker_is_written_allows_retry(self):
+        with mock.patch.object(Path, 'write_text', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                app.prepare(self.uri, self.digest)
+        self.assertFalse((self.root / 'releases' / self.digest).exists())
+        self.assertTrue((app.prepare(self.uri, self.digest) / 'release.json').is_file())
+
+    def test_interrupted_retirement_is_reclaimed_before_disk_check(self):
+        release = self.root / 'releases' / self.digest
+        retired = release.with_suffix('.retired')
+        rmtree = app.shutil.rmtree
+
+        for remove_marker in (False, True):
+            with self.subTest(remove_marker=remove_marker):
+                self.build.side_effect = RuntimeError
+                with self.assertRaises(RuntimeError):
+                    app.prepare(self.uri, self.digest)
+
+                def interrupt(path, **kwargs):
+                    if Path(path).name == 'interrupted':
+                        if remove_marker:
+                            (Path(path) / '.building').unlink()
+                        os._exit(86)
+                    return rmtree(path, **kwargs)
+
+                # Exit without running TemporaryDirectory cleanup.
+                pid = os.fork()
+                if pid == 0:
+                    try:
+                        with mock.patch.object(app.shutil, 'rmtree', side_effect=interrupt):
+                            app.prepare(self.uri, self.digest)
+                    finally:
+                        os._exit(1)
+                _, status = os.waitpid(pid, 0)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 86)
+                self.assertFalse(release.exists())
+                self.assertTrue((retired / 'interrupted' / 'sdow/server.py').is_file())
+
+                def disk_usage(_):
+                    self.assertFalse(retired.exists())
+                    return mock.Mock(free=app.MIN_FREE_BYTES + 1024**3)
+
+                self.build.side_effect = self.compile
+                with mock.patch.object(app.shutil, 'disk_usage', side_effect=disk_usage):
+                    self.assertTrue((app.prepare(self.uri, self.digest) / 'release.json').is_file())
+                rmtree(release)
+
+    def test_unrecognized_retirement_is_preserved(self):
+        retired = self.root / 'releases' / (self.digest + '.retired')
+        retired.mkdir(parents=True)
+        sentinel = retired / 'other'
+        sentinel.touch()
+        with self.assertRaisesRegex(ValueError, 'unknown retirement'):
+            app.prepare(self.uri, self.digest)
+        self.assertTrue(sentinel.exists())
+        self.fetch.assert_not_called()
+
     def test_reuse_repairs_uri_only_after_verifying_new_copy(self):
         marker = app.prepare(self.uri, self.digest) / 'release.json'
         replacement = 'gs://example/other/app.tar.gz'
