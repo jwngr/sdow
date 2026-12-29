@@ -1,5 +1,14 @@
-// Measure encoded response bodies served from the build with gzip for text assets.
-// External requests and API responses are excluded to keep the series reproducible.
+// Run from website/ after npm ci, npx playwright install chromium, and npm run build:
+//   node scripts/measure-transfer.mjs
+// Outputs [initial JS, additional first-search JS, initial page] in bytes.
+// These are encoded response body sizes, excluding HTTP headers, on a fresh
+// Chromium page at 1440x900 and device pixel ratio 1. The local server gzips
+// text assets individually and serves other files unchanged. Initial loading
+// ends at network idle; the search ends after results render and network idle.
+// The fixed search uses a stubbed API response. External requests (including
+// analytics), search API responses and production CDN behavior are excluded.
+// Initial page bytes include the local images and fonts the browser loads.
+// This is a repeatable build comparison, not observed production transfer.
 import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {extname, resolve, sep} from 'node:path';
