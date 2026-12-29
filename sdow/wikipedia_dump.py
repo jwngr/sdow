@@ -47,38 +47,59 @@ def fields(row):
         raise ValueError('Malformed SQL tuple')
 
 
-def rows(path):
+def insert_value_lines(path):
     with gzip.open(path, 'rb') as src:
         in_values = False
         in_schema = False
         columns = []
         expected = SCHEMAS[path.name.split('.')[0]]
         for line in src:
+            line = line.lstrip()
             if line.startswith(b'CREATE TABLE '):
+                if in_values:
+                    raise ValueError(f'Unterminated SQL INSERT in {path}')
+                if in_schema:
+                    raise ValueError(f'Unterminated SQL CREATE TABLE in {path}')
                 in_schema = True
                 columns = []
                 continue
+            if line.startswith(b'INSERT INTO '):
+                if in_values:
+                    raise ValueError(f'Unterminated SQL INSERT in {path}')
+                if in_schema:
+                    raise ValueError(f'Unterminated SQL CREATE TABLE in {path}')
+                if tuple(columns[:len(expected)]) != expected:
+                    raise ValueError(f'Unexpected schema in {path}: {columns}')
+                _, keyword, line = line.partition(b'VALUES')
+                if not keyword:
+                    raise ValueError(f'Missing VALUES in SQL INSERT in {path}')
+                in_values = True
             if in_schema:
-                if line.startswith(b'  `'):
+                if line.startswith(b'`'):
                     columns.append(line.split(b'`', 2)[1])
                 elif line.startswith(b')'):
                     in_schema = False
                 continue
-            if line.startswith(b'INSERT INTO '):
-                if tuple(columns[:len(expected)]) != expected:
-                    raise ValueError(f'Unexpected schema in {path}: {columns}')
-                in_values = True
             if in_values:
-                values = line.split(b'VALUES', 1)[1] if line.startswith(b'INSERT INTO ') else line
-                position = 0
-                for match in ROW.finditer(values):
-                    if values[position:match.start()].strip(b',; \t\r\n'):
-                        raise ValueError(f'Malformed SQL values in {path}')
-                    yield list(fields(match.group()))
-                    position = match.end()
-                if values[position:].strip(b',; \t\r\n'):
-                    raise ValueError(f'Malformed SQL values in {path}')
-                if line.rstrip().endswith(b';'): in_values = False
+                yield line
+                if line.rstrip().endswith(b';'):
+                    in_values = False
+        if in_values:
+            raise ValueError(f'Unterminated SQL INSERT in {path}')
+        if in_schema:
+            raise ValueError(f'Unterminated SQL CREATE TABLE in {path}')
+
+
+def rows(path):
+    for values in insert_value_lines(path):
+        position = 0
+        for match in ROW.finditer(values):
+            if values[position:match.start()].strip(b',; \t\r\n'):
+                raise ValueError(f'Malformed SQL values in {path}')
+            yield list(fields(match.group()))
+            position = match.end()
+        if values[position:].strip(b',; \t\r\n'):
+            raise ValueError(f'Malformed SQL values in {path}')
 
 
 def finish(raw, work):
@@ -215,8 +236,6 @@ def stream_fast_links(conn, src, work, binary_edges=False):
         struct.pack_into('<I', original_map, target * 4, page)
         struct.pack_into('<I', target_map, target * 4, final)
     conn.close()
-    # Validate the schema before reopening the file for a faster numeric parser.
-    next(rows(src / 'pagelinks.sql.gz'), None)
     numeric = re.compile(rb'\((\d+),(-?\d+),(\d+)\)')
     edge_path = work / ('edges.bin' if binary_edges else 'edges.tsv')
     with edge_path.open('wb') as out:
@@ -226,24 +245,18 @@ def stream_fast_links(conn, src, work, binary_edges=False):
         else:
             sort = subprocess.Popen(['sort', '-u', '-S', '64M', '-T', str(work)], stdin=subprocess.PIPE, stdout=out, env=dict(os.environ, LC_ALL='C'), bufsize=1024*1024)
         try:
-            in_values = False
-            with gzip.open(src / 'pagelinks.sql.gz', 'rb') as inp:
-                for line in inp:
-                    if line.startswith(b'INSERT INTO '): in_values = True
-                    if in_values:
-                        values = line.split(b'VALUES', 1)[1] if line.startswith(b'INSERT INTO ') else line
-                        for match in numeric.finditer(values):
-                            if match[2] != b'0': continue
-                            source, target = int(match[1]), int(match[3])
-                            if source > max_page or target > max_target: continue
-                            source = struct.unpack_from('<I', source_map, source * 4)[0]
-                            original = struct.unpack_from('<I', original_map, target * 4)[0]
-                            if source and original and source != original:
-                                destination = struct.unpack_from('<I', target_map, target * 4)[0]
-                                sort.stdin.write(struct.pack('<Q', (source << 32) | destination) if binary_edges else f'{source}\t{destination}\n'.encode())
-                        if numeric.sub(b'', values).strip(b',; \t\r\n'):
-                            raise ValueError('Unrecognized pagelinks row; refusing to omit data')
-                        if line.rstrip().endswith(b';'): in_values = False
+            for values in insert_value_lines(src / 'pagelinks.sql.gz'):
+                for match in numeric.finditer(values):
+                    if match[2] != b'0': continue
+                    source, target = int(match[1]), int(match[3])
+                    if source > max_page or target > max_target: continue
+                    source = struct.unpack_from('<I', source_map, source * 4)[0]
+                    original = struct.unpack_from('<I', original_map, target * 4)[0]
+                    if source and original and source != original:
+                        destination = struct.unpack_from('<I', target_map, target * 4)[0]
+                        sort.stdin.write(struct.pack('<Q', (source << 32) | destination) if binary_edges else f'{source}\t{destination}\n'.encode())
+                if numeric.sub(b'', values).strip(b',; \t\r\n'):
+                    raise ValueError('Unrecognized pagelinks row; refusing to omit data')
             sort.stdin.close()
             if sort.wait(): raise RuntimeError('edge sort failed')
         except BaseException:

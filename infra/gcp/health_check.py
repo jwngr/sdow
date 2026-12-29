@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Expose operational failures to the existing HTTPS uptime check."""
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import time
 import urllib.request
 from pathlib import Path
+from urllib.error import HTTPError
 
 CONTROL = Path('/var/lib/sdow-control')
 HISTORY = Path('/var/lib/sdow')
@@ -52,15 +54,21 @@ def collect_problems():
         with urllib.request.urlopen('http://127.0.0.1:8000/ok', timeout=10) as response:
             if response.status != 200:
                 problems.append('backend_unhealthy')
+    except HTTPError as response:
+        response.close()
+        problems.append('backend_unhealthy')
     except OSError:
         problems.append('backend_unreachable')
     if shutil.disk_usage(HISTORY).free < 2 * 1024**3:
         problems.append('disk_below_2gib')
     try:
         timestamp = float(json.loads((HISTORY / 'last_backup.json').read_text())['timestamp'])
-        if time.time() - timestamp > 9 * 86400:
+        age_seconds = time.time() - timestamp
+        if not math.isfinite(age_seconds) or age_seconds < 0:
+            problems.append('backup_unverified')
+        elif age_seconds > 9 * 86400:
             problems.append('backup_stale')
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         problems.append('backup_unverified')
     backup = subprocess.run(['systemctl', 'show', 'sdow-backup.service', '--property=Result', '--value'],
                             capture_output=True, text=True, timeout=10)
