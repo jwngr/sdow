@@ -88,10 +88,15 @@ class SearchLimitsTest(unittest.TestCase):
 
     def test_only_direct_loopback_readiness_advertises_history_probe(self):
         header = 'X-Sdow-History-Probe'
-        self.assertEqual(self.client.get('/ok').headers[header], 'supported')
-        proxied = self.client.get('/ok', headers={'X-Forwarded-For': '192.0.2.10'})
+        direct = self.client.get('/ok', base_url='http://127.0.0.1:8000')
+        self.assertEqual(direct.headers[header], 'supported')
+        public = self.client.get('/ok', headers={'Host': 'example.org'})
+        self.assertNotIn(header, public.headers)
+        proxied = self.client.get('/ok', base_url='http://127.0.0.1:8000',
+                                  headers={'X-Forwarded-For': '192.0.2.10'})
         self.assertNotIn(header, proxied.headers)
-        remote = self.client.get('/ok', environ_overrides={'REMOTE_ADDR': '192.0.2.10'})
+        remote = self.client.get('/ok', base_url='http://127.0.0.1:8000',
+                                 environ_overrides={'REMOTE_ADDR': '192.0.2.10'})
         self.assertNotIn(header, remote.headers)
 
     def test_direct_loopback_probe_reports_its_own_history_commit(self):

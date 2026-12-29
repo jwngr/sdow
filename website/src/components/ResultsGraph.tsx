@@ -1,15 +1,12 @@
 import * as d3 from 'd3';
-import debounce from 'lodash/debounce';
 import map from 'lodash/map';
 import range from 'lodash/range';
-import React, {useCallback, useEffect, useMemo, useRef} from 'react';
+import React, {useEffect, useMemo, useRef} from 'react';
 import styled from 'styled-components';
 
 import {WikipediaPage, WikipediaPageId} from '../types';
 import {getWikipediaPageUrl} from '../utils';
 import {Button} from './common/Button';
-
-const DEFAULT_CHART_HEIGHT = 600;
 
 const GraphWrapper = styled.div`
   width: 800px;
@@ -166,18 +163,10 @@ export const ResultsGraph: React.FC<{
   readonly pagesById: Record<WikipediaPageId, WikipediaPage>;
 }> = ({paths, pagesById}) => {
   const graphRef = useRef<SVGSVGElement | null>(null);
-  const simulationRef = useRef<d3.Simulation<GraphNode, GraphLink> | null>(null);
-  const graphSvgRef = useRef<d3.Selection<SVGGElement, unknown, null, undefined> | null>(null);
-  const zoomableRef = useRef<d3.Selection<Element, unknown, null, undefined> | null>(null);
-  const graphWrapperSizeRef = useRef<HTMLDivElement | null>(null);
-  const zoomRef = useRef<d3.ZoomBehavior<Element, unknown> | null>(null);
+  const graphWrapperRef = useRef<HTMLDivElement | null>(null);
+  const resetGraphRef = useRef<(() => void) | null>(null);
 
   const color = useMemo(() => d3.scaleOrdinal(d3.schemeCategory10), []);
-
-  const getGraphWidth = useCallback(() => {
-    if (!graphWrapperSizeRef.current) return 0;
-    return graphWrapperSizeRef.current.getBoundingClientRect().width;
-  }, [graphWrapperSizeRef]);
 
   const {nodesData, linksData} = useMemo(() => {
     const nodesById = new Map<WikipediaPageId, GraphNode>();
@@ -227,52 +216,30 @@ export const ResultsGraph: React.FC<{
     return {nodesData, linksData};
   }, [pagesById, paths]);
 
-  const resetGraph = useCallback(() => {
-    const graphWidth = getGraphWidth();
-
-    // Reset the center of the simulation force and restart it.
-    simulationRef.current?.force(
-      'center',
-      d3.forceCenter(graphWidth / 2, DEFAULT_CHART_HEIGHT / 2)
-    );
-    simulationRef.current?.alpha(0.3).restart();
-
-    // Reset any zoom and pan.
-    if (zoomRef.current) {
-      zoomableRef.current
-        ?.transition()
-        .duration(750)
-        .call(zoomRef.current.transform, d3.zoomIdentity);
-    }
-  }, [getGraphWidth]);
-
   useEffect(() => {
-    if (!graphRef.current) return;
+    const graph = graphRef.current;
+    const wrapper = graphWrapperRef.current;
+    if (!graph || !wrapper) return;
 
-    // Define zoom behavior
-    zoomRef.current = d3.zoom().on('zoom', (event) => {
-      if (!graphSvgRef.current) return;
-      graphSvgRef.current.attr(
-        `transform`,
-        `translate(${event.transform.x}, ${event.transform.y}) scale(${event.transform.k})`
-      );
-    });
-
-    zoomableRef.current = d3
-      .select(graphRef.current as Element)
-      .attr('width', '100%')
-      .attr('height', '100%')
-      .call(zoomRef.current);
-    if (!zoomableRef.current) return;
-
-    graphSvgRef.current = zoomableRef.current.append('g');
-    if (!graphSvgRef.current) return;
+    const zoomable = d3.select(graph).attr('width', '100%').attr('height', '100%');
+    // Keep the graph and the zoom origin at the viewport center as its size changes.
+    const updateViewport = () => {
+      const {clientWidth: width, clientHeight: height} = wrapper;
+      zoomable.attr('viewBox', `${-width / 2} ${-height / 2} ${width} ${height}`);
+    };
+    updateViewport();
+    const graphSvg = zoomable.append('g');
+    const zoom = d3
+      .zoom<SVGSVGElement, unknown>()
+      .on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
+        graphSvg.attr('transform', event.transform.toString());
+      });
+    zoomable.call(zoom).call(zoom.transform, d3.zoomIdentity);
 
     const pathsLength = paths[0].length;
     const targetPageId = paths[0][pathsLength - 1];
 
-    // Define direction arrows.
-    const defs = graphSvgRef.current.append('defs');
+    const defs = graphSvg.append('defs');
     [
       {id: 'arrow', refX: 18},
       {id: 'arrow-end', refX: 22},
@@ -290,8 +257,7 @@ export const ResultsGraph: React.FC<{
         .attr('d', 'M0,-5L10,0L0,5');
     });
 
-    // Insert node labels.
-    const nodeLabels = graphSvgRef.current
+    const nodeLabels = graphSvg
       .append('g')
       .attr('class', 'node-labels')
       .selectAll('text')
@@ -308,8 +274,7 @@ export const ResultsGraph: React.FC<{
       .attr('y', 4)
       .text((d) => d.title);
 
-    // Insert links between nodes.
-    const links = graphSvgRef.current
+    const links = graphSvg
       .append('g')
       .attr('class', 'links')
       .selectAll('line')
@@ -322,8 +287,17 @@ export const ResultsGraph: React.FC<{
         d.target.id === targetPageId ? 'url(#arrow-end)' : 'url(#arrow)'
       );
 
-    // Insert nodes. Do this after insert links so the nodes sit on top of the links.
-    const nodes = graphSvgRef.current
+    const simulation = d3
+      .forceSimulation(nodesData)
+      .force(
+        'link',
+        d3.forceLink<GraphNode, GraphLink>(linksData).id((d) => d.id)
+      )
+      .force('charge', d3.forceManyBody().strength(-300).distanceMax(500))
+      .force('center', d3.forceCenter(0, 0));
+
+    // Draw nodes above the links.
+    const nodes = graphSvg
       .append('g')
       .attr('class', 'nodes')
       .selectAll('circle')
@@ -334,7 +308,6 @@ export const ResultsGraph: React.FC<{
       .attr('fill', (d) => color(d.degree.toString()))
       .attr('stroke', (d) => d3.rgb(color(d.degree.toString())).darker(2).toString())
       .on('click', (_, node) => {
-        // Open Wikipedia page when node is clicked.
         window.open(getWikipediaPageUrl(node.title), '_blank');
       })
       .call(
@@ -342,7 +315,7 @@ export const ResultsGraph: React.FC<{
           .drag<SVGCircleElement, GraphNode>()
           .on('start', (event, d) => {
             if (!event.active) {
-              simulationRef.current?.alphaTarget(0.3).restart();
+              simulation.alphaTarget(0.3).restart();
             }
             d.fx = event.x;
             d.fy = event.y;
@@ -353,52 +326,43 @@ export const ResultsGraph: React.FC<{
           })
           .on('end', (event, d) => {
             if (!event.active) {
-              simulationRef.current?.alphaTarget(0);
+              simulation.alphaTarget(0);
             }
             d.fx = null;
             d.fy = null;
           })
       );
 
-    // Define a force simulation to position nodes and links.
-    simulationRef.current = d3
-      .forceSimulation(nodesData)
-      .force(
-        'link',
-        d3.forceLink<GraphNode, GraphLink>(linksData).id((d) => d.id)
-      )
-      .force('charge', d3.forceManyBody().strength(-300).distanceMax(500))
-      .force('center', d3.forceCenter(getGraphWidth() / 2, DEFAULT_CHART_HEIGHT / 2))
-      .on('tick', () => {
-        // Update element positions on each tick.
-        nodes.attr('cx', (d) => (d.x ?? 0) + 0).attr('cy', (d) => (d.y ?? 0) + 0);
-        nodeLabels.attr('transform', (d) => `translate(${d.x}, ${d.y})`);
-        links
-          .attr('x1', (d) => d.source.x ?? 0)
-          .attr('y1', (d) => d.source.y ?? 0)
-          .attr('x2', (d) => d.target.x ?? 0)
-          .attr('y2', (d) => d.target.y ?? 0);
-      });
+    simulation.on('tick', () => {
+      nodes.attr('cx', (d) => d.x ?? 0).attr('cy', (d) => d.y ?? 0);
+      nodeLabels.attr('transform', (d) => `translate(${d.x}, ${d.y})`);
+      links
+        .attr('x1', (d) => d.source.x ?? 0)
+        .attr('y1', (d) => d.source.y ?? 0)
+        .attr('x2', (d) => d.target.x ?? 0)
+        .attr('y2', (d) => d.target.y ?? 0);
+    });
 
-    // Recenter on window resize.
-    const handleResizeDebounced = debounce(resetGraph, 350);
-    window.addEventListener('resize', handleResizeDebounced);
+    const resizeObserver = new ResizeObserver(updateViewport);
+    resizeObserver.observe(wrapper);
+
+    resetGraphRef.current = () => {
+      simulation.alpha(0.3).restart();
+      zoomable.interrupt().transition().duration(750).call(zoom.transform, d3.zoomIdentity);
+    };
 
     return () => {
-      handleResizeDebounced.cancel();
-      window.removeEventListener('resize', handleResizeDebounced);
-      simulationRef.current?.stop();
-      simulationRef.current = null;
-      zoomableRef.current?.interrupt().on('.zoom', null);
-      graphSvgRef.current?.remove();
-      graphSvgRef.current = null;
-      zoomableRef.current = null;
-      zoomRef.current = null;
+      resizeObserver.disconnect();
+      simulation.stop().on('tick', null);
+      zoomable.interrupt().on('.zoom', null);
+      zoom.on('zoom', null);
+      graphSvg.remove();
+      resetGraphRef.current = null;
     };
-  }, [nodesData, linksData, paths, color, getGraphWidth, resetGraph]);
+  }, [nodesData, linksData, paths, color]);
 
   return (
-    <GraphWrapper ref={graphWrapperSizeRef}>
+    <GraphWrapper ref={graphWrapperRef}>
       <GraphLegend paths={paths} color={color} />
 
       <Instructions>
@@ -406,7 +370,7 @@ export const ResultsGraph: React.FC<{
         <p>Click node to open Wikipedia page.</p>
       </Instructions>
 
-      <ResetButton onClick={resetGraph}>
+      <ResetButton type="button" aria-label="Reset graph" onClick={() => resetGraphRef.current?.()}>
         <svg viewBox="0 0 100 100">
           <path d="m49.528 87h-0.06c-18.563 0-34.132-13.316-37.017-31.588-0.172-1.091-1.197-1.839-2.288-1.667s-1.836 1.201-1.664 2.292c3.195 20.225 20.422 34.963 40.963 34.963h0.066c11.585 0 22.714-4.672 30.542-12.814 7.451-7.751 11.311-17.963 10.869-28.751-0.952-23.211-19.169-41.394-41.474-41.394-15.237 0-29.288 8.546-36.465 21.722v-18.763c0-1.104-0.896-2-2-2s-2 0.896-2 2v25c0 1.104 0.896 2 2 2h25c1.104 0 2-0.896 2-2s-0.896-2-2-2h-20.635c6.034-13.216 19.456-21.961 34.101-21.961 20.152 0 36.613 16.497 37.476 37.557 0.397 9.688-3.067 18.861-9.755 25.818-7.078 7.361-17.156 11.586-27.659 11.586z" />
         </svg>

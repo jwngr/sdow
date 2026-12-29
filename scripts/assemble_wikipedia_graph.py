@@ -205,8 +205,7 @@ def main():
                 'source': source_info, 'sampled_edges_verified': validate_samples(work, graph)}
     graph.close()
     print('Checksumming graph', flush=True)
-    with (work / 'graph.bin').open('rb') as graph_file:
-      manifest['graph_sha256'] = hashlib.file_digest(graph_file, 'sha256').hexdigest()
+    manifest['graph_sha256'] = file_hash(work / 'graph.bin')
     metadata = sqlite3.connect(work / 'metadata.sqlite')
     metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER NOT NULL, edges INTEGER NOT NULL, sha256 TEXT NOT NULL)')
     metadata.execute('INSERT INTO packed_graph_info VALUES (?, ?, ?)', (manifest['nodes_in_id_range'], manifest['edges'], manifest['graph_sha256']))

@@ -160,7 +160,6 @@
               "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Milliseconds",
             "scale": "LINEAR"
@@ -198,7 +197,6 @@
               "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Milliseconds",
             "scale": "LINEAR"
@@ -236,7 +234,6 @@
               "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Milliseconds",
             "scale": "LINEAR"
@@ -274,7 +271,6 @@
               "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Milliseconds",
             "scale": "LINEAR"
@@ -312,7 +308,6 @@
               "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Milliseconds",
             "scale": "LINEAR"
@@ -350,7 +345,6 @@
               "legendTemplate": "p95 \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Milliseconds",
             "scale": "LINEAR"
@@ -375,7 +369,6 @@
               "legendTemplate": "Batches \u00b7 ${resource.labels.instance_id}"
             }
           ],
-          "timeshiftDuration": "0s",
           "yAxis": {
             "label": "Batches",
             "scale": "LINEAR"

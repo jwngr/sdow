@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+from urllib.error import HTTPError
 
 from infra.gcp import health_check
 
@@ -34,6 +35,37 @@ class HealthCheckTest(unittest.TestCase):
                 status['sdow-scheduled-backup.service'] = 'success'
                 health_check.main()
                 self.assertFalse((root / 'unhealthy').exists())
+
+    def test_backup_age_and_backend_failure_classification(self):
+        now = 1_800_000_000
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / 'last_backup.json'
+            reply = mock.MagicMock()
+            reply.__enter__.return_value.status = 200
+            with mock.patch.object(health_check, 'HISTORY', root), \
+                 mock.patch.object(health_check.time, 'time', return_value=now), \
+                 mock.patch.object(health_check.urllib.request, 'urlopen', return_value=reply) as urlopen, \
+                 mock.patch.object(health_check.shutil, 'disk_usage', return_value=SimpleNamespace(free=10 * 1024**3)), \
+                 mock.patch.object(health_check.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='success')):
+                for timestamp, problems in (
+                    (now, []),
+                    (now - 9 * 86400, []),
+                    (now - 9 * 86400 - 1, ['backup_stale']),
+                    (now + 1, ['backup_unverified']),
+                    ('NaN', ['backup_unverified']),
+                    ('Infinity', ['backup_unverified']),
+                    (10**350, ['backup_unverified']),
+                ):
+                    with self.subTest(timestamp=timestamp):
+                        marker.write_text(json.dumps({'timestamp': timestamp}))
+                        self.assertEqual(health_check.collect_problems(), problems)
+
+                marker.write_text(json.dumps({'timestamp': now}))
+                urlopen.side_effect = HTTPError('http://localhost/ok', 503, 'Unavailable', {}, None)
+                self.assertEqual(health_check.collect_problems(), ['backend_unhealthy'])
+                urlopen.side_effect = OSError('Connection refused')
+                self.assertEqual(health_check.collect_problems(), ['backend_unreachable'])
 
     def test_failure_marker_precedes_bounded_cloud_attempt(self):
         with tempfile.TemporaryDirectory() as directory:

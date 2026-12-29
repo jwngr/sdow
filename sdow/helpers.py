@@ -1,6 +1,3 @@
-"""
-Helper classes and methods.
-"""
 
 import logging
 import os

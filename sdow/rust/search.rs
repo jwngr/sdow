@@ -3,6 +3,7 @@ use std::{
     collections::HashMap,
     env,
     ffi::c_void,
+    fmt::{self, Write as _},
     fs::File,
     io::{self, BufRead, Write},
     os::fd::AsRawFd,
@@ -167,19 +168,26 @@ impl Side {
         self.links.push(*self.heads.get(&child).unwrap_or(&0));
         self.heads.insert(child, self.values.len() as u32);
     }
-    fn collect(&self, v: u32, root: u32, current: &mut Vec<u32>, out: &mut Vec<Vec<u32>>) {
+    fn visit_paths(
+        &self,
+        v: u32,
+        root: u32,
+        current: &mut Vec<u32>,
+        visit: &mut impl FnMut(&[u32]) -> fmt::Result,
+    ) -> fmt::Result {
         current.push(v);
         if v == root {
-            out.push(current.clone());
+            visit(current)?;
         } else {
             let mut entry = *self.heads.get(&v).unwrap_or(&0);
             while entry > 0 {
                 let i = entry as usize - 1;
-                self.collect(self.values[i], root, current, out);
+                self.visit_paths(self.values[i], root, current, visit)?;
                 entry = self.links[i];
             }
         }
         current.pop();
+        Ok(())
     }
 }
 // Count the shorter frontier first. Ties still expand backward so the
@@ -194,9 +202,31 @@ fn expand_forward(g: &Graph, forward: &[u32], backward: &[u32]) -> bool {
     }
 }
 
-fn paths(g: &Graph, s: u32, t: u32) -> Vec<Vec<u32>> {
+// Buffer only a complete response. Over-limit searches can then return a
+// standalone error without leaving a partial line or restarting the worker.
+struct Response {
+    json: String,
+    limit: usize,
+}
+
+impl fmt::Write for Response {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        let needed = self.json.len() + value.len();
+        if needed > self.limit {
+            return Err(fmt::Error);
+        }
+        if needed > self.json.capacity() {
+            let capacity = (2 * self.json.capacity()).min(self.limit).max(needed);
+            self.json.reserve_exact(capacity - self.json.len());
+        }
+        self.json.push_str(value);
+        Ok(())
+    }
+}
+
+fn write_paths(g: &Graph, s: u32, t: u32, response: &mut Response) -> fmt::Result {
     if s == t {
-        return vec![vec![s]];
+        return write!(response, "[[{s}]]");
     }
     let (mut a, mut b) = (Side::new(s), Side::new(t));
     while !a.front.is_empty() && !b.front.is_empty() {
@@ -243,32 +273,47 @@ fn paths(g: &Graph, s: u32, t: u32) -> Vec<Vec<u32>> {
         side.front = next;
         if found && !b.front.is_empty() {
             let backward_depth = b.dist[&b.front[0]];
-            let mut results = Vec::new();
+            response.write_char('[')?;
+            let (mut left, mut right) = (Vec::new(), Vec::new());
+            let mut separator = "";
             for &meeting in &a.front {
                 if b.dist.get(&meeting) == Some(&backward_depth) {
-                    let (mut left, mut right, mut current) = (Vec::new(), Vec::new(), Vec::new());
-                    a.collect(meeting, s, &mut current, &mut left);
-                    b.collect(meeting, t, &mut current, &mut right);
-                    for l in &left {
-                        for r in &right {
-                            let mut path: Vec<u32> = l.iter().rev().copied().collect();
-                            path.extend_from_slice(&r[1..]);
-                            results.push(path);
-                        }
-                    }
+                    a.visit_paths(meeting, s, &mut left, &mut |prefix| {
+                        b.visit_paths(meeting, t, &mut right, &mut |suffix| {
+                            write!(response, "{separator}[")?;
+                            let mut nodes = prefix.iter().rev().chain(&suffix[1..]);
+                            write!(response, "{}", nodes.next().unwrap())?;
+                            for node in nodes {
+                                write!(response, ", {node}")?;
+                            }
+                            response.write_char(']')?;
+                            separator = ", ";
+                            Ok(())
+                        })
+                    })?;
                 }
             }
-            if !results.is_empty() {
-                return results;
+            if !separator.is_empty() {
+                return response.write_char(']');
             }
+            response.json.clear();
         }
     }
-    Vec::new()
+    response.write_str("[]")
 }
+
 fn run() -> io::Result<()> {
     let args: Vec<_> = env::args().collect();
     if args.len() != 2 {
         return Err(io::Error::other("usage: worker graph"));
+    }
+    let limit = match env::var("SDOW_RUST_MAX_RESPONSE_BYTES") {
+        Ok(value) => value.parse().map_err(io::Error::other)?,
+        Err(env::VarError::NotPresent) => 16 * 1024 * 1024,
+        Err(error) => return Err(io::Error::other(error)),
+    };
+    if !(64..=1024 * 1024 * 1024).contains(&limit) {
+        return Err(io::Error::other("invalid response limit"));
     }
     let g = Graph::new(&args[1])?;
     let stdout = io::stdout();
@@ -285,7 +330,15 @@ fn run() -> io::Result<()> {
         if pair.len() != 2 || pair.iter().any(|&v| v as usize >= g.n) {
             return Err(io::Error::other("invalid query"));
         }
-        writeln!(out, "{:?}", paths(&g, pair[0], pair[1]))?;
+        // Match the supervisor's byte limit, which includes the line ending.
+        let mut response = Response {
+            json: String::new(),
+            limit: limit - 1,
+        };
+        match write_paths(&g, pair[0], pair[1], &mut response) {
+            Ok(()) => writeln!(out, "{}", response.json)?,
+            Err(fmt::Error) => writeln!(out, "RESPONSE_LIMIT")?,
+        }
         out.flush()?;
     }
     Ok(())

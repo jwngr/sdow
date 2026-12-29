@@ -80,7 +80,6 @@ interface PageWrapperProps {
 }
 
 const PageWrapper = styled.a<PageWrapperProps>`
-  display: block;
   overflow: hidden;
   text-decoration: none;
   display: flex;

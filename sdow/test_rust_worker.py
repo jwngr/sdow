@@ -1,4 +1,5 @@
 """Compare the Rust worker with an independent all-pairs graph oracle."""
+import itertools
 import json
 import shutil
 import struct
@@ -7,6 +8,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from sdow.rust_search import RustSearch, RustSearchError
 
 if __package__:
     from ._test_support import search_worker
@@ -65,6 +68,44 @@ class RustWorkerTest(unittest.TestCase):
     def test_all_shortest_paths_on_directed_graphs(self):
         subprocess.run([sys.executable, str(ROOT / 'sdow/rust_search_oracle.py'), str(search_worker())],
                        check=True, timeout=120)
+
+    @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
+    def test_oversized_paths_are_rejected_without_restarting_worker(self):
+        # Every pair of adjacent layers is fully connected. A small graph
+        # has 2**18 shortest paths to the far end, and only two to node 3.
+        layers = [[0]] + [[i, i + 1] for i in range(1, 37, 2)] + [[37]]
+        edges = [(a, b) for left, right in zip(layers, layers[1:]) for a in left for b in right]
+        nodes = 38
+        packed = bytearray(struct.pack('<II', nodes, len(edges)))
+        for direction in (edges, [(b, a) for a, b in edges]):
+            offsets, neighbors = [0], []
+            for node in range(nodes):
+                neighbors.extend(sorted(b for a, b in direction if a == node))
+                offsets.append(len(neighbors))
+            packed.extend(struct.pack(f'<{nodes + 1}Q{len(edges)}I', *offsets, *neighbors))
+        with tempfile.TemporaryDirectory() as directory:
+            graph = Path(directory) / 'layers.bin'
+            graph.write_bytes(packed)
+            pool = RustSearch(search_worker(), graph, nodes, timeout=3, max_response_bytes=64)
+            self.addCleanup(pool.close)
+            worker = next(iter(pool.processes))
+            for _ in range(2):
+                with self.assertRaisesRegex(RustSearchError, 'response limit exceeded'):
+                    pool.search(0, 37)
+            self.assertEqual(sorted(pool.search(0, 3)), [[0, 1, 3], [0, 2, 3]])
+            self.assertEqual(pool.search(37, 0), [])
+            self.assertEqual(pool.processes, {worker})
+            self.assertIsNone(worker.poll())
+
+            expected = [[0, *middle, 7] for middle in itertools.product(*layers[1:4])]
+            size = len(json.dumps(expected)) + 1  # Include the protocol newline.
+            exact = RustSearch(search_worker(), graph, nodes, max_response_bytes=size)
+            self.addCleanup(exact.close)
+            self.assertEqual(sorted(exact.search(0, 7)), expected)
+            over = RustSearch(search_worker(), graph, nodes, max_response_bytes=size - 1)
+            self.addCleanup(over.close)
+            with self.assertRaisesRegex(RustSearchError, 'response limit exceeded'):
+                over.search(0, 7)
 
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_corrupt_offsets_fail_before_degree_arithmetic(self):

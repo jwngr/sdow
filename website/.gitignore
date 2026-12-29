@@ -4,8 +4,6 @@
 # Testing
 /coverage
 
-# Production
-/build
 
 # npm / yarn
 npm-debug.log*

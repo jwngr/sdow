@@ -5,21 +5,7 @@ import {Logo} from '../common/Logo';
 import {StyledTextLink} from '../common/StyledTextLink';
 import {NewsletterSignupForm} from './NewsletterSignupForm';
 import {BLOG_POSTS} from './posts/data';
-
-const Wrapper = styled.div`
-  max-width: 740px;
-  padding: 4px 20px;
-  margin: 20px auto;
-  background-color: ${({theme}) => theme.colors.creme};
-  border: solid 3px ${({theme}) => theme.colors.darkGreen};
-
-  @media (max-width: 600px) {
-    padding: 2px 16px;
-    margin-bottom: 0;
-    border: none;
-    border-top: solid 3px ${({theme}) => theme.colors.darkGreen};
-  }
-`;
+import {BlogDivider, BlogWrapper} from './styles';
 
 const Title = styled.h1`
   margin: 20px auto;
@@ -30,15 +16,6 @@ const Title = styled.h1`
 
   @media (max-width: 600px) {
     font-size: 28px;
-  }
-`;
-
-const Divider = styled.div`
-  border-top: solid 1px ${({theme}) => theme.colors.darkGreen};
-  margin: 20px auto;
-
-  &::after {
-    content: '';
   }
 `;
 
@@ -83,10 +60,10 @@ export const Blog: React.FC = () => (
 
     <Logo />
 
-    <Wrapper>
+    <BlogWrapper>
       <Title>A blog about building, maintaining, and promoting Six Degrees of Wikipedia</Title>
 
-      <Divider />
+      <BlogDivider />
       {BLOG_POSTS.map((postInfo) => (
         <React.Fragment key={postInfo.id}>
           <BlogPostCard
@@ -95,11 +72,11 @@ export const Blog: React.FC = () => (
             title={postInfo.title}
             description={postInfo.description}
           />
-          <Divider />
+          <BlogDivider />
         </React.Fragment>
       ))}
 
       <NewsletterSignupForm />
-    </Wrapper>
+    </BlogWrapper>
   </>
 );
