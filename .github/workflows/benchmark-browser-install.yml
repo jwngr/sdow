@@ -1,0 +1,44 @@
+name: Benchmark browser install
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/benchmark-browser-install.yml'
+      - '.github/workflows/frontend-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [full, shell]
+        trial: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: website/.nvmrc
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Install dependencies and build
+        working-directory: website
+        run: npm ci && npm run build
+      - name: Install browser
+        working-directory: website
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          start=$(date +%s%N)
+          if [ "$MODE" = shell ]; then
+            npx playwright install --with-deps --only-shell chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+          echo "Install elapsed milliseconds: $(( ($(date +%s%N) - start) / 1000000 ))"
+      - name: Measure transfer
+        working-directory: website
+        run: node scripts/measure-transfer.mjs
