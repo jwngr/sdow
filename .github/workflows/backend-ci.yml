@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   terraform-changes:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       required: ${{ steps.changes.outputs.required }}
@@ -37,9 +38,6 @@ jobs:
       - name: Detect Terraform inputs
         id: changes
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-          HEAD: ${{ github.sha }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         shell: bash
@@ -51,15 +49,12 @@ jobs:
 
           required = True
           try:
-              is_pr = os.environ['EVENT_NAME'] == 'pull_request'
-              base = os.environ['PR_BASE'] if is_pr else os.environ['BEFORE']
-              head = os.environ['PR_HEAD'] if is_pr else os.environ['HEAD']
+              base = os.environ['PR_BASE']
+              head = os.environ['PR_HEAD']
               if not all(re.fullmatch(r'[0-9a-f]{40}', value) and int(value, 16) for value in (base, head)):
                   raise ValueError('Invalid comparison revisions')
-              if not is_pr:
-                  subprocess.run(['git', 'merge-base', '--is-ancestor', base, head], check=True)
               diff = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z',
-                                              base + ('...' if is_pr else '..') + head])
+                                              base + '...' + head])
               paths = diff.decode('utf-8').split('\0')
               required = any(path.startswith('infra/gcp/') or path in (
                   '.terraform-version', '.github/workflows/backend-ci.yml') for path in paths)
@@ -111,7 +106,7 @@ jobs:
           overwrite: true
   terraform:
     needs: terraform-changes
-    if: needs.terraform-changes.outputs.required != 'false'
+    if: always() && (github.event_name == 'push' || (needs.terraform-changes.result == 'success' && needs.terraform-changes.outputs.required != 'false'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
