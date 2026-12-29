@@ -167,12 +167,11 @@ export const PageInput: React.FC<{
       setPending(true);
       const controller = new AbortController();
       requestController.current = controller;
-      searchingTimer.current = window.setTimeout(() => setShowSearching(true), 100);
       spinnerTimer.current = window.setTimeout(() => setShowSpinner(true), 500);
-      suggestionTimer.current = window.setTimeout(
-        () => loadSuggestions(query, controller.signal),
-        200
-      );
+      suggestionTimer.current = window.setTimeout(() => {
+        searchingTimer.current = window.setTimeout(() => setShowSearching(true), 100);
+        void loadSuggestions(query, controller.signal);
+      }, 200);
     },
     [cancelSuggestions, loadSuggestions]
   );
