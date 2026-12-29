@@ -33,6 +33,10 @@ run "without_cutover_access" {
 
 run "grant_cutover_access" {
   command = plan
+  assert {
+    condition     = length(data.google_storage_bucket.history) == 1
+    error_message = "Shared backup and transfer access should validate the bucket once."
+  }
   variables { cutover_read_access = true }
 }
 
@@ -52,41 +56,45 @@ run "revoke_cutover_access" {
 run "fine_grained_backup_rejected" {
   command = plan
   override_data {
-    target = data.google_storage_bucket.backup[0]
+    target = data.google_storage_bucket.history["sdow-test-backups"]
     values = { uniform_bucket_level_access = false, public_access_prevention = "enforced" }
   }
-  expect_failures = [data.google_storage_bucket.backup]
+  expect_failures = [data.google_storage_bucket.history["sdow-test-backups"]]
 }
 
 run "public_backup_rejected" {
   command = plan
   override_data {
-    target = data.google_storage_bucket.backup[0]
+    target = data.google_storage_bucket.history["sdow-test-backups"]
     values = { uniform_bucket_level_access = true, public_access_prevention = "inherited" }
   }
-  expect_failures = [data.google_storage_bucket.backup]
+  expect_failures = [data.google_storage_bucket.history["sdow-test-backups"]]
 }
 
 run "fine_grained_bucket_rejected_for_cutover" {
   command = plan
-  variables { cutover_read_access = true }
+  variables {
+    cutover_read_access = true
+    cutover_bucket      = "sdow-shared-transfer"
+  }
   override_data {
-    target = data.google_storage_bucket.cutover[0]
+    target = data.google_storage_bucket.history["sdow-shared-transfer"]
     values = { uniform_bucket_level_access = false, public_access_prevention = "enforced" }
   }
-  expect_failures = [data.google_storage_bucket.cutover]
+  expect_failures = [data.google_storage_bucket.history["sdow-shared-transfer"]]
 }
 
 run "public_transfer_bucket_rejected" {
   command = plan
   variables {
     cutover_read_access = true
+    cutover_bucket      = "sdow-shared-transfer"
   }
   override_data {
-    target = data.google_storage_bucket.cutover[0]
+    target = data.google_storage_bucket.history["sdow-shared-transfer"]
     values = { uniform_bucket_level_access = true, public_access_prevention = "inherited" }
   }
-  expect_failures = [data.google_storage_bucket.cutover]
+  expect_failures = [data.google_storage_bucket.history["sdow-shared-transfer"]]
 }
 
 run "shared_transfer_bucket" {
@@ -94,10 +102,6 @@ run "shared_transfer_bucket" {
   variables {
     cutover_bucket      = "sdow-shared-transfer"
     cutover_read_access = true
-  }
-  override_data {
-    target = data.google_storage_bucket.cutover[0]
-    values = { uniform_bucket_level_access = true, public_access_prevention = "enforced" }
   }
   assert {
     condition     = google_storage_bucket_iam_member.cutover_reader[0].bucket == "sdow-shared-transfer" && google_storage_bucket_iam_member.cutover_writer[0].bucket == "sdow-shared-transfer"
