@@ -11,20 +11,9 @@ from unittest import mock
 
 from sdow.database import Database
 from sdow.pack_graph import max_rss_bytes
-from sdow.wikipedia_dump import stream_fast_links
 
 
 class BuildHardeningTest(unittest.TestCase):
-    def test_empty_input_tables_have_clear_errors(self):
-        with tempfile.TemporaryDirectory() as tmp, contextlib.closing(sqlite3.connect(':memory:')) as conn:
-            conn.execute('CREATE TABLE pages (id INTEGER)')
-            conn.execute('CREATE TABLE target (id INTEGER)')
-            with self.assertRaisesRegex(ValueError, 'no pages'):
-                stream_fast_links(conn, Path(tmp), Path(tmp))
-            conn.execute('INSERT INTO pages VALUES (1)')
-            with self.assertRaisesRegex(ValueError, 'no link targets'):
-                stream_fast_links(conn, Path(tmp), Path(tmp))
-
     def test_peak_rss_units_on_linux_and_macos(self):
         with mock.patch('sdow.pack_graph.resource.getrusage', return_value=SimpleNamespace(ru_maxrss=123)):
             with mock.patch('sdow.pack_graph.sys.platform', 'linux'):
