@@ -6,10 +6,14 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
+const _: () = assert!(cfg!(target_endian = "little"));
+
 const DENSE_MAGIC: &[u8; 8] = b"\0\0\0\0SDW3";
 const READ_BUF_BYTES: usize = 4 * 1024 * 1024;
 const DATA_FLUSH_BYTES: usize = 1024 * 1024;
 const DEFAULT_CHUNK_KEYS: usize = 32 * 1024 * 1024; // 256 MiB of u64 keys
+const FAN_IN: usize = 64;
+const MERGE_BATCH: usize = 16;
 
 struct KeyReader {
     file: File,
@@ -366,6 +370,45 @@ fn pack_graph(work_dir: &Path, nodes: u32) -> io::Result<()> {
             buf.clear();
         }
         drop(buf);
+
+        let mut serial = runs.len();
+        while runs.len() > FAN_IN {
+            let mut next_runs: Vec<PathBuf> = Vec::new();
+            for group in runs.chunks(MERGE_BATCH) {
+                if group.len() == 1 {
+                    next_runs.push(group[0].clone());
+                    continue;
+                }
+                let merged_path = sort_dir.join(format!("run-{serial:08}"));
+                serial += 1;
+                let mut g_readers: Vec<KeyReader> = Vec::with_capacity(group.len());
+                let mut g_heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();
+                for (i, p) in group.iter().enumerate() {
+                    let mut r = KeyReader::new(File::open(p)?, 256 * 1024);
+                    if let Some(v) = r.next_key()? {
+                        g_heap.push(Reverse((v, i)));
+                    }
+                    g_readers.push(r);
+                }
+                {
+                    let mut merged_out =
+                        BufWriter::with_capacity(1024 * 1024, File::create(&merged_path)?);
+                    while let Some(Reverse((key, i))) = g_heap.pop() {
+                        merged_out.write_all(&key.to_le_bytes())?;
+                        if let Some(v) = g_readers[i].next_key()? {
+                            g_heap.push(Reverse((v, i)));
+                        }
+                    }
+                    merged_out.flush()?;
+                }
+                drop(g_readers);
+                for p in group {
+                    fs::remove_file(p)?;
+                }
+                next_runs.push(merged_path);
+            }
+            runs = next_runs;
+        }
 
         let mut readers: Vec<KeyReader> = Vec::with_capacity(runs.len());
         let mut heap: BinaryHeap<Reverse<(u64, usize)>> = BinaryHeap::new();

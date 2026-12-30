@@ -42,6 +42,7 @@ fn err(msg: impl Into<String>) -> io::Error {
 struct GzipReader {
     child: Child,
     reader: BufReader<std::process::ChildStdout>,
+    finished: bool,
 }
 
 impl GzipReader {
@@ -59,6 +60,7 @@ impl GzipReader {
         Ok(Self {
             child,
             reader: BufReader::with_capacity(READ_BUF_SIZE, stdout),
+            finished: false,
         })
     }
 
@@ -68,6 +70,7 @@ impl GzipReader {
     }
 
     fn finish(mut self, path: &Path) -> io::Result<()> {
+        self.finished = true;
         let status = self.child.wait()?;
         if !status.success() {
             return Err(io::Error::new(
@@ -76,6 +79,15 @@ impl GzipReader {
             ));
         }
         Ok(())
+    }
+}
+
+impl Drop for GzipReader {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
     }
 }
 
@@ -394,7 +406,15 @@ where
         let start = i;
         let mut pl_from: u64 = 0;
         while i < n && values[i].is_ascii_digit() {
-            pl_from = pl_from * 10 + (values[i] - b'0') as u64;
+            pl_from = pl_from
+                .checked_mul(10)
+                .and_then(|v| v.checked_add((values[i] - b'0') as u64))
+                .ok_or_else(|| {
+                    err(format!(
+                        "Unrecognized pagelinks row in {}; integer overflow",
+                        path.display()
+                    ))
+                })?;
             i += 1;
         }
         if i == start || i >= n || values[i] != b',' {
@@ -433,7 +453,15 @@ where
         let t_start = i;
         let mut pl_target_id: u64 = 0;
         while i < n && values[i].is_ascii_digit() {
-            pl_target_id = pl_target_id * 10 + (values[i] - b'0') as u64;
+            pl_target_id = pl_target_id
+                .checked_mul(10)
+                .and_then(|v| v.checked_add((values[i] - b'0') as u64))
+                .ok_or_else(|| {
+                    err(format!(
+                        "Unrecognized pagelinks row in {}; integer overflow",
+                        path.display()
+                    ))
+                })?;
             i += 1;
         }
         if i == t_start || i >= n || values[i] != b')' {

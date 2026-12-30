@@ -423,6 +423,63 @@ class PipelineTest(unittest.TestCase):
 
             _ = checksums
 
+    def test_external_merge_and_empty_graph(self):
+        from sdow.packed_graph import PackedGraph
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Multi-edge dump with tiny chunk/fan-in settings to exercise external merge paths.
+            source = write_dump(root / 'multi_source', {
+                'page': "(1,0,'A',0),(2,0,'B',0),(3,0,'C',0),(4,0,'D',0),(5,0,'E',0)",
+                'redirect': '',
+                'linktarget': "(10,0,'A'),(20,0,'B'),(30,0,'C'),(40,0,'D'),(50,0,'E')",
+                'pagelinks': '(5,0,10),(4,0,20),(3,0,10),(2,0,50),(1,0,40),(5,0,10),(3,0,20),(1,0,20)',
+            })
+            output = root / 'multi_out'
+            env = dict(
+                os.environ,
+                SDOW_EDGE_SORT_CHUNK_KEYS='2',
+                SDOW_EDGE_SORT_FAN_IN='2',
+                SDOW_PACK_CHUNK_KEYS='2',
+            )
+            subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(output)],
+                cwd=ROOT,
+                env=env,
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            graph = PackedGraph(output / 'graph.bin')
+            try:
+                self.assertEqual(graph.edges, 7)
+                self.assertEqual({k: list(v) for k, v in graph.fetch_outgoing_links([1, 2, 3, 4, 5])}, {
+                    1: [2, 4], 2: [5], 3: [1, 2], 4: [2], 5: [1],
+                })
+                self.assertEqual({k: list(v) for k, v in graph.fetch_incoming_links([1, 2, 3, 4, 5])}, {
+                    1: [3, 5], 2: [1, 3, 4], 4: [1], 5: [2],
+                })
+            finally:
+                graph.close()
+
+            # Valid pages with zero edges.
+            empty_edges_src = write_dump(root / 'zero_edges_source', {
+                'page': "(10,0,'Alpha',0),(20,0,'Beta',0)",
+                'redirect': '',
+                'linktarget': "(1,0,'Beta')",
+                'pagelinks': '',
+            })
+            empty_edges_out = root / 'zero_edges_out'
+            run_build(empty_edges_src, empty_edges_out, check=True)
+            manifest = json.loads((empty_edges_out / 'manifest.json').read_text())
+            self.assertEqual(manifest['edges'], 0)
+            self.assertEqual(manifest['nodes_in_id_range'], 21)
+            self.assertEqual(manifest['sampled_edges_verified'], 0)
+            graph = PackedGraph(empty_edges_out / 'graph.bin')
+            try:
+                self.assertEqual(graph.edges, 0)
+                self.assertEqual({k: list(v) for k, v in graph.fetch_outgoing_links([10, 20])}, {})
+            finally:
+                graph.close()
+
 
 if __name__ == '__main__':
     unittest.main()
