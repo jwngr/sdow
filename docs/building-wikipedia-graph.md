@@ -17,34 +17,16 @@ The forward block comes first, followed by the reverse block. Each block contain
 
 ## Build a dataset
 
-Install the repository's Python dependencies, Python 3.11 or newer, and `rustc`. From the repository root, select an available [English Wikipedia dump date](https://dumps.wikimedia.org/enwiki/) and run:
+Install the repository's Python dependencies, Python 3.11 or newer, `rustc`, and `gzip` on `PATH`. From the repository root, select an available [English Wikipedia dump date](https://dumps.wikimedia.org/enwiki/) and run:
 
 ```sh
 python scripts/download_wikipedia_dump.py YYYYMMDD /path/to/dumps
-python scripts/build_wikipedia_graph.py /path/to/dumps /path/to/new-dataset --binary-edges
+python scripts/build_wikipedia_graph.py /path/to/dumps /path/to/new-dataset
 ```
 
-The graph builder’s output directory must not exist. Packing scans the edge file once to mark active IDs before writing either direction. In addition to the link indexes, the packer needs four bytes per possible page ID for a temporary map and four bytes per active page for the reverse map. The downloader checks Wikimedia's checksum manifest; the builder uses bounded-memory temporary files and publishes only after validation. Both commands reserve 2 GiB of free space by default. Allow space for the downloaded inputs, temporary build files, and completed dataset, plus normal system headroom. The packed format supports fewer than 2^32 page IDs and edges.
+The graph builder's output directory must not exist. The downloader checks Wikimedia's checksum manifest; the builder validates inputs and outputs before publishing atomically. Both commands reserve 2 GiB of free space by default. Allow space for the downloaded inputs, temporary build files, and completed dataset, plus normal system headroom.
 
 To resume an interrupted download, rerun the same downloader command with the same date, wiki, and directory. It verifies completed dumps and resumes partial downloads, including after a checksum mismatch on a short download. If the downloader asks you to move a file aside, move only the named file to a backup location and rerun the same command. It will recreate a malformed `dump_manifest.json` after checking the completed dumps, or start the named `.part` file from byte zero. If a valid manifest lists a different date or wiki, use the original inputs or a new directory.
-
-For a resumable build, use `--prepare-only --binary-edges` with the same input and output paths; then pass the printed partial directory to `--resume-prepared PATH --binary-edges`. Keep the input dumps unchanged. An ordinary one-command build starts over after interruption and leaves its partial directory for inspection.
-
-The standalone Rust preparation command accepts a directory with `page.sql.gz`, `redirect.sql.gz`, and `linktarget.sql.gz`, and writes `stage.sqlite` plus `redirects.tsv` into a new private work directory:
-
-```sh
-python -m sdow.dump_prepare /path/to/dumps /path/to/preparation-work
-```
-
-It requires `rustc`, `gzip` on `PATH`, and the SQLite library available to the system linker. The database tables and redirect file match the Python preparation outputs. The dense page-ID lookups default to a maximum page ID of 100,000,000; set `SDOW_DUMP_PREPARE_MAX_PAGE_ID` to raise this bound only when the available memory can support the larger arrays. SQL lines default to a 64 MiB limit; set `SDOW_DUMP_MAX_LINE_BYTES` if a valid dump requires longer lines. Use an empty work directory; on failure, partial files remain for inspection and the command refuses to reuse them. `stage.sqlite` is published only after preparation completes. This opt-in comparison tool is not wired into the normal dataset build workflow; that integration is deferred.
-
-To compare Rust link mapping, external sorting, and graph packing against the Python path, use the prepared database and the same dump's pagelinks file:
-
-```sh
-python -m sdow.rust_graph /path/to/preparation-work/stage.sqlite /path/to/dumps/pagelinks.sql.gz /path/to/graph-work /path/to/graph.bin
-```
-
-The command writes a deduplicated binary `edges.bin` checkpoint and a packed graph. Temporary sort runs use delta-varint compression and are removed after success or an ordinary reported failure. The page lookup limit defaults to 100,000,000 IDs through `SDOW_DUMP_PREPARE_MAX_PAGE_ID`; the linktarget limit defaults to 150,000,000 through `SDOW_GRAPH_MAX_TARGET_ID`. Raise either limit only after checking memory: each lookup slot uses four bytes, in addition to the graph mapping and reverse-transpose scratch space. Reverse scratch defaults to 2^28 32-bit words (1 GiB); set `SDOW_GRAPH_REVERSE_WORDS` lower to trade more scans for less memory. This remains an opt-in comparison path, not part of the normal build workflow.
 
 Only local redirects are resolved. Redirects with a nonempty interwiki prefix, and local redirect chains that end at one, are excluded from title lookup and graph edges; even a prefix that happens to point back to the same wiki is excluded. The builder requires a redirect dump containing the `rd_interwiki` column.
 

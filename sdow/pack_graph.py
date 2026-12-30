@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
-"""Pack deduplicated text or binary edges using consecutive internal page IDs."""
+"""Pack deduplicated binary edges using consecutive internal page IDs."""
 import argparse
-import contextlib
 import itertools
 import json
 import os
 import resource
-import sqlite3
+import shutil
 import struct
 import subprocess
 import sys
@@ -79,52 +78,6 @@ def write_direction(out, nodes, count, pairs):
   out.seek(end)
 
 
-def binary_pairs(stream):
-  pending = b''
-  while chunk := stream.read(1024 * 1024):
-    chunk = pending + chunk
-    complete = len(chunk) // 8 * 8
-    pending = chunk[complete:]
-    for (key,) in struct.iter_unpack('<Q', chunk[:complete]):
-      yield key >> 32, key & 0xffffffff
-  if pending:
-    raise ValueError('Packed sorter returned a partial edge key')
-
-
-def text_pairs(stream, reverse):
-  for line in stream:
-    a, b = map(int, line.split())
-    yield (b, a) if reverse else (a, b)
-
-
-@contextlib.contextmanager
-def sorted_pairs(work, source, binary, reverse):
-  if binary:
-    if not reverse:
-      yield binary_pairs(source)
-      return
-    if __package__:
-      from .edge_sort import sort_process
-    else:
-      from edge_sort import sort_process
-    sorter = sort_process(work, 'reverse', source, subprocess.PIPE)
-  else:
-    keys = ['-k2,2n', '-k1,1n'] if reverse else ['-k1,1n', '-k2,2n']
-    sorter = subprocess.Popen(['sort', '-S', '64M', '-T', str(work), '-t', '\t', *keys],
-                              stdin=source, stdout=subprocess.PIPE, env=dict(os.environ, LC_ALL='C'),
-                              bufsize=1024 * 1024)
-  try:
-    with sorter.stdout:
-      yield binary_pairs(sorter.stdout) if binary else text_pairs(sorter.stdout, reverse)
-    if sorter.wait():
-      raise RuntimeError('Edge sort failed')
-  finally:
-    if sorter.poll() is None:
-      with contextlib.suppress(ProcessLookupError):
-        sorter.terminate()
-      sorter.wait()
-
-
 def write_dense_header(out, nodes, count, pairs):
   """Number the union of sources and targets in page ID order, including ID zero."""
   mapping = array('I', [0]) * nodes
@@ -144,41 +97,58 @@ def write_dense_header(out, nodes, count, pairs):
   return mapping, len(active)
 
 
-def pack(work, binary=False):
-  with contextlib.closing(sqlite3.connect(work / 'stage.sqlite')) as db:
-    nodes = db.execute('SELECT MAX(id) + 1 FROM pages').fetchone()[0]
-  edges = work / ('edges.bin' if binary else 'edges.tsv')
-  if binary:
-    count, remainder = divmod(edges.stat().st_size, 8)
-    if remainder:
-      raise ValueError('Packed edge input has a partial key')
-  else:
-    with edges.open('rb') as source:
-      count = sum(chunk.count(b'\n') for chunk in iter(lambda: source.read(4 * 1024 * 1024), b''))
+def _compile_rust_packer(work):
+  binary_path = work / '.pack-graph'
+  if binary_path.exists():
+    return binary_path
+  if not shutil.which('rustc'):
+    raise RuntimeError('rustc is required to compile pack_graph.rs')
+  source_path = Path(__file__).resolve().parent / 'rust' / 'pack_graph.rs'
+  tmp_path = work / '.pack-graph.tmp'
+  subprocess.run(
+      ['rustc', '--edition=2021', '-O', str(source_path), '-o', str(tmp_path)],
+      check=True,
+  )
+  os.replace(tmp_path, binary_path)
+  return binary_path
+
+
+def _read_nodes(work):
+  meta_path = work / 'pages_meta.bin'
+  with meta_path.open('rb') as meta:
+    raw = meta.read(4)
+  if len(raw) != 4:
+    raise ValueError(f'Truncated {meta_path} header')
+  return struct.unpack('<I', raw)[0]
+
+
+def pack(work, nodes=None):
+  work = Path(work)
+  if nodes is None:
+    nodes = _read_nodes(work)
+  edges = work / 'edges.bin'
+  count, remainder = divmod(edges.stat().st_size, 8)
+  if remainder:
+    raise ValueError('Packed edge input has a partial key')
   if not nodes or not 0 < nodes < 2**32 or count >= 2**32:
     raise ValueError('Packed format requires a nonempty page set and fewer than 2^32 IDs and edges')
-  graph = work / 'graph.bin'
-  with graph.open('wb', buffering=1024 * 1024) as out:
-    with edges.open('rb') as source:
-      pairs = binary_pairs(source) if binary else text_pairs(source, False)
-      mapping, active = write_dense_header(out, nodes, count, pairs)
-    for reverse in (False, True):
-      with edges.open('rb') as source, sorted_pairs(work, source, binary, reverse) as pairs:
-        write_direction(out, active, count, ((mapping[a], mapping[b]) for a, b in pairs))
-  return {'nodes_in_id_range': nodes, 'edges': count, 'graph_bytes': graph.stat().st_size,
-          'main_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_SELF),
-          'sort_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_CHILDREN)}
-
-
-def pack_binary(work):
-  return pack(work, binary=True)
+  packer = _compile_rust_packer(work)
+  subprocess.run([str(packer), str(work), str(nodes)], check=True, stdout=subprocess.DEVNULL)
+  return {
+      'nodes_in_id_range': nodes,
+      'edges': count,
+      'graph_bytes': (work / 'graph.bin').stat().st_size,
+      'main_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_SELF),
+      'sort_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_CHILDREN),
+  }
 
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('work', type=Path)
   args = parser.parse_args()
-  print(json.dumps(pack_binary(args.work) if (args.work / 'edges.bin').exists() else pack(args.work)))
+  print(json.dumps(pack(args.work)))
 
 
-if __name__ == '__main__': main()
+if __name__ == '__main__':
+  main()
