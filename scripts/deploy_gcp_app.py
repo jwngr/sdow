@@ -18,7 +18,7 @@ GCP = ROOT / 'infra/gcp'
 sys.path.insert(0, str(ROOT))
 from google.api_core.exceptions import PreconditionFailed
 
-from scripts import release_record as releases
+from scripts import iap_ssh, release_record as releases
 
 
 def validate(target):
@@ -76,6 +76,9 @@ def run_ssh(target, command, **kwargs):
 
 
 def ssh_command(target, command):
+    multiplexed = iap_ssh.active_ssh_command(target, command)
+    if multiplexed is not None:
+        return multiplexed
     return ['gcloud', 'compute', 'ssh', target['user'] + '@' + target['instance'],
             '--plain', '--tunnel-through-iap', '--project=' + target['project'], '--zone=' + target['zone'],
             '--ssh-flag=-i' + str(Path(target['key']).expanduser()), '--ssh-flag=-T',

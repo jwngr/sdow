@@ -248,6 +248,18 @@ class CommandTest(unittest.TestCase):
         for value in ('test-key', 'test-hosts', 'probe-marker', 'private-ssh-error', self.target['bucket']):
             self.assertNotIn(value, str(error.exception))
 
+    def test_ssh_command_reuses_active_multiplexed_tunnel_or_falls_back_to_gcloud(self):
+        with mock.patch.object(cli.iap_ssh, 'active_ssh_command', return_value=None):
+            fallback = cli.ssh_command(self.target, 'hostname')
+        self.assertEqual(fallback[:3], ['gcloud', 'compute', 'ssh'])
+        self.assertIn('--tunnel-through-iap', fallback)
+
+        mux_argv = ['ssh', '-T', '-p', '22222', 'operator@127.0.0.1', 'hostname']
+        with mock.patch.object(cli.iap_ssh, 'active_ssh_command', return_value=mux_argv) as active:
+            reused = cli.ssh_command(self.target, 'hostname')
+        active.assert_called_once_with(self.target, 'hostname')
+        self.assertEqual(reused, mux_argv)
+
     def test_candidate_cannot_share_backups_or_be_serving(self):
         request = dict(target=self.target, ip='192.0.2.1', serving_backup='live')
         self.metadata.side_effect = None
