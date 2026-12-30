@@ -59,7 +59,7 @@ gcloud storage cp --if-generation-match=0 /path/to/new/app.tar.gz /path/to/new/g
 
 Configure the candidate's `artifact_bucket`, `artifact_prefix`, and three digests. The downloader checks the bundle and the uncompressed data against those digests before installing them.
 
-Do not include history, logs, TLS keys or credentials in the bundle. The VM needs sufficient disk for the decompressed dataset, history, operating system and the downloader's 2 GiB reserve. The December 1, 2026 graph and metadata occupy about 3.81 GiB (2.85 GiB graph and 0.95 GiB metadata, rounded). Measure the actual uncompressed files before provisioning.
+Do not include history, logs, TLS keys or credentials in the bundle. Measure the uncompressed dataset before provisioning. Allow disk space for the dataset, history, operating system, and the downloader's 2 GiB reserve.
 
 The startup script pins the artifact prefix and both data checksums. Changing them triggers VM replacement. For compatible [dataset updates](../../docs/deploying-a-dataset.md), leave the bootstrap pins unchanged. The [application deployer](../../docs/deploying-backend-code.md) leaves these files in place.
 
