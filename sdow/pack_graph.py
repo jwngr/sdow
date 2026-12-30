@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 """Pack deduplicated binary edges using consecutive internal page IDs."""
-import argparse
 import itertools
-import json
-import os
 import resource
-import shutil
 import struct
-import subprocess
 import sys
 from array import array
-from pathlib import Path
 
 if __package__:
   from .packed_graph import MAGIC, DENSE_MAGIC
@@ -95,60 +89,3 @@ def write_dense_header(out, nodes, count, pairs):
     active.byteswap()
   active.tofile(out)
   return mapping, len(active)
-
-
-def _compile_rust_packer(work):
-  binary_path = work / '.pack-graph'
-  if binary_path.exists():
-    return binary_path
-  if not shutil.which('rustc'):
-    raise RuntimeError('rustc is required to compile pack_graph.rs')
-  source_path = Path(__file__).resolve().parent / 'rust' / 'pack_graph.rs'
-  tmp_path = work / '.pack-graph.tmp'
-  subprocess.run(
-      ['rustc', '--edition=2021', '-O', str(source_path), '-o', str(tmp_path)],
-      check=True,
-  )
-  os.replace(tmp_path, binary_path)
-  return binary_path
-
-
-def _read_nodes(work):
-  meta_path = work / 'pages_meta.bin'
-  with meta_path.open('rb') as meta:
-    raw = meta.read(4)
-  if len(raw) != 4:
-    raise ValueError(f'Truncated {meta_path} header')
-  return struct.unpack('<I', raw)[0]
-
-
-def pack(work, nodes=None):
-  work = Path(work)
-  if nodes is None:
-    nodes = _read_nodes(work)
-  edges = work / 'edges.bin'
-  count, remainder = divmod(edges.stat().st_size, 8)
-  if remainder:
-    raise ValueError('Packed edge input has a partial key')
-  if not nodes or not 0 < nodes < 2**32 or count >= 2**32:
-    raise ValueError('Packed format requires a nonempty page set and fewer than 2^32 IDs and edges')
-  packer = _compile_rust_packer(work)
-  subprocess.run([str(packer), str(work), str(nodes)], check=True, stdout=subprocess.DEVNULL)
-  return {
-      'nodes_in_id_range': nodes,
-      'edges': count,
-      'graph_bytes': (work / 'graph.bin').stat().st_size,
-      'main_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_SELF),
-      'sort_peak_rss_bytes': max_rss_bytes(resource.RUSAGE_CHILDREN),
-  }
-
-
-def main():
-  parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument('work', type=Path)
-  args = parser.parse_args()
-  print(json.dumps(pack(args.work)))
-
-
-if __name__ == '__main__':
-  main()
