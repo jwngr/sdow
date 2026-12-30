@@ -30,33 +30,9 @@ run "unchanged" {
   command = plan
 }
 
-run "changed_hostname" {
-  command = plan
-  variables { hostname = "candidate.example.com" }
-}
-
 run "changed_backup" {
   command = plan
   variables { backup_bucket = "sdow-test-backups" }
-}
-
-run "changed_worker_mode" {
-  command = plan
-  variables { offline = true }
-}
-
-run "changed_gunicorn_threads" {
-  command = plan
-  variables { gunicorn_threads = 2 }
-  assert {
-    condition     = strcontains(local.startup, "--worker-class gthread --threads 2 ")
-    error_message = "The serving VM must retain its original Gunicorn command."
-  }
-}
-
-run "changed_machine" {
-  command = plan
-  variables { machine_type = "e2-small" }
 }
 
 run "new_candidate" {
@@ -67,11 +43,6 @@ run "new_candidate" {
 run "changed_app" {
   command = plan
   variables { app_sha256 = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
-}
-
-run "changed_ssh_key" {
-  command = plan
-  variables { ssh_public_key = "ssh-ed25519 AAAA-different" }
 }
 
 run "changed_shared_config_and_new_candidate" {

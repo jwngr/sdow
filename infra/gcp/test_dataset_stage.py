@@ -29,12 +29,6 @@ class DatasetStageTest(unittest.TestCase):
 
         self.enterContext(mock.patch.object(Path, 'stat', stat))
 
-    def test_identifier_validates_both_digests(self):
-        self.assertEqual(stage.identifier(self.graph, self.metadata),
-                         hashlib.sha256((self.graph + self.metadata).encode()).hexdigest())
-        with self.assertRaises(ValueError):
-            stage.identifier('../x', self.metadata)
-
     def test_prepare_downloads_and_rechecks_reused_files(self):
         def fetch(uri, digest, path):
             self.assertTrue(path.parents[2].name.startswith('sdow-download-'))

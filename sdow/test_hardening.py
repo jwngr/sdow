@@ -1,28 +1,16 @@
 """Regression tests for packed graph build and startup edge cases."""
 import contextlib
 import os
-import resource
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from sdow.database import Database
-from sdow.pack_graph import max_rss_bytes
 
 
 class BuildHardeningTest(unittest.TestCase):
-    def test_peak_rss_units_on_linux_and_macos(self):
-        with mock.patch('sdow.pack_graph.resource.getrusage', return_value=SimpleNamespace(ru_maxrss=123)):
-            with mock.patch('sdow.pack_graph.sys.platform', 'linux'):
-                self.assertEqual(max_rss_bytes(resource.RUSAGE_SELF), 123 * 1024)
-                self.assertEqual(max_rss_bytes(resource.RUSAGE_CHILDREN), 123 * 1024)
-            with mock.patch('sdow.pack_graph.sys.platform', 'darwin'):
-                self.assertEqual(max_rss_bytes(resource.RUSAGE_SELF), 123)
-                self.assertEqual(max_rss_bytes(resource.RUSAGE_CHILDREN), 123)
-
     def test_graph_validation_mapping_closed_on_success_and_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

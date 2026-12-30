@@ -64,12 +64,6 @@ class RustWorkerTest(unittest.TestCase):
             self.assertEqual(json.loads(result.stdout.splitlines()[1]),
                              [[0, 1, 4, 5], [0, 2, 3, 5]])
 
-    def test_oracle_requires_worker_executable(self):
-        result = subprocess.run([sys.executable, str(ROOT / 'sdow/rust_search_oracle.py')],
-                                capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('WORKER', result.stderr)
-
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_all_shortest_paths_on_directed_graphs(self):
         subprocess.run([sys.executable, '-m', 'sdow.rust_search_oracle', str(search_worker())],

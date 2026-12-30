@@ -53,11 +53,26 @@ jobs:
           start=$(date +%s%N)
           npm run build
           echo "duration_ms=$(( ($(date +%s%N) - start) / 1000000 ))" >> "$GITHUB_OUTPUT"
+      - name: Get Playwright version
+        id: playwright-version
+        working-directory: website
+        run: echo "version=$(node -p "require('./node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
       - name: Install measurement browser
         id: browser
         continue-on-error: true
         working-directory: website
-        run: npx playwright install --with-deps --only-shell chromium
+        run: |
+          if [[ "${{ steps.playwright-cache.outputs.cache-hit }}" == "true" ]]; then
+            npx playwright install-deps chromium-headless-shell
+          else
+            npx playwright install --with-deps --only-shell chromium
+          fi
       - name: Measure page transfer
         id: transfer
         if: steps.browser.outcome == 'success'
