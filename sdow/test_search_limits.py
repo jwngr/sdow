@@ -106,6 +106,28 @@ class SearchLimitsTest(unittest.TestCase):
         self.database.insert_result.assert_called_once()
         get.assert_not_called()
 
+    def test_search_timings_include_history_and_serialization_without_request_values(self):
+        self.database.compute_shortest_paths.return_value = [[1, 2]]
+        self.database.fetch_page_titles.return_value = {1: 'A', 2: 'B'}
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
+        self.assertEqual(response.status_code, 200)
+        timing = next(record.msg for record in logs.records if record.msg.get('event') == 'search_timing')
+        for field in ('history_write_ms', 'response_json_ms', 'response_finalize_ms', 'page_ids_ms'):
+            self.assertIsInstance(timing[field], (int, float))
+            self.assertGreaterEqual(timing[field], 0)
+        self.assertNotIn('A', timing.values())
+        self.assertNotIn('B', timing.values())
+
+    def test_failed_history_write_still_records_duration(self):
+        self.database.insert_result.side_effect = sqlite3.OperationalError('busy')
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
+        self.assertEqual(response.status_code, 200)
+        timing = next(record.msg for record in logs.records if record.msg.get('event') == 'search_timing')
+        self.assertGreaterEqual(timing['history_write_ms'], 0)
+        self.assertGreaterEqual(timing['response_json_ms'], 0)
+
     def test_only_direct_loopback_readiness_advertises_history_probe(self):
         header = 'X-Sdow-History-Probe'
         direct = self.client.get('/ok', base_url='http://127.0.0.1:8000')
@@ -133,6 +155,8 @@ class SearchLimitsTest(unittest.TestCase):
         db = Database.__new__(Database)
         db._history_lock = threading.RLock()
         db.searches_conn = self.enterContext(closing(_connect_searches_database(history)))
+        # Exercise failed COMMIT in the rollback journal fallback mode.
+        db.searches_conn.execute('PRAGMA journal_mode=DELETE')
         self.database.insert_result.side_effect = db.insert_result
 
         # Hold a reader open to block SQLite COMMIT while allowing INSERT.

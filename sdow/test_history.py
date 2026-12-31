@@ -1,5 +1,7 @@
 import concurrent.futures
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -53,6 +55,8 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(rows, [(source_id,) for source_id in accepted])
 
     def test_locked_commit_fails_promptly_and_rolls_back(self):
+        # Rollback-journal mode remains possible when WAL setup finds a lock.
+        self.db.searches_conn.execute('PRAGMA journal_mode=DELETE')
         statements = []
         self.db.searches_conn.set_trace_callback(statements.append)
         with closing(sqlite3.connect(self.history)) as reader:
@@ -69,6 +73,75 @@ class HistoryTest(unittest.TestCase):
 
             self.write_search(source_id=3)
             self.assertEqual(reader.execute('SELECT source_id FROM searches').fetchall(), [(3,)])
+
+    def test_wal_full_sync_and_reader_do_not_block_commit(self):
+        self.assertEqual(self.db.searches_conn.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+        self.assertEqual(self.db.searches_conn.execute('PRAGMA synchronous').fetchone()[0], 2)
+        with closing(sqlite3.connect(self.history)) as reader:
+            reader.execute('BEGIN')
+            self.assertEqual(reader.execute('SELECT COUNT(*) FROM searches').fetchone(), (0,))
+            self.write_search(1)
+            self.assertEqual(reader.execute('SELECT COUNT(*) FROM searches').fetchone(), (0,))
+            reader.rollback()
+            self.assertEqual(reader.execute('SELECT COUNT(*) FROM searches').fetchone(), (1,))
+
+    def test_wal_writer_contention_fails_promptly_and_recovers(self):
+        with closing(sqlite3.connect(self.history)) as other:
+            other.execute('BEGIN IMMEDIATE')
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'database is locked'):
+                self.write_search(1)
+            self.assertFalse(self.db.searches_conn.in_transaction)
+            other.rollback()
+        self.write_search(3)
+        self.assertEqual(self.db.searches_conn.execute('SELECT source_id FROM searches').fetchall(), [(3,)])
+
+    def test_busy_wal_setup_keeps_startup_bounded_and_can_write_later(self):
+        # Mode conversion needs an exclusive lock, unlike opening the database.
+        self.db.searches_conn.execute('PRAGMA journal_mode=DELETE')
+        with closing(sqlite3.connect(self.history)) as reader:
+            reader.execute('BEGIN')
+            reader.execute('SELECT COUNT(*) FROM searches').fetchone()
+            started = time.monotonic()
+            with self.assertLogs(level='WARNING') as logs:
+                other = _connect_searches_database(self.history)
+            with closing(other):
+                self.assertLess(time.monotonic() - started, 0.5)
+                self.assertEqual(other.execute('PRAGMA journal_mode').fetchone()[0], 'delete')
+                self.assertEqual(other.execute('PRAGMA synchronous').fetchone()[0], 2)
+                self.assertEqual(logs.records[-1].msg, {'event': 'history_wal_setup_busy'})
+                reader.rollback()
+                other.execute('INSERT INTO searches (source_id,target_id,duration,paths_count) VALUES (1,2,0,0)')
+                other.commit()
+                self.assertEqual(other.execute('SELECT COUNT(*) FROM searches').fetchone(), (1,))
+
+    def test_committed_wal_recovers_after_abrupt_process_exit(self):
+        self.db.searches_conn.close()
+        script = '''import os, sqlite3, sys
+from sdow.database import _connect_searches_database
+c = _connect_searches_database(sys.argv[1])
+c.execute('PRAGMA wal_autocheckpoint=0')
+c.execute('INSERT INTO searches (source_id,target_id,duration,paths_count) VALUES (1,2,0,0)')
+c.commit()
+os._exit(0)
+'''
+        subprocess.run([sys.executable, '-c', script, str(self.history)], check=True, timeout=10)
+        self.assertTrue(Path(str(self.history) + '-wal').exists())
+        with closing(sqlite3.connect(self.history)) as reader:
+            self.assertEqual(reader.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+            self.assertEqual(reader.execute('SELECT source_id FROM searches').fetchall(), [(1,)])
+
+    def test_wal_sidecars_are_no_more_permissive_than_database(self):
+        path = self.history.parent / 'private.sqlite'
+        with closing(sqlite3.connect(path)) as setup:
+            setup.execute('CREATE TABLE data (value INTEGER)')
+        path.chmod(0o600)
+        with closing(_connect_searches_database(path)) as conn:
+            conn.execute('INSERT INTO data VALUES (1)')
+            conn.commit()
+            for suffix in ('-wal', '-shm'):
+                sidecar = Path(str(path) + suffix)
+                self.assertTrue(sidecar.exists())
+                self.assertEqual(sidecar.stat().st_mode & 0o077, 0)
 
     def test_history_writer_does_not_wait_behind_another_thread(self):
         # Keep the lock held until the other thread attempts its write.

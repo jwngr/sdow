@@ -1,6 +1,6 @@
 //! Memory-mapped graph search with sparse distances and complete shortest paths.
 use std::{
-    collections::HashMap,
+    collections::{hash_map::Entry, HashMap},
     env,
     ffi::c_void,
     fmt::{self, Write as _},
@@ -378,10 +378,16 @@ impl Graph {
     }
 }
 #[derive(Default)]
+struct Vertex {
+    depth: u32,
+    // One-based index into the parent list. Zero marks the end of a chain.
+    parent_head: u32,
+}
+
+#[derive(Default)]
 struct Side {
     front: Vec<u32>,
-    dist: HashMap<u32, u32>,
-    heads: HashMap<u32, u32>,
+    vertices: HashMap<u32, Vertex>,
     values: Vec<u32>,
     links: Vec<u32>,
 }
@@ -389,14 +395,9 @@ impl Side {
     fn new(root: u32) -> Self {
         Self {
             front: vec![root],
-            dist: HashMap::from([(root, 0)]),
+            vertices: HashMap::from([(root, Vertex::default())]),
             ..Self::default()
         }
-    }
-    fn add_parent(&mut self, child: u32, parent: u32) {
-        self.values.push(parent);
-        self.links.push(*self.heads.get(&child).unwrap_or(&0));
-        self.heads.insert(child, self.values.len() as u32);
     }
     fn visit_paths(
         &self,
@@ -409,7 +410,7 @@ impl Side {
         if v == root {
             visit(current)?;
         } else {
-            let mut entry = *self.heads.get(&v).unwrap_or(&0);
+            let mut entry = self.vertices[&v].parent_head;
             while entry > 0 {
                 let i = entry as usize - 1;
                 self.visit_paths(self.values[i], root, current, visit)?;
@@ -468,7 +469,7 @@ fn write_paths(g: &Graph, s: u32, t: u32, response: &mut Response) -> fmt::Resul
         } else {
             (&mut b, &a, 1)
         };
-        let opposite_depth = opposite.dist[&opposite.front[0]];
+        let opposite_depth = opposite.vertices[&opposite.front[0]].depth;
         let mut found = false;
         let mut next = Vec::new();
         let old = std::mem::take(&mut side.front);
@@ -480,34 +481,48 @@ fn write_paths(g: &Graph, s: u32, t: u32, response: &mut Response) -> fmt::Resul
                 g.map.prefetch(start, end - start);
             }
             for &v in batch {
-                let depth = side.dist[&v] + 1;
+                let depth = side.vertices[&v].depth + 1;
                 for w in g.neighbors(dir, v) {
                     // Once the frontiers meet, finish this layer for every shortest
                     // path, but only record parents at the opposite frontier.
-                    if opposite.dist.get(&w) == Some(&opposite_depth) {
+                    if opposite
+                        .vertices
+                        .get(&w)
+                        .is_some_and(|entry| entry.depth == opposite_depth)
+                    {
                         found = true;
                     } else if found {
                         continue;
                     }
-                    let old = side.dist.get(&w).copied();
-                    if old.is_none() {
-                        side.dist.insert(w, depth);
-                        next.push(w);
-                    }
-                    if old.is_none() || old == Some(depth) {
-                        side.add_parent(w, v);
+                    let entry = match side.vertices.entry(w) {
+                        Entry::Vacant(entry) => {
+                            next.push(w);
+                            entry.insert(Vertex {
+                                depth,
+                                parent_head: 0,
+                            })
+                        }
+                        Entry::Occupied(entry) => entry.into_mut(),
+                    };
+                    if entry.depth == depth {
+                        side.values.push(v);
+                        side.links.push(entry.parent_head);
+                        entry.parent_head = side.values.len() as u32;
                     }
                 }
             }
         }
         side.front = next;
         if found && !b.front.is_empty() {
-            let backward_depth = b.dist[&b.front[0]];
+            let backward_depth = b.vertices[&b.front[0]].depth;
             response.write_char('[')?;
             let (mut left, mut right) = (Vec::new(), Vec::new());
             let mut separator = "";
             for &meeting in &a.front {
-                if b.dist.get(&meeting) == Some(&backward_depth) {
+                if b.vertices
+                    .get(&meeting)
+                    .is_some_and(|entry| entry.depth == backward_depth)
+                {
                     a.visit_paths(meeting, s, &mut left, &mut |prefix| {
                         b.visit_paths(meeting, t, &mut right, &mut |suffix| {
                             write!(response, "{separator}[")?;
