@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from sdow.pack_graph import write_dense_header, write_direction
 from sdow.rust_search import RustSearch, RustSearchError
 
 if __package__:
@@ -20,6 +21,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RustWorkerTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
+    def test_sparse_index_across_frontier_batches(self):
+        # Only odd vertices in the second frontier have outgoing links.
+        # Extra incoming links force both expansions to go forward.
+        edges = [(0, i) for i in range(1, 131)]
+        edges.extend((i, 263) for i in range(1, 263) if i % 2 or i > 130)
+        with tempfile.TemporaryDirectory() as directory:
+            graph = Path(directory) / 'sparse.bin'
+            with graph.open('wb') as stream:
+                # All IDs are active, so the dense mapping is the identity.
+                write_dense_header(stream, 264, len(edges), edges)
+                write_direction(stream, 264, len(edges), edges)
+                write_direction(stream, 264, len(edges), sorted((b, a) for a, b in edges))
+            result = subprocess.run([search_worker(), graph], input='0 263\n', check=True,
+                                    text=True, capture_output=True, timeout=10)
+            self.assertEqual(json.loads(result.stdout.splitlines()[1]),
+                             [[0, i, 263] for i in range(129, 0, -2)])
+
     @unittest.skipUnless(shutil.which('rustc'), 'rustc is required')
     def test_collects_late_parents_across_read_batches(self):
         # One extra incoming link at the target makes the worker expand
