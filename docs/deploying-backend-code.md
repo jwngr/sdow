@@ -21,6 +21,8 @@ Keep a private JSON file outside the checkout. Substitute the reviewed project, 
 
 Before changing a serving VM, verify that no cutover, bootstrap or other release is in progress. Check memory and free space. Run `sudo systemctl start sdow-backup.service` on the active history writer, then independently restore and check that backup. The deploy command checks for a successful upload marker within 24 hours. It cannot prove restorability. A disposable candidate must use its own isolated backup destination.
 
+If you will run multiple commands against the same VM, you can start a persistent IAP tunnel and OpenSSH `ControlMaster` once (`python3 scripts/iap_ssh.py start --target /private/target.json`) and stop it when finished (`python3 scripts/iap_ssh.py stop --target /private/target.json`). `deploy_gcp_app.py`, `deploy_gcp_dataset.py`, and `switch_gcp_vm.py` automatically reuse an active session for that exact target.
+
 ## Record the serving release once
 
 Run `status` first. If `intended` is null, check the VM identity, running release and retained artifact against deployment records. Confirm this VM holds the reserved IP and has the matching promotion marker. Then run the following command on the operator machine.

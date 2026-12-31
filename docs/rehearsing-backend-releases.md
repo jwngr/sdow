@@ -26,6 +26,15 @@ gcloud compute ssh "$VM" --project=sdow-staging --zone="$ZONE" \
 
 The command should print the rehearsal VM’s hostname and your OS Login username. A successful exit also verifies passwordless sudo. The CLI saves the verified host key in `~/.ssh/google_compute_known_hosts`. If IAP can’t find a newly created VM yet, wait for guest startup and retry. Use the same IAP path for interactive SSH and file transfers.
 
+When running multiple remote commands against the same VM (for example during a rehearsal or cutover), start a persistent IAP tunnel and multiplexed OpenSSH `ControlMaster` instead of paying `gcloud` startup and SSH handshakes on every command:
+
+```sh
+python3 scripts/iap_ssh.py start --target /private/target.json
+python3 scripts/iap_ssh.py run --target /private/target.json -- 'hostname && whoami'
+```
+
+`deploy_gcp_app.py`, `deploy_gcp_dataset.py`, and `switch_gcp_vm.py` automatically reuse an active `iap_ssh.py` session for the matching target and fall back to `gcloud compute ssh` when none is running. Stop the tunnel during cleanup with `python3 scripts/iap_ssh.py stop --target /private/target.json` (or `stop-all`).
+
 ## Prepare the release rehearsal
 
 1. Match production’s Debian image, machine class, and disk size. Use a shared private artifact bucket and a separate private backup bucket per VM. Give each VM’s service account read access to the artifacts, write access to its backups, and Cloud Logging access.
