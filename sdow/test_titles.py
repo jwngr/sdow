@@ -1,9 +1,12 @@
 import sqlite3
-from collections import OrderedDict
+import tempfile
 import threading
 import unittest
+from collections import OrderedDict
+from pathlib import Path
+from unittest import mock
 
-from sdow.database import Database
+from sdow.database import Database, _read_title_batch
 from sdow.helpers import local_pages_info
 
 
@@ -12,10 +15,15 @@ class BatchTitleTest(unittest.TestCase):
         self.db = Database.__new__(Database)
         self.db._lock = threading.RLock()
         self.db._title_cache = OrderedDict()
-        self.db.sdow_conn = sqlite3.connect(':memory:')
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'titles #1.sqlite'
+        self.db._title_uri = path.as_uri() + '?mode=ro'
+        self.db.sdow_conn = sqlite3.connect(path)
         self.db.sdow_cursor = self.db.sdow_conn.cursor()
         self.db.sdow_cursor.execute('CREATE TABLE pages (id INTEGER PRIMARY KEY, title TEXT)')
         self.db.sdow_cursor.executemany('INSERT INTO pages VALUES (?, ?)', [(i, f'Page_{i}') for i in range(1, 1002)])
+        self.db.sdow_conn.commit()
         self.db.wikipedia_base = 'https://en.wikipedia.org'
 
     def tearDown(self):
@@ -27,6 +35,23 @@ class BatchTitleTest(unittest.TestCase):
         self.assertEqual(self.db.fetch_page_titles([1,2]),{1:'Page 1',2:'Page 2'})
         self.assertEqual(self.db.fetch_page_titles([2,1]),{2:'Page 2',1:'Page 1'})
         self.assertEqual(sum(statement.startswith('SELECT') for statement in statements),1)
+
+    def test_large_lookup_preserves_order_and_reuses_cached_titles(self):
+        ids = list(range(1001, 0, -1))
+        with mock.patch('sdow.database._read_title_batch', wraps=_read_title_batch) as read:
+            pages = local_pages_info(ids + [1, 2], self.db)
+            self.assertGreater(read.call_count, 1)
+            read.reset_mock()
+            self.assertEqual(local_pages_info(ids, self.db), pages)
+            read.assert_not_called()
+        self.assertEqual(list(pages), ids)
+        self.assertEqual([pages[i]['title'] for i in ids], [f'Page {i}' for i in ids])
+        self.assertEqual(list(self.db._title_cache), ids)
+
+    def test_missing_ids_follow_request_order_without_partial_cache_updates(self):
+        with self.assertRaisesRegex(ValueError, 'Invalid page ID "1003"'):
+            self.db.fetch_page_titles([1003, 1002, *range(1, 601)])
+        self.assertFalse(self.db._title_cache)
 
     def test_batch_and_missing(self):
         self.assertEqual(len(self.db.fetch_page_titles(range(1,1002))), 1001)
