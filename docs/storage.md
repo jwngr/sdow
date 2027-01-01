@@ -21,6 +21,12 @@ The [current download](data-source.md#latest) lives in `latest/` (Standard). The
 
 Keep live search history indefinitely to compare search popularity over time. Preserve the full database across graph updates and VM replacements. Keep it and all copies private. Revisit retention before expanding the [search history schema](data-source.md#search-history-schema).
 
+Each successful `POST /paths` commits one history row before responding, including searches with no path. If the writer stays busy or SQLite fails, the API returns HTTP 503. Each request is independent. A client retry after a lost response can record the same search again.
+
+The API requests SQLite write-ahead logging (WAL) at startup. If a lock prevents the switch, the worker keeps the existing journal mode and logs `history_wal_setup_busy`. Both modes use full synchronization.
+
+Keep the `-wal` and `-shm` files private alongside `searches.sqlite`. A live copy of the main file alone can omit committed searches. Use the SQLite backup API or the [cutover snapshot command](deploying-a-new-server.md) for a consistent copy. WAL mode persists across application rollbacks.
+
 ## Search backups
 
 Each backup contains the full search history. Backup and cutover files in the production backup bucket follow its [configured lifecycle and soft-delete settings](../infra/gcp/production/main.tf). Deleting these files leaves the live database unchanged.
