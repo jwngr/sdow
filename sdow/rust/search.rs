@@ -74,6 +74,27 @@ impl Mapping {
             );
         }
     }
+    // Populate the Linux page cache before READY. A large WILLNEED hint
+    // alone can be capped by the device's read-ahead limit. Keep the
+    // scratch space fixed and bound startup work even for larger graphs.
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    fn warm_index(&self, index: &Index) {
+        use std::os::unix::fs::FileExt;
+        let mut buf = vec![0; 128 * 1024];
+        let end = index.entries + 8 * index.rows + 4;
+        let len = (end - index.groups).min(64 * 1024 * 1024);
+        for offset in (0..len).step_by(buf.len()) {
+            let size = buf.len().min(len - offset);
+            if self
+                .file
+                .read_exact_at(&mut buf[..size], (index.groups + offset) as u64)
+                .is_err()
+            {
+                // Warming is optional. The validated mapping serves all reads.
+                break;
+            }
+        }
+    }
     fn bytes(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) }
     }
@@ -186,6 +207,12 @@ impl Graph {
             let blocks = [read_index()?, read_index()?];
             if pos != d.len() {
                 return Err(io::Error::other("invalid graph length"));
+            }
+            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            if dense {
+                for index in &blocks {
+                    map.warm_index(index);
+                }
             }
             Layout::Indexed(blocks)
         } else {

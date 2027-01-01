@@ -119,14 +119,40 @@ class SearchLimitsTest(unittest.TestCase):
         self.assertNotIn('A', timing.values())
         self.assertNotIn('B', timing.values())
 
-    def test_failed_history_write_still_records_duration(self):
+    def test_failed_history_write_returns_unavailable_without_search_results(self):
         self.database.insert_result.side_effect = sqlite3.OperationalError('busy')
         with self.assertLogs(level='INFO') as logs:
             response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('paths', response.json)
+        self.assertNotIn('busy', response.get_data(as_text=True))
         timing = next(record.msg for record in logs.records if record.msg.get('event') == 'search_timing')
         self.assertGreaterEqual(timing['history_write_ms'], 0)
         self.assertGreaterEqual(timing['response_json_ms'], 0)
+
+    def test_concurrent_successes_commit_one_row_per_request(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        db = Database.__new__(Database)
+        db._history_lock = threading.RLock()
+        db.searches_conn = self.enterContext(closing(_connect_searches_database(directory / 'searches.sqlite')))
+        schema = Path(__file__).resolve().parents[1] / 'sql/createSearchesTable.sql'
+        db.searches_conn.executescript(schema.read_text())
+        self.database.insert_result.side_effect = db.insert_result
+        self.database.compute_shortest_paths.return_value = [[1, 2]]
+        self.database.fetch_page_titles.return_value = {1: 'A', 2: 'B'}
+
+        def search(_):
+            with self.client.application.test_client() as client:
+                return client.post('/paths', json={'source': 'A', 'target': 'B'}).status_code
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as workers:
+            self.assertEqual(list(workers.map(search, range(40))), [200] * 40)
+        self.database.compute_shortest_paths.return_value = []
+        self.assertEqual(search(0), 200)
+        self.assertEqual(self.client.post('/paths', json={}).status_code, 400)
+        with closing(sqlite3.connect(directory / 'searches.sqlite')) as reader:
+            rows = reader.execute('SELECT source_id,target_id,degrees_count,paths_count FROM searches ORDER BY rowid')
+            self.assertEqual(rows.fetchall(), [(1, 2, 1, 1)] * 40 + [(1, 2, None, 0)])
 
     def test_only_direct_loopback_readiness_advertises_history_probe(self):
         header = 'X-Sdow-History-Probe'
@@ -171,8 +197,8 @@ class SearchLimitsTest(unittest.TestCase):
                 busy_writer = worker.submit(probe).result(timeout=2)
         for reply in (blocked_commit, busy_writer):
             self.assertEqual(reply.headers[header], 'failed')
-            self.assertEqual(reply.status_code, 200)
-            self.assertEqual(reply.json['paths'], [])
+            self.assertEqual(reply.status_code, 503)
+            self.assertNotIn('paths', reply.json)
         self.assertEqual(reader.execute('SELECT COUNT(*) FROM searches').fetchone(), (0,))
 
         self.assertEqual(probe().headers[header], 'written')

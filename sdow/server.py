@@ -259,26 +259,31 @@ def shortest_paths_route():
     response['pages'] = local_pages_info(page_ids, database)
     g.request_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
 
-  history_written = False
+  duration = time.time() - start_time
+  serialization_started = time.monotonic()
+  reply = jsonify(response)
+  g.request_timing['response_json_ms'] = round((time.monotonic() - serialization_started) * 1000, 3)
+
+  probe = request.headers.get(HISTORY_PROBE_HEADER) == '1' and _direct_loopback()
   history_started = time.monotonic()
   try:
     database.insert_result({
       'source_id': source_page_id,
       'target_id': target_page_id,
-      'duration': time.time() - start_time,
+      'duration': duration,
       'paths': paths,
     })
-    history_written = True
   except Exception as e:
     logging.error({'event': 'history_write_failed', **safe_error(e)})
+    failure = jsonify({'error': 'Search history is temporarily unavailable. Please try again.'})
+    if probe:
+      failure.headers[HISTORY_PROBE_HEADER] = 'failed'
+    return failure, 503
   finally:
     g.request_timing['history_write_ms'] = round((time.monotonic() - history_started) * 1000, 3)
 
-  serialization_started = time.monotonic()
-  reply = jsonify(response)
-  g.request_timing['response_json_ms'] = round((time.monotonic() - serialization_started) * 1000, 3)
-  if request.headers.get(HISTORY_PROBE_HEADER) == '1' and _direct_loopback():
-    reply.headers[HISTORY_PROBE_HEADER] = 'written' if history_written else 'failed'
+  if probe:
+    reply.headers[HISTORY_PROBE_HEADER] = 'written'
   g.request_handler_finished = time.monotonic()
   return reply
 

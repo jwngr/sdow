@@ -35,24 +35,22 @@ class HistoryTest(unittest.TestCase):
             'paths': [[source_id, target_id]],
         })
 
-    def test_concurrent_history_is_durable_for_accepted_writes(self):
-        def try_write(source_id):
-            try:
-                self.write_search(source_id)
-            except sqlite3.OperationalError as error:
-                if str(error) != 'search history writer is busy':
-                    raise
-                return None
-            return source_id
-
+    def test_concurrent_history_records_each_request_exactly_once(self):
+        # Include intentional repeats of the same pair.
+        ids = list(range(1, 251)) + [1, 1, 3]
         with concurrent.futures.ThreadPoolExecutor(max_workers=16) as workers:
-            accepted = [source_id for source_id in workers.map(try_write, range(1, 251))
-                        if source_id is not None]
-
-        self.assertTrue(accepted)
+            list(workers.map(self.write_search, ids))
         with closing(sqlite3.connect(self.history)) as reader:
             rows = reader.execute('SELECT source_id FROM searches ORDER BY source_id').fetchall()
-        self.assertEqual(rows, [(source_id,) for source_id in accepted])
+        self.assertEqual(rows, [(source_id,) for source_id in sorted(ids)])
+
+    def test_ignored_insert_is_not_acknowledged(self):
+        self.db.searches_conn.execute(
+            'CREATE TRIGGER skip BEFORE INSERT ON searches BEGIN SELECT RAISE(IGNORE); END')
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.write_search(1)
+        self.assertFalse(self.db.searches_conn.in_transaction)
+        self.assertEqual(self.db.searches_conn.execute('SELECT COUNT(*) FROM searches').fetchone(), (0,))
 
     def test_locked_commit_fails_promptly_and_rolls_back(self):
         # Rollback-journal mode remains possible when WAL setup finds a lock.
@@ -143,13 +141,12 @@ os._exit(0)
                 self.assertTrue(sidecar.exists())
                 self.assertEqual(sidecar.stat().st_mode & 0o077, 0)
 
-    def test_history_writer_does_not_wait_behind_another_thread(self):
-        # Keep the lock held until the other thread attempts its write.
+    def test_history_writer_waits_for_a_brief_lock(self):
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as worker:
             with self.db._history_lock:
                 write = worker.submit(self.write_search, 1)
-                with self.assertRaisesRegex(sqlite3.OperationalError, 'writer is busy'):
-                    write.result(timeout=1)
-        self.write_search(source_id=3)
+                with self.assertRaises(concurrent.futures.TimeoutError):
+                    write.result(timeout=0.03)
+            write.result(timeout=2)
         with closing(sqlite3.connect(self.history)) as reader:
-            self.assertEqual(reader.execute('SELECT source_id FROM searches').fetchall(), [(3,)])
+            self.assertEqual(reader.execute('SELECT source_id FROM searches').fetchall(), [(1,)])
