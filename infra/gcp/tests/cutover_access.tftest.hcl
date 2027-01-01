@@ -71,6 +71,32 @@ run "public_backup_rejected" {
   expect_failures = [data.google_storage_bucket.history["sdow-test-backups"]]
 }
 
+run "fine_grained_bucket_rejected_for_cutover" {
+  command = plan
+  variables {
+    cutover_read_access = true
+    cutover_bucket      = "sdow-shared-transfer"
+  }
+  override_data {
+    target = data.google_storage_bucket.history["sdow-shared-transfer"]
+    values = { uniform_bucket_level_access = false, public_access_prevention = "enforced" }
+  }
+  expect_failures = [data.google_storage_bucket.history["sdow-shared-transfer"]]
+}
+
+run "public_transfer_bucket_rejected" {
+  command = plan
+  variables {
+    cutover_read_access = true
+    cutover_bucket      = "sdow-shared-transfer"
+  }
+  override_data {
+    target = data.google_storage_bucket.history["sdow-shared-transfer"]
+    values = { uniform_bucket_level_access = true, public_access_prevention = "inherited" }
+  }
+  expect_failures = [data.google_storage_bucket.history["sdow-shared-transfer"]]
+}
+
 run "shared_transfer_bucket" {
   command = plan
   variables {

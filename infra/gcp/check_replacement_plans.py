@@ -7,8 +7,13 @@ import sys
 def main():
     expected = {
         'unchanged': {'candidate': ['no-op']},
+        'changed_hostname': {'candidate': ['delete', 'create']},
         'changed_backup': {'candidate': ['delete', 'create']},
+        'changed_worker_mode': {'candidate': ['delete', 'create']},
+        'changed_gunicorn_threads': {'candidate': ['delete', 'create']},
+        'changed_machine': {'candidate': ['delete', 'create']},
         'changed_app': {'candidate': ['delete', 'create']},
+        'changed_ssh_key': {'candidate': ['delete', 'create']},
         'grant_cutover_access': {'candidate': ['no-op']},
         'revoke_cutover_access': {'candidate': ['no-op']},
         'shared_transfer_bucket': {'candidate': ['no-op']},

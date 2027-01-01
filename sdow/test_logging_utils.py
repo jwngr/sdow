@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest import mock
 
 from flask import Flask
-from google.cloud.logging_v2.handlers.handlers import CloudLoggingFilter
+from google.cloud.logging_v2.handlers.handlers import CloudLoggingFilter, CloudLoggingHandler
+from google.cloud.logging_v2.resource import Resource
 
 from sdow.logging_utils import RemoveRequestMetadata, dataset_date, deployment_versions, safe_error
 
@@ -44,6 +45,26 @@ class LoggingPrivacyTest(unittest.TestCase):
             self.assertIsNone(record._trace)
             self.assertIsNone(record._span_id)
             self.assertFalse(record._trace_sampled)
+
+    def test_cloud_handler_sends_no_request_data(self):
+        app = Flask(__name__)
+        client = mock.Mock(project='project')
+        client._handlers = set()
+        transport = mock.Mock()
+        handler = CloudLoggingHandler(client, resource=Resource(type='global', labels={}),
+                                      transport=lambda *args, **kwargs: transport)
+        handler.filters.insert(0, RemoveRequestMetadata())
+        with app.test_request_context('/sensitivepath?search=sensitivequery', headers={'User-Agent': 'sensitiveagent'}):
+            record = logging.LogRecord('test', logging.INFO, __file__, 1, {'event': 'no_path_found'}, (), None)
+            handler.handle(record)
+        sent = transport.send.call_args
+        self.assertEqual(sent.args[1], {'event': 'no_path_found'})
+        self.assertEqual(sent.kwargs['http_request'], {})
+        self.assertIsNone(sent.kwargs['trace'])
+        self.assertNotIn('sensitivepath', str(sent))
+        self.assertNotIn('sensitivequery', str(sent))
+        self.assertNotIn('sensitiveagent', str(sent))
+        handler.close()
 
     def test_versions_are_only_valid_artifact_digests(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -79,14 +79,16 @@ jobs:
         with:
           toolchain: 1.101.0
           targets: x86_64-unknown-linux-musl
-      - name: Cache Linux release worker
+      # Always compile the published artifact from the main checkout.
+      - name: Cache Linux worker for PR tests
+        if: github.event_name == 'pull_request'
         id: rust-worker-cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/backend-app/rust-search
-          key: rust-search-${{ runner.os }}-1.101.0-${{ hashFiles('sdow/rust/search.rs') }}
+          key: rust-search-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sdow/rust/search.rs', '.github/workflows/backend-ci.yml') }}
       - name: Build the Linux release worker
-        if: steps.rust-worker-cache.outputs.cache-hit != 'true'
+        if: github.event_name != 'pull_request' || steps.rust-worker-cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/backend-app"
           rustc --edition=2021 -O -C strip=symbols --target x86_64-unknown-linux-musl \
@@ -140,12 +142,14 @@ jobs:
           terraform -chdir=infra/gcp/example validate
           terraform -chdir=infra/gcp/production init -backend=false -input=false
           terraform -chdir=infra/gcp/production validate
+          terraform -chdir=infra/gcp/production test
           terraform -chdir=infra/gcp/hosting-production init -backend=false -input=false
           terraform -chdir=infra/gcp/hosting-production validate
           terraform -chdir=infra/gcp/staging-preview init -backend=false -input=false
           terraform -chdir=infra/gcp/staging-preview validate
           terraform -chdir=infra/gcp/storage init -backend=false -input=false
           terraform -chdir=infra/gcp/storage validate
+          terraform -chdir=infra/gcp/storage test
       - name: Test VM replacement plans
         run: |
           set -o pipefail

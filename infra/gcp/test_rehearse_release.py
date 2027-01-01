@@ -1,4 +1,5 @@
 import unittest
+from string import Template
 from unittest import mock
 
 from infra.gcp import rehearse_release as lab
@@ -18,3 +19,13 @@ class RehearsalGuardTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     lab.guard('123')
                 backup.assert_not_called()
+
+    def test_disposable_bootstrap_matches_existing_template(self):
+        template = lab.Path(__file__).with_name('startup.sh.tftpl').read_text()
+        startup = Template(template).safe_substitute(offline='1', hostname='lab.invalid', allow_empty_history='1')
+        values = ['sdow-staging', 'sdow-rehearse-example', '123', startup]
+        with mock.patch.object(lab.command, 'metadata', side_effect=values), \
+                mock.patch.object(lab.Path, 'exists', return_value=False), \
+                mock.patch.object(lab.command, 'check_backup', side_effect=RuntimeError('backup')):
+            with self.assertRaisesRegex(RuntimeError, 'backup'):
+                lab.guard('123')

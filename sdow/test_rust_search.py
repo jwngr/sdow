@@ -91,6 +91,12 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(len(errors),2)
         self.assertTrue(any('deadline' in e for e in errors))
 
+    def test_rss_guard(self):
+        self.script('time.sleep(2)')
+        p=self.pool(timeout=2,max_worker_mib=64)
+        with mock.patch('sdow.rust_search.worker_memory_bytes',return_value=9999999999):
+            with self.assertRaisesRegex(RustSearchError,'memory limit'): p.search(1,2)
+
     def test_queue_capacity(self):
         self.script('time.sleep(2)')
         with mock.patch.dict(os.environ, {'SDOW_RUST_MAX_WAITING':'1'}):
