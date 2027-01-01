@@ -1,9 +1,11 @@
 
 import os.path
 import hashlib
+import logging
 import re
 import sqlite3
 import threading
+import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -26,10 +28,9 @@ def synchronized(method):
 def synchronized_history(method):
   @wraps(method)
   def wrapped(self, *args, **kwargs):
-    # Search history is best effort. Never make a successful search wait behind
-    # another history write; an unrecorded analytics row is preferable to a
-    # request stalled on SQLite contention.
-    if not self._history_lock.acquire(blocking=False):
+    # Serialize the shared connection. Fail closed if a stalled writer
+    # would otherwise tie up every request thread.
+    if not self._history_lock.acquire(timeout=1):
       raise sqlite3.OperationalError('search history writer is busy')
     try:
       return method(self, *args, **kwargs)
@@ -39,8 +40,24 @@ def synchronized_history(method):
 
 
 def _connect_searches_database(path):
-  """Open the best-effort history connection without SQLite busy waiting."""
-  return sqlite3.connect(path, check_same_thread=False, timeout=0)
+  """Use durable commits and allow brief contention with other processes."""
+  conn = sqlite3.connect(path, check_same_thread=False, timeout=0)
+  try:
+    # FULL sync keeps a successful history probe tied to a durable commit.
+    conn.execute('PRAGMA synchronous=FULL')
+    try:
+      conn.execute('PRAGMA journal_mode=WAL').fetchone()
+    except sqlite3.OperationalError as error:
+      # Another process may be holding a read/write transaction while this
+      # worker starts. Keep its existing mode and let startup proceed.
+      if (getattr(error, 'sqlite_errorcode', 0) & 0xff) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        raise
+      logging.warning({'event': 'history_wal_setup_busy'})
+    conn.execute('PRAGMA busy_timeout=200')
+    return conn
+  except BaseException:
+    conn.close()
+    raise
 
 
 # SQLite reads scattered row IDs serially even in a single IN query.
@@ -70,8 +87,6 @@ class Database(object):
 
     self.sdow_conn = sqlite3.connect(sdow_database, check_same_thread=False)
     register_title_hash(self.sdow_conn)
-    # History writes must fail promptly when another process holds a SQLite
-    # lock; the request path logs and drops that best-effort write.
     self.searches_conn = _connect_searches_database(searches_database)
 
     self.sdow_cursor = self.sdow_conn.cursor()
@@ -282,6 +297,24 @@ class Database(object):
 
     return self.rust_search.search(source_page_id, target_page_id, timings=timings)
 
+  def check_history_writer(self):
+    """Retry a transient lock once before failing the periodic health check."""
+    try:
+      self._probe_history()
+    except sqlite3.OperationalError:
+      time.sleep(0.15)
+      self._probe_history()
+
+  @synchronized_history
+  def _probe_history(self):
+    self.searches_conn.execute('BEGIN IMMEDIATE')
+    try:
+      # Validate the insert shape and permissions without adding a row.
+      self.searches_conn.execute(
+          'INSERT INTO searches SELECT 0, 0, 0, NULL, 0, CURRENT_TIMESTAMP WHERE 0')
+    finally:
+      self.searches_conn.rollback()
+
   @synchronized_history
   def insert_result(self, search):
     """Inserts a new search result into the searches table.
@@ -294,23 +327,16 @@ class Database(object):
     """
     paths_count = len(search['paths'])
 
-    if paths_count == 0:
-      degrees_count = 'NULL'
-    else:
-      degrees_count = len(search['paths'][0]) - 1
+    degrees_count = len(search['paths'][0]) - 1 if paths_count else None
 
-    # There is no need to escape the query parameters here since they are never user-defined.
-    query = 'INSERT INTO searches VALUES ({source_id}, {target_id}, {duration}, {degrees_count}, {paths_count}, CURRENT_TIMESTAMP);'.format(
-        source_id=search['source_id'],
-        target_id=search['target_id'],
-        duration=search['duration'],
-        degrees_count=degrees_count,
-        paths_count=paths_count,
-    )
+    # A stable statement can be reused by sqlite's prepared statement cache.
+    query = 'INSERT INTO searches VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)'
     try:
-      self.searches_conn.execute(query)
+      values = (search['source_id'], search['target_id'], search['duration'], degrees_count, paths_count)
+      if self.searches_conn.execute(query, values).rowcount != 1:
+        raise sqlite3.IntegrityError('Search history insert did not write one row')
       self.searches_conn.commit()
-    except Exception:
+    except BaseException:
       # A failed commit can leave SQLite's transaction open. Clear it before
       # this shared connection is used by a later request.
       self.searches_conn.rollback()
