@@ -83,19 +83,14 @@ def file_hash(path):
 
 def validate_samples(work, graph):
   outgoing, incoming = {}, {}
-  checked = 0
-  with (work / 'edges.bin').open('rb') as edges:
-    count = min(4096, graph.edges)
-    for sample in range(count):
-      edges.seek(8 * (graph.edges * sample // count))
-      raw = edges.read(8)
-      if len(raw) != 8:
-        raise ValueError('Truncated packed edges')
-      key = struct.unpack('<Q', raw)[0]
-      source, target = key >> 32, key & 0xffffffff
-      outgoing.setdefault(source, set()).add(target)
-      incoming.setdefault(target, set()).add(source)
-      checked += 1
+  raw = (work / 'sampled_edges.bin').read_bytes()
+  if len(raw) % 8 != 0:
+    raise ValueError('Truncated sampled_edges.bin')
+  checked = len(raw) // 8
+  for (key,) in struct.iter_unpack('<Q', raw):
+    source, target = key >> 32, key & 0xffffffff
+    outgoing.setdefault(source, set()).add(target)
+    incoming.setdefault(target, set()).add(source)
   # Exhaust each sampled list once, including the decoder's final length check.
   for expected, fetch in ((outgoing, graph.fetch_outgoing_links), (incoming, graph.fetch_incoming_links)):
     for node, neighbors in fetch(expected):
@@ -119,6 +114,9 @@ def lock_work(work):
 
 
 def main():
+  if len(sys.argv) == 4 and sys.argv[1] == '--build-metadata':
+    create_metadata(Path(sys.argv[2]), sys.argv[3])
+    return
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('dumps', type=Path, help='directory containing page.sql.gz, redirect.sql.gz, linktarget.sql.gz, and pagelinks.sql.gz')
   parser.add_argument('output', type=Path, help='new output directory')
@@ -158,30 +156,47 @@ def main():
   work = Path(tempfile.mkdtemp(prefix='.' + output.name + '.partial-', dir=output.parent))
   work_lock = lock_work(work)
   print('Building in', work, flush=True)
+  wiki = source_info.get('wiki', 'enwiki') if source_info else 'enwiki'
+  metadata_proc = None
   try:
-    binary = work / '.dump-builder'
-    tmp = work / '.dump-builder.tmp'
+    binary = work / '.graph-builder'
+    tmp = work / '.graph-builder.tmp'
     try:
-      subprocess.run(['rustc', '--edition=2021', '-O', str(ROOT / 'sdow/rust/dump_builder.rs'), '-o', str(tmp)], check=True)
+      subprocess.run(['rustc', '--edition=2021', '-O', str(ROOT / 'sdow/rust/graph_builder.rs'), '-o', str(tmp)], check=True)
       os.replace(tmp, binary)
     finally:
       tmp.unlink(missing_ok=True)
-    subprocess.run([str(binary), str(source), str(work)], check=True)
-    print('Packing forward and reverse graph', flush=True)
-    subprocess.run([sys.executable, str(ROOT / 'sdow/pack_graph.py'), str(work)], check=True)
+    cmd = [str(binary), str(source), str(work)]
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, bufsize=1) as builder:
+      for line in builder.stdout:
+        print(line, end='', flush=True)
+        if line.rstrip('\n') == 'Building and packing graph' and metadata_proc is None:
+          metadata_proc = subprocess.Popen([sys.executable, __file__, '--build-metadata', str(work), wiki])
+      returncode = builder.wait()
+    if returncode != 0:
+      raise subprocess.CalledProcessError(returncode, cmd)
+    if metadata_proc is None:
+      raise RuntimeError('graph_builder exited before writing pages_meta.bin')
     graph = PackedGraph(work / 'graph.bin')
+    print('Checksumming graph and verifying samples', flush=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+      hash_future = executor.submit(file_hash, work / 'graph.bin')
+      sampled_verified = validate_samples(work, graph)
+      graph_sha256 = hash_future.result()
     manifest = {
         'format': graph.format,
         'nodes_in_id_range': graph.nodes,
         'edges': graph.edges,
         'source': source_info,
-        'sampled_edges_verified': validate_samples(work, graph),
+        'sampled_edges_verified': sampled_verified,
+        'graph_sha256': graph_sha256,
     }
     graph.close()
-    print('Checksumming graph', flush=True)
-    manifest['graph_sha256'] = file_hash(work / 'graph.bin')
-    print('Building title and redirect database', flush=True)
-    create_metadata(work, source_info.get('wiki', 'enwiki') if source_info else 'enwiki')
+    print('Waiting for title and redirect database', flush=True)
+    meta_rc = metadata_proc.wait()
+    metadata_proc = None
+    if meta_rc != 0:
+      raise subprocess.CalledProcessError(meta_rc, [sys.executable, __file__, '--build-metadata', str(work), wiki])
     metadata = sqlite3.connect(work / 'metadata.sqlite')
     register_title_hash(metadata)
     metadata.execute('CREATE TABLE packed_graph_info (nodes INTEGER NOT NULL, edges INTEGER NOT NULL, sha256 TEXT NOT NULL)')
@@ -203,12 +218,15 @@ def main():
     os.rename(work, output)
     work = output
     # Publish first so interruption during cleanup cannot destroy a finished build.
-    for name in ('edges.bin', 'redirects.tsv', 'pages_meta.bin', '.dump-builder', '.pack-graph', '.build.lock'):
+    for name in ('sampled_edges.bin', 'redirects.tsv', 'pages_meta.bin', '.graph-builder', '.build.lock'):
       (work / name).unlink(missing_ok=True)
   except BaseException:
     print('Build did not finish cleanly; files remain in', work, file=sys.stderr)
     raise
   finally:
+    if metadata_proc is not None and metadata_proc.poll() is None:
+      metadata_proc.terminate()
+      metadata_proc.wait()
     work_lock.close()
   print('Completed', output, flush=True)
 

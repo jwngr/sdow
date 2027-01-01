@@ -254,7 +254,7 @@ class PipelineTest(unittest.TestCase):
             run_build(source, artifact)
 
             # Temporary build files must be cleaned up.
-            for temp_name in ('edges.bin', 'pages_meta.bin', 'redirects.tsv', '.dump-builder', '.pack-graph'):
+            for temp_name in ('sampled_edges.bin', 'pages_meta.bin', 'redirects.tsv', '.graph-builder'):
                 self.assertFalse((artifact / temp_name).exists(), f'{temp_name} was not cleaned up')
 
             self.assertTrue((artifact / 'searches.sqlite').is_file())
@@ -437,9 +437,7 @@ class PipelineTest(unittest.TestCase):
             output = root / 'multi_out'
             env = dict(
                 os.environ,
-                SDOW_EDGE_SORT_CHUNK_KEYS='2',
-                SDOW_EDGE_SORT_FAN_IN='2',
-                SDOW_PACK_CHUNK_KEYS='2',
+                SDOW_GRAPH_BUCKETS='4',
             )
             subprocess.run(
                 [sys.executable, str(ROOT / 'scripts/build_wikipedia_graph.py'), str(source), str(output)],
