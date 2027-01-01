@@ -145,7 +145,12 @@ def log_request_timing(response):
   timing = getattr(g, 'request_timing', None)
   if timing is None:
     return response
-  timing['total_ms'] = round((time.monotonic() - g.request_started) * 1000, 3)
+  finished = time.monotonic()
+  timing['total_ms'] = round((finished - g.request_started) * 1000, 3)
+  handler_finished = getattr(g, 'request_handler_finished', None)
+  if handler_finished is not None:
+    # Includes Flask response handling and the CORS and compression callbacks.
+    timing['response_finalize_ms'] = round((finished - handler_finished) * 1000, 3)
   timing['status_code'] = response.status_code
   if response.status_code >= 400:
     timing['outcome'] = 'error'
@@ -250,9 +255,11 @@ def shortest_paths_route():
     response['paths'] = []
     response['pages'] = []
   else:
+    pages_started = time.monotonic()
     page_ids = list(dict.fromkeys(page_id for path in paths for page_id in path))
     g.request_timing['page_count'] = len(page_ids)
     response['paths'] = paths
+    g.request_timing['page_ids_ms'] = round((time.monotonic() - pages_started) * 1000, 3)
     titles_started = time.monotonic()
     response['pages'] = local_pages_info(page_ids, database)
     g.request_timing['page_titles_ms'] = round((time.monotonic() - titles_started) * 1000, 3)
@@ -282,6 +289,7 @@ def shortest_paths_route():
 
   if probe:
     reply.headers[HISTORY_PROBE_HEADER] = 'written'
+  g.request_handler_finished = time.monotonic()
   return reply
 
 

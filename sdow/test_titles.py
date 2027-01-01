@@ -18,6 +18,7 @@ class BatchTitleTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / 'titles #1.sqlite'
+        self.db._title_readers = threading.local()
         self.db._title_uri = path.as_uri() + '?mode=ro'
         self.db.sdow_conn = sqlite3.connect(path)
         self.db.sdow_cursor = self.db.sdow_conn.cursor()
@@ -28,6 +29,20 @@ class BatchTitleTest(unittest.TestCase):
 
     def tearDown(self):
         self.db.sdow_conn.close()
+
+    def test_reader_reuse_is_scoped_to_one_dataset(self):
+        readers = self.db._title_readers
+        uri = self.db._title_uri
+        self.assertEqual(_read_title_batch(readers, uri, [1]), [(1, 'Page_1')])
+        reader = readers.connection
+        self.assertEqual(_read_title_batch(readers, uri, [2]), [(2, 'Page_2')])
+        self.assertIs(readers.connection, reader)
+        self.assertEqual(reader.execute('PRAGMA cache_size').fetchone(), (-256,))
+        with self.assertRaises(sqlite3.OperationalError):
+            reader.execute('DELETE FROM pages')
+        del self.db._title_readers, readers
+        with self.assertRaises(sqlite3.ProgrammingError):
+            reader.execute('SELECT 1')
 
     def test_immutable_title_cache_avoids_repeated_sql(self):
         statements=[]
@@ -64,6 +79,7 @@ class CompactTitleTest(unittest.TestCase):
         from sdow.title_hash import register_title_hash
         self.db = Database.__new__(Database)
         self.db._lock = threading.RLock()
+        self.db._title_cache = OrderedDict()
         self.db._compact_pages = True
         self.db._has_unicode_title_keys = True
         self.db.sdow_conn = sqlite3.connect(':memory:')

@@ -106,6 +106,19 @@ class SearchLimitsTest(unittest.TestCase):
         self.database.insert_result.assert_called_once()
         get.assert_not_called()
 
+    def test_search_timings_include_history_and_serialization_without_request_values(self):
+        self.database.compute_shortest_paths.return_value = [[1, 2]]
+        self.database.fetch_page_titles.return_value = {1: 'A', 2: 'B'}
+        with self.assertLogs(level='INFO') as logs:
+            response = self.client.post('/paths', json={'source': 'A', 'target': 'B'})
+        self.assertEqual(response.status_code, 200)
+        timing = next(record.msg for record in logs.records if record.msg.get('event') == 'search_timing')
+        for field in ('history_write_ms', 'response_json_ms', 'response_finalize_ms', 'page_ids_ms'):
+            self.assertIsInstance(timing[field], (int, float))
+            self.assertGreaterEqual(timing[field], 0)
+        self.assertNotIn('A', timing.values())
+        self.assertNotIn('B', timing.values())
+
     def test_failed_history_write_returns_unavailable_without_search_results(self):
         self.database.insert_result.side_effect = sqlite3.OperationalError('busy')
         with self.assertLogs(level='INFO') as logs:

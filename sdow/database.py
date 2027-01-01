@@ -6,9 +6,9 @@ import re
 import sqlite3
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from functools import lru_cache, wraps
 from pathlib import Path
 
@@ -71,9 +71,26 @@ def _title_rows(cursor, ids):
   return cursor.execute('SELECT id, title FROM pages WHERE id IN (' + placeholders + ')', ids).fetchall()
 
 
-def _read_title_batch(uri, ids):
-  with closing(sqlite3.connect(uri, uri=True)) as reader:
-    return _title_rows(reader.cursor(), ids)
+def _read_title_batch(readers, uri, ids):
+  # Each pool thread reuses its own read-only connection for this dataset.
+  # Only cleanup may run on a different thread when the database goes away.
+  if not hasattr(readers, 'connection'):
+    reader = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    try:
+      reader.execute('PRAGMA cache_size=-256')  # 256 KiB per reader
+    except BaseException:
+      reader.close()
+      raise
+    weakref.finalize(readers, reader.close)
+    readers.connection = reader
+  return _title_rows(readers.connection.cursor(), ids)
+
+
+def _cache_title(cache, page_id, title):
+  cache[page_id] = title
+  cache.move_to_end(page_id)
+  if len(cache) > 32768:
+    cache.popitem(last=False)
 
 
 class Database(object):
@@ -150,6 +167,7 @@ class Database(object):
     self._lock = threading.RLock()
     self._history_lock = threading.RLock()
     self._title_cache = OrderedDict()
+    self._title_readers = threading.local()
     self._title_uri = Path(sdow_database).resolve().as_uri() + '?mode=ro'
     # Packed metadata is immutable for the lifetime of this Database.
     self.fetch_page = lru_cache(maxsize=8192)(self.fetch_page)
@@ -177,6 +195,12 @@ class Database(object):
     def readable(title):
       return title.strip().replace('_', ' ')
 
+    def resolved(page_id, title, redirected):
+      # The graph response includes its endpoints. Remember the title we
+      # already read here so fetch_page_titles does not fetch it a second time.
+      _cache_title(self._title_cache, page_id, title.replace('_', ' '))
+      return (page_id, readable(title), redirected)
+
     # Hash narrows candidates; NOCASE is still required to reject collisions.
     if self._compact_pages:
       query = "SELECT id, title, is_redirect FROM pages WHERE {} AND (is_redirect = 0 OR target_id IS NOT NULL) ORDER BY id"
@@ -200,11 +224,11 @@ class Database(object):
 
     for current_page_id, current_page_title, current_page_is_redirect in results:
       if current_page_title == sanitized_page_title and not current_page_is_redirect:
-        return (current_page_id, readable(current_page_title), False)
+        return resolved(current_page_id, current_page_title, False)
 
     for current_page_id, current_page_title, current_page_is_redirect in results:
       if not current_page_is_redirect:
-        return (current_page_id, readable(current_page_title), False)
+        return resolved(current_page_id, current_page_title, False)
 
     if self._compact_pages:
       query = 'SELECT target.id, target.title FROM pages source JOIN pages target ON target.id = source.target_id WHERE source.id = ?'
@@ -220,7 +244,7 @@ class Database(object):
       raise ValueError(
           'Invalid page title {0} provided. Page title does not exist.'.format(page_title))
 
-    return (result[0], readable(result[1]), True)
+    return resolved(result[0], result[1], True)
 
   @synchronized
   def fetch_page_title(self, page_id):
@@ -262,7 +286,8 @@ class Database(object):
         # Keep nearby IDs on the same reader. Only this thread updates the cache.
         batch.sort()
         size = (len(batch) + _TITLE_READERS - 1) // _TITLE_READERS
-        futures = [_TITLE_POOL.submit(_read_title_batch, self._title_uri, batch[i:i + size])
+        futures = [_TITLE_POOL.submit(_read_title_batch, self._title_readers, self._title_uri,
+                                      batch[i:i + size])
                    for i in range(0, len(batch), size)]
         rows = (row for future in futures for row in future.result())
       titles.update((page_id, title.replace('_', ' ')) for page_id, title in rows)
@@ -270,9 +295,7 @@ class Database(object):
       if page_id not in titles:
         raise ValueError('Invalid page ID "{0}" provided. Page ID does not exist.'.format(page_id))
     for page_id in missing:
-      cache[page_id] = titles[page_id]
-      if len(cache) > 32768:
-        cache.popitem(last=False)
+      _cache_title(cache, page_id, titles[page_id])
     return titles
 
   def compute_shortest_paths(self, source_page_id, target_page_id, timings=None):
