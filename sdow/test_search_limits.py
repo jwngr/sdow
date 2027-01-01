@@ -154,6 +154,15 @@ class SearchLimitsTest(unittest.TestCase):
             rows = reader.execute('SELECT source_id,target_id,degrees_count,paths_count FROM searches ORDER BY rowid')
             self.assertEqual(rows.fetchall(), [(1, 2, 1, 1)] * 40 + [(1, 2, None, 0)])
 
+    def test_only_local_health_check_probes_history_and_fails_on_contention(self):
+        self.database.check_history_writer.side_effect = sqlite3.OperationalError('locked')
+        with self.assertLogs(level='ERROR'):
+            response = self.client.get('/ok', base_url='http://127.0.0.1:8000')
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn('X-Sdow-History-Probe', response.headers)
+        self.assertEqual(self.client.get('/ok', base_url='https://example.org').status_code, 200)
+        self.database.check_history_writer.assert_called_once_with()
+
     def test_only_direct_loopback_readiness_advertises_history_probe(self):
         header = 'X-Sdow-History-Probe'
         direct = self.client.get('/ok', base_url='http://127.0.0.1:8000')

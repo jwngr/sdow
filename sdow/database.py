@@ -5,6 +5,7 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 import weakref
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -318,6 +319,24 @@ class Database(object):
     helpers.validate_page_id(target_page_id)
 
     return self.rust_search.search(source_page_id, target_page_id, timings=timings)
+
+  def check_history_writer(self):
+    """Retry a transient lock once before failing the periodic health check."""
+    try:
+      self._probe_history()
+    except sqlite3.OperationalError:
+      time.sleep(0.15)
+      self._probe_history()
+
+  @synchronized_history
+  def _probe_history(self):
+    self.searches_conn.execute('BEGIN IMMEDIATE')
+    try:
+      # Validate the insert shape and permissions without adding a row.
+      self.searches_conn.execute(
+          'INSERT INTO searches SELECT 0, 0, 0, NULL, 0, CURRENT_TIMESTAMP WHERE 0')
+    finally:
+      self.searches_conn.rollback()
 
   @synchronized_history
   def insert_result(self, search):
