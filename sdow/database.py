@@ -4,8 +4,11 @@ import hashlib
 import re
 import sqlite3
 import threading
-from functools import wraps, lru_cache
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from functools import lru_cache, wraps
+from pathlib import Path
 
 import sdow.helpers as helpers
 from sdow.packed_graph import PackedGraph
@@ -38,6 +41,22 @@ def synchronized_history(method):
 def _connect_searches_database(path):
   """Open the best-effort history connection without SQLite busy waiting."""
   return sqlite3.connect(path, check_same_thread=False, timeout=0)
+
+
+# SQLite reads scattered row IDs serially even in a single IN query.
+# Share a bounded pool across requests and leave small lookups on the main cursor.
+_TITLE_READERS = 8
+_TITLE_POOL = ThreadPoolExecutor(max_workers=_TITLE_READERS, thread_name_prefix='page-titles')
+
+
+def _title_rows(cursor, ids):
+  placeholders = ','.join('?' for _ in ids)
+  return cursor.execute('SELECT id, title FROM pages WHERE id IN (' + placeholders + ')', ids).fetchall()
+
+
+def _read_title_batch(uri, ids):
+  with closing(sqlite3.connect(uri, uri=True)) as reader:
+    return _title_rows(reader.cursor(), ids)
 
 
 class Database(object):
@@ -116,6 +135,7 @@ class Database(object):
     self._lock = threading.RLock()
     self._history_lock = threading.RLock()
     self._title_cache = OrderedDict()
+    self._title_uri = Path(sdow_database).resolve().as_uri() + '?mode=ro'
     # Packed metadata is immutable for the lifetime of this Database.
     self.fetch_page = lru_cache(maxsize=8192)(self.fetch_page)
 
@@ -221,9 +241,16 @@ class Database(object):
         missing.append(page_id)
     for start in range(0, len(missing), 500):
       batch = missing[start:start + 500]
-      placeholders = ','.join('?' for _ in batch)
-      self.sdow_cursor.execute('SELECT id, title FROM pages WHERE id IN (' + placeholders + ')', batch)
-      titles.update((page_id, title.replace('_', ' ')) for page_id, title in self.sdow_cursor.fetchall())
+      if len(batch) < 24:
+        rows = _title_rows(self.sdow_cursor, batch)
+      else:
+        # Keep nearby IDs on the same reader. Only this thread updates the cache.
+        batch.sort()
+        size = (len(batch) + _TITLE_READERS - 1) // _TITLE_READERS
+        futures = [_TITLE_POOL.submit(_read_title_batch, self._title_uri, batch[i:i + size])
+                   for i in range(0, len(batch), size)]
+        rows = (row for future in futures for row in future.result())
+      titles.update((page_id, title.replace('_', ' ')) for page_id, title in rows)
     for page_id in ids:
       if page_id not in titles:
         raise ValueError('Invalid page ID "{0}" provided. Page ID does not exist.'.format(page_id))

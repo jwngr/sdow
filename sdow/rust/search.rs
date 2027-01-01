@@ -238,8 +238,35 @@ impl Graph {
                 8 + dir * (width * (self.n + 1) + 4 * self.m) + width * v as usize,
                 2 * width,
             ),
-            Layout::Indexed(blocks) => (blocks[dir].groups + 12 * (v as usize / 64), 12),
+            // Validation also reads the next rank (or stops at the last group).
+            Layout::Indexed(blocks) => (blocks[dir].groups + 12 * (v as usize / 64), 16),
         }
+    }
+
+    fn entry_address(&self, index: Index, p: usize, v: u32) -> Option<usize> {
+        let data = self.map.bytes();
+        let mask = u64::from_le_bytes(data[p + 4..p + 12].try_into().unwrap());
+        // Check the group before treating a missing bit as an empty list.
+        let rank = word(data, p) as usize;
+        let next_rank = if p + 12 == index.entries {
+            let used = (self.n - 1) % 64 + 1;
+            assert!(used == 64 || mask >> used == 0, "invalid graph padding");
+            index.rows
+        } else {
+            word(data, p + 12) as usize
+        };
+        assert!(
+            (p != index.groups || rank == 0)
+                && rank + mask.count_ones() as usize == next_rank
+                && next_rank <= index.rows,
+            "invalid graph rank"
+        );
+        let bit = 1u64 << (v % 64);
+        if mask & bit == 0 {
+            return None;
+        }
+        let row = rank + (mask & (bit - 1)).count_ones() as usize;
+        Some(index.entries + 8 * row)
     }
 
     // Absolute byte bounds and degree. Frontier selection never decodes links.
@@ -263,28 +290,9 @@ impl Graph {
             }
             Layout::Indexed(blocks) => {
                 let index = blocks[dir];
-                let mask = u64::from_le_bytes(data[p + 4..p + 12].try_into().unwrap());
-                // Check the group before treating a missing bit as an empty list.
-                let rank = word(data, p) as usize;
-                let next_rank = if p + 12 == index.entries {
-                    let used = (self.n - 1) % 64 + 1;
-                    assert!(used == 64 || mask >> used == 0, "invalid graph padding");
-                    index.rows
-                } else {
-                    word(data, p + 12) as usize
-                };
-                assert!(
-                    (p != index.groups || rank == 0)
-                        && rank + mask.count_ones() as usize == next_rank
-                        && next_rank <= index.rows,
-                    "invalid graph rank"
-                );
-                let bit = 1u64 << (v % 64);
-                if mask & bit == 0 {
+                let Some(entry) = self.entry_address(index, p, v) else {
                     return (0, 0, 0);
-                }
-                let row = rank + (mask & (bit - 1)).count_ones() as usize;
-                let entry = index.entries + 8 * row;
+                };
                 let start = index.base + word(data, entry) as usize;
                 let degree = word(data, entry + 4) as usize;
                 let end = index.base + word(data, entry + 8) as usize;
@@ -308,6 +316,18 @@ impl Graph {
                 for &v in batch {
                     let (p, len) = self.index_address(dir, v);
                     self.map.prefetch(p, len);
+                }
+                // The compact index has a second level. Once the group masks
+                // are in flight, request each present row before reading any
+                // degrees. The last four bytes are the next row's offset.
+                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+                if let Layout::Indexed(blocks) = &self.layout {
+                    for &v in batch {
+                        let (p, _) = self.index_address(dir, v);
+                        if let Some(entry) = self.entry_address(blocks[dir], p, v) {
+                            self.map.prefetch(entry, 12);
+                        }
+                    }
                 }
             }
             for &v in batch {
