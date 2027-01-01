@@ -44,6 +44,24 @@ class HistoryTest(unittest.TestCase):
             rows = reader.execute('SELECT source_id FROM searches ORDER BY source_id').fetchall()
         self.assertEqual(rows, [(source_id,) for source_id in sorted(ids)])
 
+    def test_health_probe_checks_writer_without_recording_a_search(self):
+        self.db.check_history_writer()
+        with closing(sqlite3.connect(self.history)) as other:
+            other.execute('BEGIN IMMEDIATE')
+            with self.assertRaises(sqlite3.OperationalError):
+                self.db.check_history_writer()
+            other.rollback()
+        self.db.check_history_writer()
+        self.assertFalse(self.db.searches_conn.in_transaction)
+        self.assertEqual(self.db.searches_conn.execute('SELECT COUNT(*) FROM searches').fetchone(), (0,))
+
+    def test_probe_rejects_incompatible_history_table(self):
+        self.db.searches_conn.execute('DROP TABLE searches')
+        self.db.searches_conn.execute('CREATE TABLE searches(source_id INTEGER, target_id INTEGER)')
+        with self.assertRaises(sqlite3.OperationalError):
+            self.db.check_history_writer()
+        self.assertFalse(self.db.searches_conn.in_transaction)
+
     def test_ignored_insert_is_not_acknowledged(self):
         self.db.searches_conn.execute(
             'CREATE TRIGGER skip BEFORE INSERT ON searches BEGIN SELECT RAISE(IGNORE); END')

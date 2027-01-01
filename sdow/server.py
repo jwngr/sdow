@@ -121,6 +121,11 @@ def ok_endpoint():
   })
   # nginx forwards the public Host on /ok without setting X-Forwarded-For.
   if _direct_loopback() and request.host == '127.0.0.1:8000':
+    try:
+      database.check_history_writer()
+    except Exception as e:
+      logging.error({'event': 'history_probe_failed', **safe_error(e)})
+      return reply, 503
     reply.headers[HISTORY_PROBE_HEADER] = 'supported'
   return reply
 
